@@ -73,11 +73,7 @@
                     allow-missing-formatter = true;
                     verbose = 0;
 
-                    global.excludes = [
-                      "*.lock"
-                      # Written by `nix run github:cfcosta/rust-dev-tools.nix#plan`.
-                      "rust-units.json"
-                    ];
+                    global.excludes = [ "*.lock" ];
 
                     formatter = {
                       nixfmt.options = [ "--strict" ];
@@ -208,11 +204,6 @@
                   preBuildDependencies = extraPreBuild;
                   preBuild = uiPreBuild + extraPreBuild;
                   postInstall = completionsPostInstall;
-                  # Cargo's unit graph, so each registry crate comes ready-made
-                  # from a derivation of its own: `nix run
-                  # github:cfcosta/rust-dev-tools.nix#plan` after dependency
-                  # changes.
-                  unitPlan = ./rust-units.json;
                   inherit crateOverrides;
                   # rust-dev-tools remaps the toolchain's paths in panic
                   # locations and debug info; fail the build if a reference
