@@ -52,15 +52,10 @@
 
               # Stable from rust-toolchain.toml, with rustfmt from a pinned
               # nightly: rustfmt.toml's import options are nightly-only.
-              # The linker stays the platform default.
               rdt = rust-dev-tools.setup pkgs {
                 name = "docbert";
                 rust = rust-dev-tools.version.fromToolchainFile ./rust-toolchain.toml // {
                   rustfmt = rust-dev-tools.version.fromToolchain "nightly" "2026-08-04";
-                };
-                overrides = {
-                  linux.useMold = false;
-                  darwin.useLLD = false;
                 };
               };
               inherit (rdt) rust;
@@ -199,9 +194,6 @@
                   doCheck = false;
                   env = extraEnv;
                   meta.mainProgram = mainProgram;
-                  # `extraPreBuild` stages what build scripts read, and
-                  # dependencies (candle-flash-attn) have build scripts too.
-                  preBuildDependencies = extraPreBuild;
                   preBuild = uiPreBuild + extraPreBuild;
                   postInstall = completionsPostInstall;
                   inherit crateOverrides;
