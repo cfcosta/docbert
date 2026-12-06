@@ -67,3 +67,8 @@ cuda = ["docbert-core/cuda"]
 # instance (see comment on the dep above). cargo-machete can't infer
 # feature-only deps, so silence the false positive here.
 ignored = ["proc-macro2"]
+
+[package.metadata.cargo-shear]
+# Same feature-only proc-macro2 dependency as above; cargo-shear flags
+# it for the same reason.
+ignored = ["proc-macro2"]
