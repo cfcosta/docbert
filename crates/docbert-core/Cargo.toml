@@ -35,7 +35,7 @@ cuda = ["docbert-pylate/cuda", "docbert-plaid/cuda"]
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
-hegeltest = "0.53"
+hegeltest = "0.54"
 rand = "0.10"
 tempfile = "3"
 
