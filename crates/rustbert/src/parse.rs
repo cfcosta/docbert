@@ -410,7 +410,7 @@ impl ParseCtx {
     /// the leading segment, the path the author wrote lands in the
     /// record verbatim.
     fn collect_trait_implementor(&mut self, it: &syn::ItemImpl) {
-        let Some((_, trait_path, _)) = &it.trait_ else {
+        let Some((trait_path, _)) = &it.trait_ else {
             return;
         };
         let written: Vec<String> = trait_path
@@ -727,7 +727,7 @@ fn impl_signature(it: &syn::ItemImpl) -> String {
     if !it.generics.params.is_empty() {
         s.push_str(&it.generics.to_token_stream().to_string());
     }
-    if let Some((_bang, trait_path, _for)) = &it.trait_ {
+    if let Some((trait_path, _for)) = &it.trait_ {
         s.push(' ');
         s.push_str(&trait_path.to_token_stream().to_string());
         s.push_str(" for");
