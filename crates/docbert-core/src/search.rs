@@ -2116,7 +2116,7 @@ mod tests {
                 score: 0.0328,
                 doc_id: "#abcd12".to_string(),
                 doc_num_id: 1,
-                collection: "rustbert:demo@1.0.0".to_string(),
+                collection: "demo".to_string(),
                 path: "src/lib.rs#L3-L6".to_string(),
                 // BM25 already populated this from Tantivy.
                 title: "demo::greet".to_string(),
@@ -2127,7 +2127,7 @@ mod tests {
                 score: 0.016,
                 doc_id: "#ef3456".to_string(),
                 doc_num_id: 2,
-                collection: "rustbert:demo@1.0.0".to_string(),
+                collection: "demo".to_string(),
                 path: "src/nested.rs#L1-L4".to_string(),
                 // Semantic-only hit: title is empty until populated.
                 title: String::new(),

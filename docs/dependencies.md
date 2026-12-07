@@ -9,7 +9,6 @@ This page shows the direct Cargo dependencies in these manifests:
 - `crates/docbert-webui/Cargo.toml`
 - `crates/docbert-plaid/Cargo.toml`
 - `crates/docbert-pylate/Cargo.toml`
-- `crates/rustbert/Cargo.toml`
 
 This page shows what each direct dependency does in this codebase. It also shows the primary feature relationships. These relationships are important when you change the build or the runtime function.
 
@@ -26,7 +25,6 @@ It has only these two items:
   - `crates/docbert-webui`
   - `crates/docbert-plaid`
   - `crates/docbert-pylate`
-  - `crates/rustbert`
 - resolver:
   - `resolver = "3"`
 
@@ -338,58 +336,6 @@ accelerate = ["candle-core/accelerate", "candle-nn/accelerate", "candle-transfor
 
 `docbert-core`'s `mkl`, `accelerate`, `metal`, and `cuda` features activate these leaf flags.
 
-## `crates/rustbert`
-
-`rustbert` is a binary that is not part of `docbert`. It has a dependency on `docbert-core` as a library. `rustbert` has a crates.io fetcher, a parser, and an MCP server. [`rustbert.md`](./rustbert.md) gives the full description. The manifest section there is the correct dependency list. The summary below shows the same data as `crates/rustbert/Cargo.toml`.
-
-### Direct dependencies
-
-| Dependency             | Version                                                 | Role in current code                                                                                                                  |
-| ---------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `docbert-core`         | path `../docbert-core`                                  | Storage / index / search / model primitives                                                                                           |
-| `cargo-lock`           | `11`                                                    | Parse `Cargo.lock` for `rustbert sync`                                                                                                |
-| `clap`                 | `4.6` (`derive`, `env`)                                 | CLI parsing                                                                                                                           |
-| `flate2`               | `1`                                                     | Gzip decode for crates.io tarballs                                                                                                    |
-| `globset`              | `0.4`                                                   | `--exclude` glob filtering in `rustbert sync`                                                                                         |
-| `proc-macro2`          | `1` (`span-locations`)                                  | Feature-only direct dep so `tt.span().start().line` returns real line numbers. Cargo-machete is configured to ignore the absent `use` |
-| `quote`                | `1`                                                     | Token-tree rendering for synthesized signatures                                                                                       |
-| `reqwest`              | `0.13.2` (`rustls`, `stream`, no defaults)              | HTTP client for crates.io / docs.rs                                                                                                   |
-| `semver`               | `1` (`serde`)                                           | Version resolution                                                                                                                    |
-| `serde` / `serde_json` | `1`                                                     | crates.io API and metadata blobs                                                                                                      |
-| `sha2`                 | `0.11`                                                  | Tarball checksum check                                                                                                                |
-| `syn`                  | `2` (`full`)                                            | Rust AST parsing                                                                                                                      |
-| `tantivy`              | `0.26.0`                                                | Direct access to the lexical index used by the rustbert indexer                                                                       |
-| `tar`                  | `0.4`                                                   | Tarball extraction                                                                                                                    |
-| `thiserror`            | `2`                                                     | Error definitions                                                                                                                     |
-| `tokio`                | `1` (`rt`, `rt-multi-thread`, `macros`, `time`, `sync`) | Async runtime                                                                                                                         |
-| `toml`                 | `1`                                                     | Read crate `Cargo.toml` files extracted from tarballs                                                                                 |
-| `tracing`              | `0.1`                                                   | Logging                                                                                                                               |
-| `tracing-subscriber`   | `0.3` (`env-filter`)                                    | Logger init driven by `RUSTBERT_LOG`                                                                                                  |
-
-### Direct dev-dependencies
-
-| Dependency  | Version | Role in current tests                                  |
-| ----------- | ------- | ------------------------------------------------------ |
-| `flate2`    | `1`     | Build synthetic tarballs                               |
-| `hegeltest` | `0.10`  | Property-based / parameterized test helpers            |
-| `sha2`      | `0.11`  | Pre-compute checksums for fixture tarballs             |
-| `tar`       | `0.4`   | Build synthetic tarballs                               |
-| `tempfile`  | `3`     | Temp data dirs                                         |
-| `tokio`     | `1`     | Async test harness (`rt`, `rt-multi-thread`, `macros`) |
-
-### `rustbert` feature relationships
-
-```toml
-[features]
-default = []
-mkl = ["docbert-core/mkl"]
-accelerate = ["docbert-core/accelerate"]
-metal = ["docbert-core/metal"]
-cuda = ["docbert-core/cuda"]
-```
-
-The `rustbert` MCP server uses JSON-RPC over stdio without a library. Thus `rustbert` has no dependency on `rmcp` or `schemars`. `rustbert` also has no `xdg` dependency. `rustbert` finds the data dir in the source tree from `RUSTBERT_DATA_DIR` and `XDG_DATA_HOME`.
-
 ## Cross-crate relationships
 
 A few relationships are more important than the version list.
@@ -445,4 +391,3 @@ cargo build -p docbert --features cuda
 - [`pipeline.md`](./pipeline.md)
 - [`storage.md`](./storage.md)
 - [`library-usage.md`](./library-usage.md)
-- [`rustbert.md`](./rustbert.md)

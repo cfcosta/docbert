@@ -142,10 +142,10 @@
               #   for `cargoPackage == "docbert"` because that's the
               #   binary that embeds the React UI and exposes a
               #   `completions` subcommand. Other binaries opt in
-              #   explicitly — rustbert takes neither.
+              #   explicitly.
               #
               # Override any default by passing it explicitly. Adding a
-              # third workspace binary with its own quirks (different
+              # second workspace binary with its own quirks (different
               # main program, different bundling) is just another set
               # of arguments here, no new helper required.
               mkPackage =
@@ -279,7 +279,6 @@
           # final derivation; partial-applying it once per crate here
           # keeps the variant call sites short.
           docbert = callPackage ./crates/docbert;
-          rustbert = callPackage ./crates/rustbert;
         in
         {
           default = docbert { };
@@ -298,23 +297,6 @@
 
           docbert-metal = docbert {
             name = "docbert-metal";
-            buildFeatures = [ "metal" ];
-          };
-
-          rustbert = rustbert { };
-
-          rustbert-cuda = rustbert {
-            name = "rustbert-cuda";
-            buildFeatures = [ "cuda" ];
-            nativeBuildInputs = cudaNativeBuildInputs ++ [ pkgs.git ];
-            buildInputs = cudaBuildInputs;
-            extraEnv = cudaforgeEnv;
-            extraPreBuild = cudaforgePreBuild;
-            crateOverrides = cudaCrateOverrides;
-          };
-
-          rustbert-metal = rustbert {
-            name = "rustbert-metal";
             buildFeatures = [ "metal" ];
           };
         }

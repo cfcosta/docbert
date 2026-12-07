@@ -8,7 +8,7 @@ docbert is a local document retrieval system. The `docbert` binary has three ent
 - the **web runtime** (`docbert web`)
 - the **MCP runtime** (`docbert mcp`)
 
-All three use the same core storage and retrieval stack in `docbert-core`. The workspace also includes `rustbert`. `rustbert` is a different binary that uses `docbert-core` for Rust crate docs lookup (refer to [`crates/rustbert`](#cratesrustbert) below).
+All three use the same core storage and retrieval stack in `docbert-core`.
 
 docbert does these tasks:
 
@@ -145,12 +145,6 @@ This crate does these tasks:
 - It does `candle`-backed inference with the CPU, CUDA, Metal, MKL, and Accelerate backends. Feature flags select the backend.
 
 `docbert-core::ModelManager` is a thin layer on this crate.
-
-## `crates/rustbert`
-
-`rustbert` is a different binary for Rust crate docs lookup. It gets the released crates and lets users search their public APIs. `rustbert` has its own CLI (`src/main.rs`) and MCP server (`src/mcp.rs`). It uses `docbert-core`, but it is not part of the `docbert` binary. It has its own nix packages (`rustbert`, `rustbert-cuda`, `rustbert-metal`).
-
-Refer to [`rustbert.md`](./rustbert.md) for more information.
 
 ## Core state on disk
 
@@ -381,5 +375,4 @@ Use these terms:
 - [`mcp.md`](./mcp.md)
 - [`pipeline.md`](./pipeline.md)
 - [`storage.md`](./storage.md)
-- [`rustbert.md`](./rustbert.md)
 - [`library-usage.md`](./library-usage.md)
