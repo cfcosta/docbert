@@ -69,10 +69,10 @@ All dependency versions are in the crate manifests.
 ```toml
 [features]
 default = []
-mkl = ["docbert-core/mkl", "docbert-web/mkl"]
-accelerate = ["docbert-core/accelerate", "docbert-web/accelerate"]
-metal = ["docbert-core/metal", "docbert-web/metal"]
-cuda = ["docbert-core/cuda", "docbert-web/cuda"]
+mkl = ["docbert-core/mkl"]
+accelerate = ["docbert-core/accelerate"]
+metal = ["docbert-core/metal"]
+cuda = ["docbert-core/cuda"]
 ```
 
 Thus the core crate's model backend features control the acceleration and build selections of the application crate. The application crate gets these features directly and through `docbert-web`.
@@ -101,25 +101,25 @@ Thus the core crate's model backend features control the acceleration and build 
 
 ### Direct dependencies
 
-| Dependency       | Version                                                                  | Role in current code                                                                               |
-| ---------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `blake3`         | `1.8.4`                                                                  | Merkle snapshot hashing                                                                            |
-| `bytemuck`       | `1.25.0` (`derive`)                                                      | Efficient `f32`/byte conversions in embedding storage. Feature `derive` for `Pod`/`Zeroable` impls |
-| `candle-core`    | `0.10.2`                                                                 | Tensor representation and tensor operations for model/embedding work                               |
-| `docbert-plaid`  | workspace path `crates/docbert-plaid`                                    | PLAID multi-vector index used by the semantic leg of search                                        |
-| `docbert-pylate` | workspace path `crates/docbert-pylate` (vendored from `pylate-rs` 1.0.4) | ColBERT model loading, query/document encoding, and similarity scoring                             |
-| `half`           | `2.7`                                                                    | `bf16` conversion for embedding storage (`embedding_db.rs`)                                        |
-| `heed`           | `0.22`                                                                   | LMDB-backed `config.db` and `embeddings.db` storage with multi-process readers and writers         |
-| `ignore`         | `0.4`                                                                    | Filesystem walking with optional Git-ignore-aware discovery                                        |
-| `kodama`         | `0.3`                                                                    | Hierarchical Ward clustering for ColBERT token pooling                                             |
-| `pdf_oxide`      | `0.3.35`                                                                 | PDF-to-markdown/text extraction during preparation                                                 |
-| `rayon`          | `1.12.0`                                                                 | Parallel document loading/preparation work                                                         |
-| `rkyv`           | `0.8.15`                                                                 | Binary serialization for typed stored data                                                         |
-| `serde`          | `1`                                                                      | Serialization support for public/config/runtime-facing data types                                  |
-| `serde_json`     | `1`                                                                      | JSON values and parsing for metadata, settings, and conversation payloads                          |
-| `tantivy`        | `0.26.0`                                                                 | Lexical indexing and BM25/fuzzy retrieval                                                          |
-| `thiserror`      | `2`                                                                      | Error definition for `docbert_core::Error`                                                         |
-| `tracing`        | `0.1`                                                                    | Logging instrumentation for the storage and indexing paths                                         |
+| Dependency       | Version                                                                  | Role in current code                                                                       |
+| ---------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `blake3`         | `1.8.4`                                                                  | Merkle snapshot hashing                                                                    |
+| `bytemuck`       | `1.25.1`                                                                 | Efficient `f32`/byte conversions in embedding storage                                      |
+| `candle-core`    | `0.10.2`                                                                 | Tensor representation and tensor operations for model/embedding work                       |
+| `docbert-plaid`  | workspace path `crates/docbert-plaid`                                    | PLAID multi-vector index used by the semantic leg of search                                |
+| `docbert-pylate` | workspace path `crates/docbert-pylate` (vendored from `pylate-rs` 1.0.4) | ColBERT model loading, query/document encoding, and similarity scoring                     |
+| `half`           | `2.7`                                                                    | `bf16` conversion for embedding storage (`embedding_db.rs`)                                |
+| `heed`           | `0.22`                                                                   | LMDB-backed `config.db` and `embeddings.db` storage with multi-process readers and writers |
+| `ignore`         | `0.4`                                                                    | Filesystem walking with optional Git-ignore-aware discovery                                |
+| `kodama`         | `0.3`                                                                    | Hierarchical Ward clustering for ColBERT token pooling                                     |
+| `pdf_oxide`      | `0.3.35`                                                                 | PDF-to-markdown/text extraction during preparation                                         |
+| `rayon`          | `1.12.0`                                                                 | Parallel document loading/preparation work                                                 |
+| `rkyv`           | `0.8.15`                                                                 | Binary serialization for typed stored data                                                 |
+| `serde`          | `1`                                                                      | Serialization support for public/config/runtime-facing data types                          |
+| `serde_json`     | `1`                                                                      | JSON values and parsing for metadata, settings, and conversation payloads                  |
+| `tantivy`        | `0.26.0`                                                                 | Lexical indexing and BM25/fuzzy retrieval                                                  |
+| `thiserror`      | `2`                                                                      | Error definition for `docbert_core::Error`                                                 |
+| `tracing`        | `0.1`                                                                    | Logging instrumentation for the storage and indexing paths                                 |
 
 ### Direct dev-dependencies
 
@@ -244,13 +244,9 @@ The LMDB reader and writer locks let many processes use one data dir at the same
 [features]
 default = ["webui"]
 webui = ["dep:docbert-webui"]
-mkl = ["docbert-core/mkl"]
-accelerate = ["docbert-core/accelerate"]
-metal = ["docbert-core/metal"]
-cuda = ["docbert-core/cuda"]
 ```
 
-The `webui` feature (on by default) includes the embedded browser UI. The acceleration flags activate the same features in `docbert-core`.
+The `webui` feature (on by default) includes the embedded browser UI. `docbert-web` has no acceleration features: it has no backend-specific code, and the `docbert` features enable the backends in `docbert-core` directly.
 
 ## `crates/docbert-webui`
 
@@ -269,12 +265,12 @@ The `webui` feature (on by default) includes the embedded browser UI. The accele
 
 ### Direct dependencies
 
-| Dependency    | Version             | Role in current code                                                                  |
-| ------------- | ------------------- | ------------------------------------------------------------------------------------- |
-| `bytemuck`    | `1.25.0` (`derive`) | Efficient `f32`/byte conversions for on-disk index serialization                      |
-| `candle-core` | `0.10.2`            | Tensor ops for k-means assignment and MaxSim batch matmul (GPU under the `cuda` flag) |
-| `rand`        | `0.10`              | Randomized centroid initialization                                                    |
-| `thiserror`   | `2`                 | Error definitions                                                                     |
+| Dependency    | Version  | Role in current code                                                                  |
+| ------------- | -------- | ------------------------------------------------------------------------------------- |
+| `bytemuck`    | `1.25.1` | Efficient `f32`/byte conversions for on-disk index serialization                      |
+| `candle-core` | `0.10.2` | Tensor ops for k-means assignment and MaxSim batch matmul (GPU under the `cuda` flag) |
+| `rand`        | `0.10`   | Randomized centroid initialization                                                    |
+| `thiserror`   | `2`      | Error definitions                                                                     |
 
 ### Direct dev-dependencies
 
@@ -359,15 +355,14 @@ Thus most search and storage dependencies are in `docbert-core`, not `docbert`. 
 The feature chain is:
 
 ```text
-docbert feature -> docbert-core / docbert-web features -> docbert-pylate backend feature
+docbert feature -> docbert-core feature -> docbert-pylate / docbert-plaid backend features
 ```
 
 For example:
 
 ```text
 cargo build -p docbert --features cuda
-    -> enables docbert-core/cuda and docbert-web/cuda
-    -> docbert-web/cuda forwards to docbert-core/cuda
+    -> enables docbert-core/cuda
     -> docbert-core/cuda enables docbert-pylate/cuda and docbert-plaid/cuda
 ```
 

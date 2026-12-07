@@ -17,22 +17,16 @@ rmcp = { version = "3", features = ["transport-io"] }
 schemars = "1.2.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = [
-  "io-std",
-  "macros",
-  "net",
-  "rt-multi-thread",
-  "time",
-] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xdg = "3.0.0"
 
 [features]
 default = []
-mkl = ["docbert-core/mkl", "docbert-web/mkl"]
-accelerate = ["docbert-core/accelerate", "docbert-web/accelerate"]
-metal = ["docbert-core/metal", "docbert-web/metal"]
-cuda = ["docbert-core/cuda", "docbert-web/cuda"]
+mkl = ["docbert-core/mkl"]
+accelerate = ["docbert-core/accelerate"]
+metal = ["docbert-core/metal"]
+cuda = ["docbert-core/cuda"]
 
 [dev-dependencies]
 hegeltest = "0.54"

@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "PLAID-style multi-vector index for docbert (ColBERT late-interaction)"
 
 [dependencies]
-bytemuck = { version = "1.25.1", features = ["derive"] }
+bytemuck = "1.25.1"
 candle-core = "0.11.0"
 rand = "0.10"
 thiserror = "2"

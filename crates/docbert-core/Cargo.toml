@@ -7,7 +7,7 @@ description = "Core library for docbert semantic document search"
 
 [dependencies]
 blake3 = "1.8.5"
-bytemuck = { version = "1.25.1", features = ["derive"] }
+bytemuck = "1.25.1"
 candle-core = "0.11.0"
 docbert-plaid = { path = "../docbert-plaid" }
 half = "2.7"

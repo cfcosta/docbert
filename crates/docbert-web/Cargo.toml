@@ -31,10 +31,6 @@ tracing = "0.1"
 [features]
 default = ["webui"]
 webui = ["dep:docbert-webui"]
-mkl = ["docbert-core/mkl"]
-accelerate = ["docbert-core/accelerate"]
-metal = ["docbert-core/metal"]
-cuda = ["docbert-core/cuda"]
 
 [dev-dependencies]
 pdf_oxide = "0.3.74"
