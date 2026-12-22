@@ -54,6 +54,19 @@
               };
               inherit (rdt) rust;
 
+              # cudarc 0.19.10 rejects the default 13.5 toolkit. PTX 9.2
+              # also works with the 595 driver on the validation GPU.
+              cuda = pkgs.cudaPackages_13_2;
+              cudaEnv = {
+                CUDA_COMPUTE_CAP = "80";
+                CUDA_PATH = "${cuda.cudatoolkit}";
+                NVCC_CCBIN = "${cuda.backendStdenv.cc}/bin/c++";
+              };
+              cudaBuildInputs = [
+                cuda.cuda_nvcc
+                cuda.cudatoolkit
+              ];
+
               formatter =
                 (treefmt-nix.lib.evalModule pkgs {
                   projectRootFile = "flake.nix";
@@ -166,6 +179,9 @@
             {
               inherit
                 callPackage
+                cuda
+                cudaBuildInputs
+                cudaEnv
                 formatter
                 pkgs
                 rust
@@ -177,21 +193,19 @@
     in
     {
       packages = forEachSupportedSystem (
-        { callPackage, pkgs, ... }:
+        {
+          callPackage,
+          cuda,
+          cudaBuildInputs,
+          cudaEnv,
+          pkgs,
+          ...
+        }:
         let
-          cudaNativeBuildInputs = with pkgs; [
-            cudaPackages.cuda_nvcc
-            autoAddDriverRunpath
+          cudaNativeBuildInputs = [
+            cuda.cuda_nvcc
+            pkgs.autoAddDriverRunpath
           ];
-          cudaBuildInputs = with pkgs.cudaPackages; [
-            cuda_nvcc
-            cudatoolkit
-            cudnn
-          ];
-          cudaEnv = {
-            CUDA_COMPUTE_CAP = "80";
-            CUDA_PATH = "${pkgs.cudaPackages.cudatoolkit}";
-          };
           # cudaforge fetches NVIDIA/cutlass via git at build time.
           # Pre-stage a sandbox-resident copy with a stubbed `.git` so
           # the build doesn't need network and `git rev-parse HEAD`
@@ -260,6 +274,8 @@
 
       devShells = forEachSupportedSystem (
         {
+          cudaBuildInputs,
+          cudaEnv,
           pkgs,
           rust,
           formatter,
@@ -282,23 +298,18 @@
                   cargo-nextest
                   uv
                 ]
-                ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux (
-                  with pkgs.cudaPackages;
-                  [
-                    cuda_nvcc
-                    cudatoolkit
-                    cudnn
-                  ]
-                );
+                ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux cudaBuildInputs;
             }
-            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-              CUDA_COMPUTE_CAP = "80";
-              CUDA_PATH = "${pkgs.cudaPackages.cudatoolkit}";
-
-              shellHook = ''
-                # export LD_LIBRARY_PATH="/run/opengl-driver/lib:$LD_LIBRARY_PATH"
-              '';
-            }
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+              cudaEnv
+              // {
+                shellHook = ''
+                  if [ -d /run/opengl-driver/lib ]; then
+                    export LD_LIBRARY_PATH="/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                  fi
+                '';
+              }
+            )
           );
         }
       );
