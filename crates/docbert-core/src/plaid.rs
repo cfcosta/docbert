@@ -17,9 +17,8 @@
 //! - [`search`] runs a query tensor through the stored index and returns
 //!   ranked `(doc_id, score)` pairs.
 //!
-//! Wiring the semantic leg in `search.rs` to prefer the PLAID index when
-//! one is present is a separate, follow-up change; today this module
-//! only exposes the pieces that change needs.
+//! MCP semantic and hybrid search share the last deserialized index.
+//! Publishing a new file invalidates the snapshot on the next load.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -308,61 +307,96 @@ pub fn load_index(data_dir: &DataDir) -> Result<Option<PlaidIndex>> {
     Ok(Some(persistence::load(&path)?))
 }
 
-/// `(path, mtime, len)` identity of the index file a cached
-/// deserialization came from.
-type PlaidIndexCacheKey = (std::path::PathBuf, std::time::SystemTime, u64);
+/// A rebuild can publish the same number of bytes in one filesystem
+/// tick. On Unix the new file identity distinguishes that replacement.
+#[derive(PartialEq)]
+struct IndexVersion {
+    path: std::path::PathBuf,
+    modified: std::time::SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
 
-/// Cache slot: the on-disk identity a deserialization came from, plus
-/// the shared index it produced.
-type PlaidIndexCacheEntry = (PlaidIndexCacheKey, Arc<PlaidIndex>);
+impl IndexVersion {
+    fn read(
+        path: &std::path::Path,
+        file: &std::fs::File,
+    ) -> std::io::Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            path: path.to_owned(),
+            modified: meta.modified()?,
+            len: meta.len(),
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino())
+            },
+        })
+    }
+}
 
-/// One-entry cache of the last deserialized PLAID index.
-///
-/// Long-lived processes (the MCP server) run many queries against the
-/// same on-disk index, and deserializing it per query dwarfs the
-/// actual search. One entry suffices: a process serves one data dir in
-/// practice, and the path in the key keeps multi-dir users (tests)
-/// correct — they just miss.
-fn plaid_index_cache() -> &'static Mutex<Option<PlaidIndexCacheEntry>> {
-    static CACHE: OnceLock<Mutex<Option<PlaidIndexCacheEntry>>> =
-        OnceLock::new();
+struct CachedIndex {
+    version: IndexVersion,
+    index: Arc<PlaidIndex>,
+}
+
+type IndexCache = Mutex<Option<Arc<CachedIndex>>>;
+
+/// One process normally serves one data directory. Another directory
+/// evicts the previous entry without disturbing in-flight queries.
+fn plaid_index_cache() -> &'static IndexCache {
+    static CACHE: OnceLock<IndexCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-/// [`load_index`], but shared and cached across calls.
-///
-/// Stats the index file on every call and reuses the previously
-/// deserialized index only while `(path, mtime, len)` are unchanged;
-/// any rewrite (e.g. `docbert sync` from another process) is picked up
-/// on the next query. [`save_index`] in this process additionally
-/// clears the cache outright.
+/// Shared counterpart to [`load_index`]. Checks path, size, modification
+/// time and (on Unix) device and inode on each call. A successful
+/// [`save_index`] in this process also clears the entry explicitly.
 pub fn load_index_cached(
     data_dir: &DataDir,
 ) -> Result<Option<Arc<PlaidIndex>>> {
+    Ok(cached_index(data_dir, plaid_index_cache())?
+        .map(|entry| Arc::clone(&entry.index)))
+}
+
+fn cached_index(
+    data_dir: &DataDir,
+    cache: &IndexCache,
+) -> Result<Option<Arc<CachedIndex>>> {
     let path = data_dir.plaid_index();
-    let metadata = match std::fs::metadata(&path) {
-        Ok(metadata) => metadata,
+    let mut guard = cache.lock().expect("plaid index cache poisoned");
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if guard
+                .as_ref()
+                .is_some_and(|entry| entry.version.path == path)
+            {
+                *guard = None;
+            }
             return Ok(None);
         }
         Err(e) => return Err(e.into()),
     };
-    let key = (path.clone(), metadata.modified()?, metadata.len());
 
-    let cache = plaid_index_cache();
-    if let Some((cached_key, index)) =
-        cache.lock().expect("plaid index cache poisoned").as_ref()
-        && *cached_key == key
+    let version = IndexVersion::read(&path, &file)?;
+    if let Some(entry) = guard.as_ref()
+        && entry.version == version
     {
-        return Ok(Some(Arc::clone(index)));
+        return Ok(Some(Arc::clone(entry)));
     }
 
-    // Deserialize outside the lock; a racing query at worst loads the
-    // same index twice and the last one in wins.
-    let index = Arc::new(persistence::load(&path)?);
-    *cache.lock().expect("plaid index cache poisoned") =
-        Some((key, Arc::clone(&index)));
-    Ok(Some(index))
+    // Share one load between concurrent cold requests. Already-running
+    // queries retain their own Arc and never hold the cache lock.
+    *guard = None;
+    let entry = Arc::new(CachedIndex {
+        version,
+        index: Arc::new(persistence::load_from_file(file)?),
+    });
+    *guard = Some(Arc::clone(&entry));
+    Ok(Some(entry))
 }
 
 /// Release CUDA's async memory pool back to the driver.
@@ -556,6 +590,44 @@ mod tests {
         let fresh = load_index_cached(&data_dir).unwrap().expect("rebuilt");
         assert!(!Arc::ptr_eq(&stale, &fresh));
         assert_eq!(fresh.num_documents(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identical_size_and_mtime_cannot_hide_an_atomic_replacement() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::new(tmp.path());
+        let db = EmbeddingDb::open(&data_dir.embeddings_db()).unwrap();
+        seed_small_db(&db);
+        let mut index =
+            build_index_from_embedding_db(&db, small_build_params()).unwrap();
+        let path = data_dir.plaid_index();
+        let cache = IndexCache::new(None);
+        persistence::save(&index, &path).unwrap();
+        let first = cached_index(&data_dir, &cache).unwrap().unwrap();
+        let same = cached_index(&data_dir, &cache).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&first, &same));
+
+        // Simulate another process. It cannot clear our in-process cache.
+        index.doc_ids[0] = 404;
+        persistence::save(&index, &path).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(first.version.modified)
+            .unwrap();
+        let second = cached_index(&data_dir, &cache).unwrap().unwrap();
+        assert_eq!(first.version.modified, second.version.modified);
+        assert_eq!(first.version.len, second.version.len);
+        assert_ne!(first.version.identity, second.version.identity);
+        assert_ne!(first.index.doc_ids[0], 404);
+        assert_eq!(second.index.doc_ids[0], 404);
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(cached_index(&data_dir, &cache).unwrap().is_none());
+        assert!(cache.lock().unwrap().is_none());
+        assert_eq!(second.index.doc_ids[0], 404);
     }
 
     #[test]

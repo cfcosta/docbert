@@ -93,7 +93,13 @@ pub fn save(index: &Index, path: &Path) -> Result<()> {
 /// [`PlaidError::Io`]: crate::PlaidError::Io
 /// [`PlaidError::InvalidIndex`]: crate::PlaidError::InvalidIndex
 pub fn load(path: &Path) -> Result<Index> {
-    let file = File::open(path)?;
+    load_from_file(File::open(path)?)
+}
+
+/// Read the index from a newly opened file. Callers caching by file
+/// identity can use metadata from the same handle even when a writer
+/// replaces the path concurrently. Errors match [`load`].
+pub fn load_from_file(file: File) -> Result<Index> {
     let mut reader = BufReader::new(file);
     read_index(&mut reader)
 }
