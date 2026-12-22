@@ -6,17 +6,17 @@ use std::{
 use candle_core::{D, DType, Device, IndexOp, Result, Tensor};
 use candle_nn::{
     Embedding,
-    LayerNorm,
     Linear,
     Module,
     VarBuilder,
     embedding,
-    layer_norm_no_bias,
     linear,
     linear_no_bias,
     ops::{softmax, softmax_last_dim},
 };
 use serde::Deserialize;
+
+use crate::encoder_norm::EncoderNorm;
 
 // This module has been adapted from the `candle` library in order to properly fit the PyLate format.
 
@@ -623,35 +623,12 @@ impl Module for ModernBertMLP {
     }
 }
 
-/// Loads one of ModernBERT's bias-free LayerNorms, pairing it with a
-/// persistent zero bias on CUDA.
-///
-/// `candle_nn::LayerNorm` only dispatches its fused CUDA kernel when a
-/// bias tensor is present; without one every norm takes a composed
-/// multi-kernel path that round-trips half-precision inputs through
-/// F32. `x * w + 0` is exact and the fused kernel accumulates in F32
-/// internally, so the zero bias changes nothing numerically. On CPU
-/// there is no fused path to unlock and the extra bias add is pure
-/// waste, so the plain no-bias constructor stays.
-fn layer_norm_no_bias_fused(
-    size: usize,
-    eps: f64,
-    vb: VarBuilder,
-) -> Result<LayerNorm> {
-    if !vb.device().is_cuda() {
-        return layer_norm_no_bias(size, eps, vb);
-    }
-    let weight = vb.get(size, "weight")?;
-    let bias = Tensor::zeros(size, weight.dtype(), weight.device())?;
-    Ok(LayerNorm::new(weight, bias, eps))
-}
-
 #[derive(Clone)]
 pub struct ModernBertLayer {
     attn: ModernBertAttention,
     mlp: ModernBertMLP,
-    attn_norm: Option<LayerNorm>,
-    mlp_norm: LayerNorm,
+    attn_norm: Option<EncoderNorm>,
+    mlp_norm: EncoderNorm,
     uses_local_attention: bool,
 }
 
@@ -670,13 +647,13 @@ impl ModernBertLayer {
         let attn_norm = if layer_id == 0 {
             None
         } else {
-            Some(layer_norm_no_bias_fused(
+            Some(EncoderNorm::load(
                 config.hidden_size,
                 config.layer_norm_eps,
                 vb.pp("attn_norm"),
             )?)
         };
-        let mlp_norm = layer_norm_no_bias_fused(
+        let mlp_norm = EncoderNorm::load(
             config.hidden_size,
             config.layer_norm_eps,
             vb.pp("mlp_norm"),
@@ -814,7 +791,7 @@ impl ModernBertLayer {
 #[derive(Clone)]
 pub struct ModernBertHead {
     dense: Linear,
-    norm: LayerNorm,
+    norm: EncoderNorm,
 }
 
 impl ModernBertHead {
@@ -824,7 +801,7 @@ impl ModernBertHead {
             config.hidden_size,
             vb.pp("dense"),
         )?;
-        let norm = layer_norm_no_bias_fused(
+        let norm = EncoderNorm::load(
             config.hidden_size,
             config.layer_norm_eps,
             vb.pp("norm"),
@@ -1037,9 +1014,9 @@ fn get_local_attention_mask(
 #[derive(Clone)]
 pub struct ModernBert {
     word_embeddings: Embedding,
-    norm: LayerNorm,
+    norm: EncoderNorm,
     layers: Vec<ModernBertLayer>,
-    final_norm: LayerNorm,
+    final_norm: EncoderNorm,
     max_positions: usize,
     local_attention_size: usize,
     local_attention_masks: Arc<LastUsedCache<usize, Tensor>>,
@@ -1055,7 +1032,7 @@ impl ModernBert {
             config.hidden_size,
             vb.pp("embeddings.tok_embeddings"),
         )?;
-        let norm = layer_norm_no_bias_fused(
+        let norm = EncoderNorm::load(
             config.hidden_size,
             config.layer_norm_eps,
             vb.pp("embeddings.norm"),
@@ -1089,7 +1066,7 @@ impl ModernBert {
             )?);
         }
 
-        let final_norm = layer_norm_no_bias_fused(
+        let final_norm = EncoderNorm::load(
             config.hidden_size,
             config.layer_norm_eps,
             vb.pp("final_norm"),

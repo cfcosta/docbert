@@ -1,6 +1,7 @@
 pub mod builder;
 #[cfg(feature = "cuda")]
 mod cutlass_geglu;
+mod encoder_norm;
 pub mod error;
 #[cfg(feature = "cuda")]
 mod geglu_cuda;

@@ -16,7 +16,8 @@ use candle_core::{
         cudarc::driver::{LaunchConfig, PushKernelArg},
     },
 };
-use candle_nn::LayerNorm;
+
+use crate::encoder_norm::EncoderNorm;
 
 struct ResidualNorm {
     eps: f32,
@@ -113,8 +114,9 @@ impl CustomOp3 for ResidualNorm {
 pub(crate) fn add_and_normalize(
     x: &Tensor,
     y: &Tensor,
-    norm: &LayerNorm,
+    norm: &EncoderNorm,
 ) -> Result<(Tensor, Tensor)> {
+    let norm = norm.inner();
     let cols = x.dim(D::Minus1)?;
     let weight = norm.weight();
     if x.device().is_cuda()
@@ -180,9 +182,14 @@ mod tests {
         eps: f64,
         dispatches: usize,
     ) -> Result<()> {
-        let norm = LayerNorm::new(weight.clone(), weight.zeros_like()?, eps);
+        let norm = EncoderNorm::with_zero_bias(weight.clone(), eps)?;
         let residual = (x + y)?;
-        let normalized = residual.apply(&norm)?;
+        let expected = candle_nn::LayerNorm::new(
+            weight.clone(),
+            weight.zeros_like()?,
+            eps,
+        );
+        let normalized = residual.apply(&expected)?;
         let before = DISPATCH_COUNT.get();
         let (actual_residual, actual_normalized) =
             add_and_normalize(x, y, &norm)?;
