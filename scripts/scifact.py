@@ -175,3 +175,98 @@ def compare(workload, batches, ref, actual, results):
     report = metrics(workload, expected, got)
     report["embedding_sha256"] = digest.hexdigest()
     return expected, got, summary, report
+
+
+def replay_metrics(workload, exhaustive, top10, top100, semantic=None, hybrid=None):
+    """Score ranked (corpus position, F32 bits) lists from retrieval_speed."""
+    import math
+    import statistics
+    import struct
+
+    queries, docs = workload["queries"], workload["documents"]
+
+    def ranked(hits, limit):
+        if len(hits) > limit:
+            raise ValueError("too many hits")
+        last = None
+        scores = {}
+        for i, bits in hits:
+            if not 0 <= i < len(docs) or i in scores:
+                raise ValueError("invalid or duplicate corpus position")
+            value = struct.unpack("<f", struct.pack("<I", bits))[0]
+            key = (-value, i)
+            if not math.isfinite(value) or (last is not None and key < last):
+                raise ValueError("nonfinite or unsorted score")
+            last = key
+            scores[i] = value
+        return scores
+
+    def dcg(hits):
+        return sum(v / math.log2(rank + 2) for rank, v in enumerate(hits[:10]))
+
+    def summarize(rows, limit):
+        measures = defaultdict(list)
+        differences, changed, max_delta = 0, 0, 0.0
+        for qid, full, hits in zip(queries, exhaustive, rows, strict=True):
+            reference = ranked(full, len(docs))
+            if len(reference) != len(docs):
+                raise ValueError("missing exhaustive result")
+            actual = ranked(hits, limit)
+            truth = set(workload["judgments"][qid])
+            labels = [docs[i] in truth for i in list(actual)[:100]]
+            measures["ndcg10"].append(dcg(labels) / dcg([1] * len(truth)))
+            for k in (10, 100):
+                if limit >= k:
+                    measures[f"recall{k}"].append(sum(labels[:k]) / len(truth))
+            top = list(reference)[:10]
+            measures["overlap10"].append(len(set(top) & set(list(actual)[:10])) / 10)
+            changed += next(iter(actual), None) != top[0]
+            for i, score in actual.items():
+                delta = abs(score - reference[i])
+                differences += delta != 0
+                max_delta = max(max_delta, delta)
+        return {
+            **{key: statistics.fmean(x) for key, x in measures.items()},
+            "hits": sum(map(len, rows)),
+            "empty": sum(not r for r in rows),
+            "top1_changes": changed,
+            "shared_score_changes": differences,
+            "max_shared_score_delta": max_delta,
+        }
+
+    report = {
+        "exhaustive": summarize(exhaustive, len(docs)),
+        "top10": summarize(top10, 10),
+        "top100": summarize(top100, 100),
+    }
+    if semantic is not None:
+        report["semantic"] = summarize(semantic, 80)
+    if hybrid is not None:
+        report["hybrid_candidates"] = summarize(hybrid, 800)
+    return report
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="Score SciFact PLAID replay outputs")
+    parser.add_argument("workload", type=Path)
+    for name in ("exhaustive", "top10", "top100"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--semantic", type=Path)
+    parser.add_argument("--hybrid", type=Path)
+    args = parser.parse_args()
+    workload = json.loads(args.workload.read_bytes())
+    if workload["archive"] != SHA256:
+        parser.error("unexpected SciFact workload")
+    paths = [args.exhaustive, args.top10, args.top100, args.semantic, args.hybrid]
+    files = [p.read_bytes() if p else None for p in paths]
+    report = replay_metrics(
+        workload, *(json.loads(f) if f is not None else None for f in files)
+    )
+    names = ("exhaustive", "top10", "top100", "semantic", "hybrid_candidates")
+    for name, data in zip(names, files, strict=True):
+        if data is not None:
+            report[name]["sha256"] = hashlib.sha256(data).hexdigest()
+    print(json.dumps(report, indent=2, allow_nan=False))

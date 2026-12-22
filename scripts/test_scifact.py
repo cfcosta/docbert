@@ -4,7 +4,7 @@ import math
 import unittest
 
 import torch
-from scifact import metrics, scores
+from scifact import metrics, replay_metrics, scores
 
 
 class RetrievalTest(unittest.TestCase):
@@ -59,3 +59,27 @@ class RetrievalTest(unittest.TestCase):
         candidate[0, 0] = float("nan")
         with self.assertRaises(ValueError):
             metrics(workload, reference, candidate)
+
+    def test_replay_checks_order_and_includes_missing_hits(self):
+        workload = {
+            "queries": ["a", "b"],
+            "documents": [str(i) for i in range(100)],
+            "judgments": {"a": ["1", "2"], "b": ["2"]},
+        }
+        rows = [[(i, 0) for i in range(100)] for _ in range(2)]
+        top10 = [[(2, 0x3F800000)], []]
+        report = replay_metrics(workload, rows, top10, rows)
+        self.assertEqual(report["exhaustive"]["recall100"], 1.0)
+        short = report["top10"]
+        self.assertEqual(short["recall10"], 0.25)
+        self.assertEqual(short["top1_changes"], 2)
+        self.assertEqual(short["max_shared_score_delta"], 1.0)
+        self.assertEqual(short["empty"], 1)
+        for hits in [
+            [(1, 0), (0, 0)],
+            [(0, 0), (0, 0)],
+            [(1, 0x7F800000)],
+            [(1, 0), (2, 0x3F800000)],
+        ]:
+            with self.assertRaises(ValueError):
+                replay_metrics(workload, rows, [hits, []], rows)

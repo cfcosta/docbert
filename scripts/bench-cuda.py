@@ -1,7 +1,7 @@
 """Run AB/BA pairs and reject changed timed outputs, including padding.
 
 Usage: bench-cuda.py MODE BASELINE CANDIDATE PAIRS [benchmark arguments ...]
-MODE is plaid, documents, queries or index. Redirect standard output to save the run.
+MODE is plaid, documents, queries, index or retrieval. Redirect standard output to save the run.
 Both binaries must implement the same version of the benchmark interface.
 """
 
@@ -24,6 +24,8 @@ def sha256(path):
 def run(exe, mode, flags, dump):
     if mode == "plaid":
         command = [exe, dump, *flags]
+    elif mode == "retrieval":
+        command = [exe, "replay", dump, *flags]
     elif mode == "index":
         command = [exe, "--plaid", "--dump", dump, *flags]
     else:
@@ -45,8 +47,10 @@ def run(exe, mode, flags, dump):
                 k: statistics.median(result[k])
                 for k in ("wall_ms", "plaid_ms", "total_ms")
             }
-        elif mode == "queries":
+        elif mode in ("queries", "retrieval"):
             times = {k: result[k] for k in ("query_ms_p50", "query_ms_p95")}
+            if mode == "retrieval":
+                times["search_ms"] = result["search_ms"]
         else:
             times = {"wall_ms": statistics.median(result["wall_ms"])}
     if any(not math.isfinite(t) or t <= 0 for t in times.values()):
@@ -71,6 +75,7 @@ def run(exe, mode, flags, dump):
             "rows",
             "centroids",
             "bits",
+            "hits",
         )
         if key in result
     }
@@ -79,7 +84,9 @@ def run(exe, mode, flags, dump):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["plaid", "documents", "queries", "index"])
+    parser.add_argument(
+        "mode", choices=["plaid", "documents", "queries", "index", "retrieval"]
+    )
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("pairs", type=int)
@@ -110,6 +117,14 @@ def main():
         "binaries": {key: sha256(exe) for key, exe in binaries.items()},
         "pairs": [],
     }
+    if args.mode == "retrieval":
+        if len(flags) != 2 or flags[1] not in ("10", "80", "100", "800", "all"):
+            parser.error("retrieval requires FIXTURE 10|80|100|800|all")
+        folder = Path(flags[0])
+        flags[0] = folder.name
+        output["fixture"] = {
+            f: sha256(folder / f) for f in ("plaid.idx", "queries.json")
+        }
     with TemporaryDirectory() as tmp:
         dump = Path(tmp) / "output.bin"
         for i in range(args.pairs):
@@ -120,7 +135,10 @@ def main():
                 if output.setdefault("runtime", runtime) != runtime:
                     raise ValueError(f"runtime changed in pair {i + 1}, binary {key}")
                 if output.setdefault("dump_sha256", digest) != digest:
-                    raise ValueError(f"output changed in pair {i + 1}, binary {key}")
+                    raise ValueError(
+                        f"output changed in pair {i + 1}, binary {key} "
+                        f"({output['dump_sha256']} -> {digest})"
+                    )
                 pair[key] = times
             print(i + 1, order, pair, file=sys.stderr, flush=True)
             output["pairs"].append(pair)
