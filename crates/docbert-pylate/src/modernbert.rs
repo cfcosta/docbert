@@ -228,20 +228,10 @@ impl RotaryEmbedding {
         q: &Tensor,
         k: &Tensor,
     ) -> Result<(Tensor, Tensor)> {
-        let q = if q.is_contiguous() {
-            q.clone()
-        } else {
-            q.contiguous()?
-        };
-        let k = if k.is_contiguous() {
-            k.clone()
-        } else {
-            k.contiguous()?
-        };
-        crate::rope_cuda::apply_rotary_pair(&q, &k, &self.cos, &self.sin)
+        crate::rope_cuda::apply_rotary_pair(q, k, &self.cos, &self.sin)
     }
 
-    /// Applies rope to `(total_tokens, heads, head_dim)` packed q/k.
+    /// Applies RoPE to `(1, total_tokens, heads, head_dim)` packed Q/K.
     ///
     /// `rope_thd` applies cos/sin row `i` to token row `i`, so the
     /// fused kernel works on a packed layout as long as the tables are
@@ -262,19 +252,7 @@ impl RotaryEmbedding {
                 let sin = self.sin.index_select(positions, 0)?;
                 Ok((cos, sin))
             })?;
-        let q = q.unsqueeze(0)?;
-        let k = k.unsqueeze(0)?;
-        let q = if q.is_contiguous() {
-            q
-        } else {
-            q.contiguous()?
-        };
-        let k = if k.is_contiguous() {
-            k
-        } else {
-            k.contiguous()?
-        };
-        let (q, k) = crate::rope_cuda::apply_rotary_pair(&q, &k, &cos, &sin)?;
+        let (q, k) = crate::rope_cuda::apply_rotary_pair(q, k, &cos, &sin)?;
         Ok((q.squeeze(0)?, k.squeeze(0)?))
     }
 }
@@ -375,6 +353,26 @@ impl ModernBertAttention {
         Ok(xs)
     }
 
+    // Reshape while the projection is contiguous. Narrowing first
+    // would materialize three separate copies in Candle's reshape.
+    // FlashAttention accepts a strided V with contiguous head channels.
+    #[cfg(feature = "cuda")]
+    fn split_qkv(
+        &self,
+        projection: &Tensor,
+    ) -> Result<(Tensor, Tensor, Tensor)> {
+        let (b, t, _) = projection.dims3()?;
+        let qkv = projection.reshape((
+            b,
+            t,
+            3,
+            self.num_attention_heads,
+            self.attention_head_size,
+        ))?;
+        let part = |i| qkv.narrow(2, i, 1)?.squeeze(2);
+        Ok((part(0)?, part(1)?, part(2)?))
+    }
+
     #[cfg(feature = "cuda")]
     fn forward_unmasked(
         &self,
@@ -385,25 +383,7 @@ impl ModernBertAttention {
         let (b, seq_len, d) = xs.dims3()?;
         let qkv = xs.apply(&self.qkv)?;
 
-        let q = qkv.narrow(2, 0, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let k = qkv.narrow(2, d, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let v = qkv.narrow(2, d * 2, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-
+        let (q, k, v) = self.split_qkv(&qkv)?;
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
         let xs = match local_window {
             Some(window) => candle_flash_attn::flash_attn_windowed(
@@ -450,22 +430,8 @@ impl ModernBertAttention {
         let (total_tokens, d) = packed_hidden_states.dims2()?;
         let qkv = packed_hidden_states.apply(&self.qkv)?;
 
-        let q = qkv.narrow(1, 0, d)?.reshape((
-            total_tokens,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let k = qkv.narrow(1, d, d)?.reshape((
-            total_tokens,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let v = qkv.narrow(1, d * 2, d)?.reshape((
-            total_tokens,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-
+        let (q, k, v) = self.split_qkv(&qkv.unsqueeze(0)?)?;
+        let v = v.squeeze(0)?;
         let (q, k) = self
             .rotary_emb
             .apply_rotary_emb_packed(&q, &k, positions, valid_lens)?;
@@ -517,25 +483,7 @@ impl ModernBertAttention {
         let (b, seq_len, d) = hidden_states.dims3()?;
         let qkv = hidden_states.apply(&self.qkv)?;
 
-        let q = qkv.narrow(2, 0, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let k = qkv.narrow(2, d, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-        let v = qkv.narrow(2, d * 2, d)?.reshape((
-            b,
-            seq_len,
-            self.num_attention_heads,
-            self.attention_head_size,
-        ))?;
-
+        let (q, k, v) = self.split_qkv(&qkv)?;
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
         let q = q.reshape((
             b * seq_len,

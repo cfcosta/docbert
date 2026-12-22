@@ -21,16 +21,18 @@ extern "C" __global__ void apply_rotary_pair_bf16(
     const unsigned short *q, const unsigned short *k,
     const unsigned short *cos, const unsigned short *sin,
     unsigned short *out, unsigned int count, unsigned int tokens,
-    unsigned int heads, unsigned int dim
+    unsigned int heads, unsigned int dim, unsigned int token_gap
 ) {
     unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count / 2) return;
     unsigned int row = i / (dim / 2), col = i % (dim / 2);
     unsigned int a = row * dim + col, b = a + dim / 2;
     // Query tables broadcast across batches; packed inputs have batch size one.
-    unsigned int cs = ((row / heads) % tokens) * (dim / 2) + col;
+    unsigned int token = row / heads;
+    unsigned int gap = token * token_gap;
+    unsigned int cs = (token % tokens) * (dim / 2) + col;
     unsigned short c = cos[cs], s = sin[cs];
-    unsigned short q0 = q[a], q1 = q[b], k0 = k[a], k1 = k[b];
+    unsigned short q0 = q[a + gap], q1 = q[b + gap], k0 = k[a + gap], k1 = k[b + gap];
     out[a] = sub_bf16(mul_bf16(q0, c), mul_bf16(q1, s));
     out[b] = add_bf16(mul_bf16(q0, s), mul_bf16(q1, c));
     out[count + a] = sub_bf16(mul_bf16(k0, c), mul_bf16(k1, s));

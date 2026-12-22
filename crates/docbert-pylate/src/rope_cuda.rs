@@ -19,6 +19,7 @@ use candle_core::{
 
 struct RotaryPair {
     sin: Tensor,
+    token_gap: u32,
 }
 
 #[cfg(test)]
@@ -74,10 +75,14 @@ impl CustomOp3 for RotaryPair {
             "docbert_rope_pair",
             include_str!(concat!(env!("OUT_DIR"), "/rope_pair.ptx")),
         )?;
+        // All heads within a token are dense. QKV views skip two
+        // hidden widths between tokens and have no gap at the end.
+        let span =
+            count + (count / (heads * dim) - 1) * self.token_gap as usize;
         let q = q_values
-            .slice(q_layout.start_offset()..q_layout.start_offset() + count);
+            .slice(q_layout.start_offset()..q_layout.start_offset() + span);
         let k = k_values
-            .slice(k_layout.start_offset()..k_layout.start_offset() + count);
+            .slice(k_layout.start_offset()..k_layout.start_offset() + span);
         let cos = cos_values.slice(
             cos_layout.start_offset()..cos_layout.start_offset() + table_count,
         );
@@ -98,8 +103,9 @@ impl CustomOp3 for RotaryPair {
             .arg(&count)
             .arg(&tokens)
             .arg(&heads)
-            .arg(&dim);
-        // The caller validates shapes, contiguous BF16 storage and index bounds.
+            .arg(&dim)
+            .arg(&self.token_gap);
+        // The caller validates shapes, dense or interleaved BF16 views and index bounds.
         unsafe {
             launch.launch(LaunchConfig {
                 grid_dim: ((count / 2).div_ceil(256), 1, 1),
@@ -129,6 +135,11 @@ pub(crate) fn apply_rotary_pair(
     sin: &Tensor,
 ) -> Result<(Tensor, Tensor)> {
     let (batch, tokens, heads, dim) = q.dims4()?;
+    let dense = q.is_contiguous() && k.is_contiguous();
+    let interleaved = q.elem_count() <= u32::MAX as usize / 3
+        && q.elem_count() > 0
+        && q.stride() == [tokens * 3 * heads * dim, 3 * heads * dim, dim, 1]
+        && k.stride() == q.stride();
     // Dispatch covers FlashAttention head widths and aligned storage views.
     // The scalar kernel itself accepts any positive even head width.
     if q.device().is_cuda()
@@ -139,17 +150,25 @@ pub(crate) fn apply_rotary_pair(
         && dim.is_multiple_of(8)
         && q.elem_count() <= u32::MAX as usize / 2
         && q.dims() == k.dims()
+        && (dense || interleaved)
+        && cos.is_contiguous()
+        && sin.is_contiguous()
         && matches!(cos.dims(), &[rows, cols] if rows >= tokens && cols == dim / 2)
         && cos.dims() == sin.dims()
         && [q, k, cos, sin].iter().all(|tensor| {
-            tensor.is_contiguous()
-                && tensor.layout().start_offset().is_multiple_of(2)
+            tensor.layout().start_offset().is_multiple_of(2)
                 && tensor.dtype() == DType::BF16
                 && tensor.device().same_device(q.device())
         })
     {
-        let output =
-            q.apply_op3_no_bwd(k, cos, &RotaryPair { sin: sin.clone() })?;
+        let output = q.apply_op3_no_bwd(
+            k,
+            cos,
+            &RotaryPair {
+                sin: sin.clone(),
+                token_gap: if dense { 0 } else { (2 * heads * dim) as u32 },
+            },
+        )?;
         // Both views stay contiguous, including K's nonzero storage offset.
         // FlashAttention consumes their strides and offsets without a copy.
         Ok((output.get(0)?, output.get(1)?))
@@ -306,6 +325,64 @@ mod tests {
                             .all(|offset| offset.is_multiple_of(2)),
                 );
                 assert_matches_candle(&q, &k, &cos, &sin, dispatches)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an Ampere or newer CUDA GPU"]
+    fn rotary_reads_projected_views_without_materializing_q_and_k() -> Result<()>
+    {
+        let device = Device::new_cuda(0)?;
+        for (b, t, h, d) in [
+            (1, 1, 1, 16),
+            (3, 7, 3, 80),
+            (1, 1072, 12, 64),
+            (2, 33, 12, 64),
+        ] {
+            let count = b * t * 3 * h * d;
+            // Distinct Q, K and V values at every token, including the
+            // full finite BF16 range and offsets into a larger allocation.
+            let data = (0..count)
+                .map(|i| {
+                    let bits = (i * 37 % 65536) as u32;
+                    f32::from_bits(
+                        (if bits & 0x7f80 == 0x7f80 { 0 } else { bits }) << 16,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let angles =
+                (0..t * d / 2).map(|i| i as f32 / 19.).collect::<Vec<_>>();
+            let cos = build_tensor(
+                &angles.iter().map(|x| x.cos()).collect::<Vec<_>>(),
+                &[t, d / 2],
+                8,
+                &device,
+            )?;
+            let sin = build_tensor(
+                &angles.iter().map(|x| x.sin()).collect::<Vec<_>>(),
+                &[t, d / 2],
+                8,
+                &device,
+            )?;
+            for offset in [0, 8, 1] {
+                let qkv =
+                    build_tensor(&data, &[b, t, 3, h, d], offset, &device)?;
+                let q = qkv.narrow(2, 0, 1)?.squeeze(2)?;
+                let k = qkv.narrow(2, 1, 1)?.squeeze(2)?;
+                assert_eq!(k.layout().start_offset(), offset + h * d);
+                assert_matches_candle(
+                    &q,
+                    &k,
+                    &cos,
+                    &sin,
+                    usize::from(offset != 1),
+                )?;
+                if t > 1 {
+                    assert!(!q.is_contiguous());
+                    assert_matches_candle(&q, &k.contiguous()?, &cos, &sin, 0)?;
+                }
             }
         }
         Ok(())
