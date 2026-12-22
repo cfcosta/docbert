@@ -168,6 +168,7 @@ fn model_show_json_cli_smoke() -> Result<(), Box<dyn std::error::Error>> {
     drop(config_db);
 
     let output = std::process::Command::new(docbert_bin()?)
+        .env_remove("DOCBERT_MODEL")
         .arg("--data-dir")
         .arg(tempdir.path())
         .arg("model")
