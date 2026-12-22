@@ -278,6 +278,7 @@ Refer to:
 - [Storage reference](./docs/storage.md)
 - [Library usage (`docbert-core`)](./docs/library-usage.md)
 - [Dependency reference](./docs/dependencies.md)
+- [CUDA audit and reproducible baselines](./docs/cuda-audit.md)
 - [MCP reference](./docs/mcp.md)
 
 ## License
