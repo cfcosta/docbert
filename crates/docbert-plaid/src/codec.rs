@@ -273,13 +273,13 @@ impl ResidualCodec {
                 self.bucket_cutoffs.len(),
             )));
         }
-        for pair in self.bucket_cutoffs.windows(2) {
-            if pair[0] > pair[1] || pair[0].is_nan() || pair[1].is_nan() {
-                return Err(PlaidError::InvalidCodec(
-                    "codec: bucket_cutoffs must be non-decreasing and finite"
-                        .into(),
-                ));
-            }
+        if !self.bucket_cutoffs.iter().all(|v| v.is_finite())
+            || !self.bucket_cutoffs.is_sorted()
+        {
+            return Err(PlaidError::InvalidCodec(
+                "codec: bucket_cutoffs must be non-decreasing and finite"
+                    .into(),
+            ));
         }
         Ok(())
     }
@@ -483,9 +483,9 @@ impl ResidualCodec {
         let retrieved = centroids_dev.index_select(&assign_chunk, 0)?;
         let residuals = tile.sub(&retrieved)?;
 
-        // Bucketize by accumulating `residuals >= cutoff` across
-        // cutoffs. Equivalent to PyTorch/fast-plaid's
-        // `bucketize(right=True)`.
+        // DocBERT chooses the first sample of the upper slice as the
+        // cutoff. Match bucket_for_value, including equality. fast-plaid
+        // uses a different quantizer and torch.bucketize(right=False).
         let mut buckets =
             Tensor::zeros((len, self.dim), candle_core::DType::U32, device)?;
         for i in 0..self.bucket_cutoffs.len() {
@@ -711,9 +711,9 @@ impl ResidualCodec {
 /// `2^nbits - 1` cutoffs and `2^nbits` weights, ready to plug into a
 /// [`ResidualCodec`]. Buckets are equal-quantile slices of the input:
 /// cutoffs are picked at `i / (2^nbits)` quantile positions, and each
-/// weight is the arithmetic mean of the residuals falling into that
-/// bucket. This matches fast-plaid's "fit" step and keeps the codec
-/// unbiased on the training distribution.
+/// weight is the arithmetic mean of the corresponding sorted slice.
+/// The first sample of the next slice is its inclusive lower bound.
+/// Ties can span training slices and encode to the same bucket.
 ///
 /// `residuals` is consumed and sorted in place, so the caller avoids
 /// the ~n·4-byte allocation a borrowed-slice version would need for an
@@ -782,9 +782,8 @@ pub fn train_quantizer(
 /// Return the index of the bucket that `value` falls into given a set of
 /// ascending cutoffs.
 ///
-/// Values strictly below the first cutoff go into bucket 0; values at or
-/// above the last cutoff go into the top bucket (`cutoffs.len()`). This
-/// matches the "lower-inclusive" convention used throughout PLAID.
+/// A value equal to a cutoff starts the next bucket. This follows
+/// DocBERT's [`train_quantizer`] and existing on-disk codebooks.
 fn bucket_for_value(value: f32, cutoffs: &[f32]) -> u8 {
     let mut idx = 0u8;
     for cutoff in cutoffs {
@@ -1022,6 +1021,32 @@ mod tests {
         let mut codec = two_bit_1d_codec_with_centroids(vec![0.0]);
         codec.bucket_cutoffs.push(1.0); // now 4 cutoffs, expected 3
         assert!(codec.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_nonfinite_cutoffs_even_with_only_one_boundary() {
+        let mut codec = ResidualCodec {
+            nbits: 1,
+            dim: 1,
+            centroids: vec![0.],
+            bucket_cutoffs: vec![0.],
+            bucket_weights: vec![-0.5, 0.5],
+        };
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            codec.bucket_cutoffs[0] = value;
+            assert!(codec.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn trained_cutoffs_belong_to_the_upper_slice() {
+        let (cutoffs, weights) =
+            train_quantizer((0..8).map(|x| x as f32).collect(), 2);
+        assert_eq!(cutoffs, [2., 4., 6.]);
+        assert_eq!(weights, [0.5, 2.5, 4.5, 6.5]);
+        for value in 0..8 {
+            assert_eq!(bucket_for_value(value as f32, &cutoffs), value / 2);
+        }
     }
 
     #[test]
