@@ -202,20 +202,26 @@ def check(args):
         }
     lengths = ref["documents.lengths"]
     expected, got = maxsim(ref, lengths), maxsim(actual, lengths)
+    max_delta = (expected - got).abs().max().item()
+    changes = (expected.argmax(1) != got.argmax(1)).sum().item()
     print(
         json.dumps(
             {
                 "snapshot": args.snapshot.name,
                 "mode": args.mode,
                 "batches": results,
-                "max_score_delta": (expected - got).abs().max().item(),
-                "top1_changes": (expected.argmax(1) != got.argmax(1)).sum().item(),
+                "max_score_delta": max_delta,
+                "top1_changes": changes,
             },
             allow_nan=False,
         )
     )
     if not all(row["min_cos"] >= args.min_cos for row in results.values()):
         raise SystemExit(f"token cosine below {args.min_cos}")
+    if changes:
+        raise SystemExit(f"{changes} queries changed their top document")
+    if not max_delta <= args.max_score_delta:
+        raise SystemExit(f"MaxSim delta {max_delta} exceeds {args.max_score_delta}")
 
 
 if __name__ == "__main__":
@@ -226,8 +232,9 @@ if __name__ == "__main__":
     actions.add_parser("generate")
     compare = actions.add_parser("check")
     compare.add_argument("binary", type=Path)
-    compare.add_argument("mode", choices=["cpu", "cuda-f32", "cuda-bf16"])
+    compare.add_argument("mode", choices=["cpu", "cuda-f32", "cuda-bf16", "cuda-f16"])
     compare.add_argument("--min-cos", type=float, required=True)
+    compare.add_argument("--max-score-delta", type=float, default=1e-4)
     options = parser.parse_args()
     if options.action == "generate":
         generate(options.snapshot, options.directory)

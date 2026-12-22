@@ -17,13 +17,16 @@ struct Batch {
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [snapshot, mode, output] = args.as_slice() else {
-        bail!("usage: encoder_reference SNAPSHOT cpu|cuda-f32|cuda-bf16 OUTPUT")
+        bail!(
+            "usage: encoder_reference SNAPSHOT cpu|cuda-f32|cuda-bf16|cuda-f16 OUTPUT"
+        )
     };
     ensure!(Path::new(snapshot).is_dir(), "missing local snapshot");
     let (device, dtype) = match mode.as_str() {
         "cpu" => (Device::Cpu, DType::F32),
         "cuda-f32" => (Device::new_cuda(0)?, DType::F32),
         "cuda-bf16" => (Device::new_cuda(0)?, DType::BF16),
+        "cuda-f16" => (Device::new_cuda(0)?, DType::F16),
         _ => bail!("unknown mode {mode}"),
     };
     let mut model: ColBERT = ColBERT::from(snapshot)
