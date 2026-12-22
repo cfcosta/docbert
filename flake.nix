@@ -231,6 +231,11 @@
               cudarc = cuda;
             };
           cudaforgePreBuild = ''
+            # cudaforge sizes its pool from the host, bypassing --cores.
+            # Let a smaller per-build budget cap concurrent nvcc processes.
+            if (( NIX_BUILD_CORES > 0 && NIX_BUILD_CORES * 2 < $(nproc) )); then
+              export CUDAFORGE_THREADS="$NIX_BUILD_CORES"
+            fi
             dest=$CUDAFORGE_HOME/git/checkouts/cutlass-7d49e6c7e2f8896c
             mkdir -p $CUDAFORGE_HOME/git/checkouts
             cp -r ${nvidia-cutlass} $dest
