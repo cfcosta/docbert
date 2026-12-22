@@ -358,3 +358,37 @@ from avoiding duplicate work on large shortlists. Replays on the F32
 encoder fixture also preserved ordered IDs and score bits. Separate
 coverage for receiving a nonempty pruning mask is essential because
 none of the SciFact queries exercises that case at these thresholds.
+
+## Read adjacent query scores together
+
+The [QSA selector](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L201-L212)
+reuses the same bank across many queries. In PLAID a document's token
+selects one center, shared across every query token. Store center-major
+scores, test the mask once and update all query maxima from a contiguous
+row. The F32 dots, document order within each maximum and final query
+sum are unchanged. This stage runs on the **host** even in a CUDA build.
+
+Both trials use `5a7e16aa4a8f` as A. The first, rejected trial used
+`if score > *max { *max = score }`. Inspecting the release executable
+with `objdump -d` showed scalar conditional updates in the inner loop.
+Changing only the assignment to `*max = if score > *max { score } else { *max }`
+enabled packed `maxps` instructions. This was the version kept in
+`65db6734279b`. The test compares 3,072 cases with a scalar query-first
+loop, including empty, repeated and fully masked inputs. A separate
+case changes the winner when a centroid falls just below the threshold.
+
+| Change      | Workload                                        | A (ms) | B (ms) | Paired A/B |  Wins |
+| ----------- | ----------------------------------------------- | -----: | -----: | ---------: | ----: |
+| Conditional | [65,536 rows](benchmarks/cuda/trans.json)       |  1.683 |  1.693 |     0.995× |  5/12 |
+| Conditional | [1,024 rows](benchmarks/cuda/trans-small.json)  |  0.081 |  0.081 |     1.010× |  7/12 |
+| Conditional | [SciFact 80](benchmarks/cuda/trans-80.json)     |  8.103 |  8.858 |     0.914× |  0/12 |
+| Conditional | [SciFact 800](benchmarks/cuda/trans-800.json)   |  9.937 | 10.613 |     0.942× |  0/12 |
+| Packed      | [65,536 rows](benchmarks/cuda/trans2.json)      |  1.686 |  1.678 |     1.005× |  9/12 |
+| Packed      | [1,024 rows](benchmarks/cuda/trans2-small.json) |  0.083 |  0.083 |     1.002× |  7/12 |
+| Packed      | [SciFact 80](benchmarks/cuda/trans2-80.json)    |  7.974 |  4.077 |     1.942× | 12/12 |
+| Packed      | [SciFact 800](benchmarks/cuda/trans2-800.json)  |  9.710 |  5.614 |     1.723× | 12/12 |
+
+Neither exhaustive synthetic workload runs this stage. The two 80-hit
+versions changed p95 from 13.27 to 13.09 ms and 13.07 to 5.33 ms
+respectively. The median regression in **all** pairs rejected the first
+version. Checking p95 alone would have missed it.
