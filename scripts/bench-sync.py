@@ -1,0 +1,150 @@
+"""Compare fresh docbert sync runs on bench-mcp.py's prepared SciFact files.
+
+Use the same source directory for both programs. Requires Python lmdb.
+Every process gets its own empty data directory. Compare logical LMDB
+records as serialized bytes, independent of page placement and txn IDs.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import lmdb
+from scifact import SHA256, read_archive
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def tables(path):
+    result = {}
+    with lmdb.open(
+        str(path), subdir=False, create=False, readonly=True, max_dbs=16
+    ) as env:
+        with env.begin() as txn:
+            names = list(txn.cursor().iternext(values=False))
+        for name in names:
+            hasher = hashlib.sha256()
+            count = 0
+            with env.begin(db=env.open_db(name, create=False)) as txn:
+                for key, value in txn.cursor():
+                    count += 1
+                    for part in (key, value):
+                        hasher.update(len(part).to_bytes(8, "little"))
+                        hasher.update(part)
+            result[name.decode()] = {"count": count, "sha256": hasher.hexdigest()}
+    return result
+
+
+def run(exe, args):
+    with TemporaryDirectory() as tmp:
+        data = Path(tmp)
+        env = dict(
+            os.environ,
+            DOCBERT_MODEL=str(args.model.resolve()),
+            DOCBERT_EMBEDDING_DTYPE=args.dtype,
+            DOCBERT_DATA_DIR=tmp,
+            HF_HUB_OFFLINE="1",
+        )
+        subprocess.run(
+            [exe, "collection", "add", args.source, "--name", "scifact"],
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        start = time.perf_counter()
+        process = subprocess.run(
+            [exe, "sync"], env=env, check=False, capture_output=True, text=True
+        )
+        elapsed = time.perf_counter() - start
+        logs = process.stdout + process.stderr
+        if (
+            process.returncode
+            or f"device=cuda, dtype={args.dtype}" not in logs
+            or "Sync complete" not in logs
+        ):
+            raise ValueError(f"expected a successful CUDA sync: {logs[-1500:]}")
+        report = {
+            "config": tables(data / "config.db"),
+            "embedding": tables(data / "embeddings.db"),
+            "index": digest(data / "plaid.idx"),
+        }
+        if any(
+            report["config"][name]["count"] != 5183
+            for name in ["document_metadata", "doc_chunks"]
+        ):
+            raise ValueError("missing documents")
+        count = report["embedding"]["embeddings"]["count"]
+        if not count or count != report["config"]["chunk_owners"]["count"]:
+            raise ValueError("unexpected owner count")
+        return elapsed, report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("model", type=Path)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument(
+        "source", type=Path, help="scifact subdirectory created by bench-mcp.py prepare"
+    )
+    parser.add_argument("--pairs", type=int, default=4)
+    parser.add_argument("--dtype", choices=("bf16", "f32"), default="bf16")
+    args = parser.parse_args()
+    if args.pairs < 2 or args.pairs % 2:
+        parser.error("use an even number of pairs")
+    if not args.model.is_dir():
+        parser.error("use a local model snapshot")
+    corpus, _, _ = read_archive(args.archive)
+    if len(list(args.source.iterdir())) != len(corpus) or any(
+        (args.source / f"{key}.md").read_bytes() != text.encode()
+        for key, text in corpus.items()
+    ):
+        parser.error("the source files differ from the pinned corpus")
+    exes = {"a": args.baseline.resolve(), "b": args.candidate.resolve()}
+    result = {
+        "dataset": SHA256,
+        "dtype": args.dtype,
+        "model": args.model.name,
+        "commands": {key: digest(path) for key, path in exes.items()},
+        "lmdb_version": lmdb.__version__,
+        "pairs": [],
+    }
+    ratios = []
+    for i in range(args.pairs):
+        pair = {}
+        for key in "ab" if i % 2 == 0 else "ba":
+            elapsed, data = run(exes[key], args)
+            expected = result.setdefault("outputs", data)
+            if expected != data:
+                raise ValueError(
+                    f"outputs differ for pair {i + 1} {key}: {expected} vs {data}"
+                )
+            pair[key] = elapsed
+            print(i + 1, key, elapsed, file=sys.stderr, flush=True)
+        result["pairs"].append(pair)
+        ratios.append(pair["a"] / pair["b"])
+    summary = {
+        f"{side}_seconds": statistics.median(p[side] for p in result["pairs"])
+        for side in exes
+    }
+    result["summary"] = {
+        **summary,
+        "median_speedup": statistics.median(ratios),
+        "wins": sum(r > 1 for r in ratios),
+    }
+    print(json.dumps(result, allow_nan=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
