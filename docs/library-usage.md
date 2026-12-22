@@ -521,6 +521,17 @@ fn main() -> docbert_core::Result<()> {
 }
 ```
 
+### Choosing the semantic scorer
+
+The high-level `search::run` and `search::semantic` functions share the
+[server scoring policy](mcp.md#semantic-search-settings). A CUDA process
+can release the cached index and CUDA memory pool via
+`docbert_core::plaid::release_cached_device_memory()`. For callers
+that supply their own index, `docbert_core::plaid::search` keeps
+`SearchParams::paper_defaults(top_k)`. Use the lower-level
+`docbert_plaid::search::search` with `SearchParams::exhaustive(top_k)`
+for an explicit full scan of the compressed index.
+
 ## `search::semantic(...)`
 
 Use this when you want semantic-only retrieval of the stored document set.

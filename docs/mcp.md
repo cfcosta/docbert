@@ -32,6 +32,34 @@ vectors from a different precision or an earlier encoder implementation.
 The storage format still rounds normalized components to BF16 and
 quantizes the PLAID residuals. See the [CUDA audit](cuda-audit.md).
 
+## Semantic search settings
+
+Set these variables in the MCP server environment. Restart the server
+after changing them. They apply to `semantic_search` and the semantic
+part of `search`. Keyword search is independent.
+
+| `DOCBERT_PLAID_SEARCH` | Chunks scored with MaxSim                                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `auto` (default)       | Every chunk when the decoded CUDA index fits the cache budget. CPU and larger indexes use the PLAID shortlist.          |
+| `shortlist`            | The original PLAID candidates selected by probing and approximate centroid scores. Some relevant chunks can be dropped. |
+| `exhaustive`           | Every indexed chunk on any device. This can be expensive on large indexes.                                              |
+
+`DOCBERT_PLAID_CACHE_MIB` sets the CUDA cache budget in whole MiB
+(default 512). Set it to `0` with `exhaustive` to stream every chunk
+on every request. With `auto`, zero selects the shortlist. The budget
+covers normalized F32 rows and segment offsets. Allow more VRAM for the
+model, scratch space and concurrent queries. When spare VRAM is low,
+an eligible exhaustive search streams the rows and keeps the same
+scoring policy. Use `DOCBERT_LOG=debug` to see which path ran.
+
+Switching between the shortlist and exhaustive scoring can change
+rankings. Neither setting changes the index or requires a rebuild.
+Exhaustive scoring uses the same pooled, quantized index and the same
+limit on the number of matching chunks passed to owner lookup. Collection
+filters and multiple hits for one document can still reduce the number of
+results. See [index lifetime](storage.md#plaid-index-and-cuda-cache)
+and [measurements on SciFact](strata.md#measure-the-stdio-server).
+
 ## Available MCP surfaces
 
 ### Tools

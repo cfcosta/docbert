@@ -167,12 +167,9 @@ docbert makes the chunks with these parameters:
 - The overlap default is `0`.
 - If the selected model path is local and has `config_sentence_transformers.json`, docbert reads `document_length` and calculates the chunk size from it.
 
-docbert makes the chunk IDs from the base document ID:
-
-- Chunk `0` keeps the base document ID.
-- The subsequent chunks get chunk-specific numeric IDs from the base document ID.
-
-As a result, one source document can have more than one embedding row in `embeddings.db`.
+Each chunk ID depends on its text and the model ID. Identical chunks
+can share a single embedding across documents. Each document retains
+its ordered list of chunks, including repeated text.
 
 ### Chunk byte offsets
 
@@ -188,12 +185,13 @@ This property is important for frontmatter-only documents. These documents can h
 
 ### Embedding storage
 
-CLI indexing writes the embeddings in batches. CLI indexing does these steps:
-
-1. It collects the chunk text for all prepared documents.
-2. It encodes the chunks with the active model.
-3. It writes the chunk embeddings to `embeddings.db`.
-4. It updates the `config.db` metadata for each file that it indexes correctly.
+For each batch the CLI plans chunks and checks which embeddings
+already exist. It queues each distinct missing chunk once, encodes it
+and commits it to `embeddings.db`. A full
+`docbert rebuild --refresh-embeddings` skips the reuse check.
+The CLI then commits the ordered chunk manifests and reverse ownership
+entries in `config.db` before updating document metadata. The embedding
+and configuration databases have separate transactions.
 
 ## Stage 6: metadata and snapshot storage
 
@@ -250,14 +248,17 @@ The BM25 part has these properties:
 
 ### Step 2: semantic part
 
-The semantic part uses the same PLAID query pipeline as `search::semantic`:
-
-1. It reads the PLAID index from `plaid.idx` (this gives `PlaidIndexMissing` if the index is missing).
-2. It reads the document metadata from `config.db`. It can keep only the metadata for the specified collection.
-3. It encodes the query with the active ColBERT model through `model.encode_query(...)`.
-4. It gets more candidates than the count (`max(count * 8, 64)`) from `plaid::search`.
-5. It keeps one entry for each base document, with the id of the best chunk.
-6. It keeps a maximum of `100` candidates by score.
+1. Load the current [PLAID snapshot](storage.md#plaid-index-and-cuda-cache)
+   and encode the query with the active ColBERT model.
+2. Under the default `auto` policy, score every indexed chunk on CUDA if
+   the decoded index fits 512 MiB. On CPU and for larger indexes, select
+   the PLAID shortlist and score the surviving chunks. See [settings](mcp.md#semantic-search-settings).
+3. Pass up to 800 highest-scoring chunks to owner lookup. Read candidate
+   owners and their metadata from `config.db`. Drop owners without
+   metadata and apply any collection filter.
+4. Keep the best chunk score for each surviving document. Break equal
+   document scores by ascending numeric document ID. Send up to 100
+   documents to fusion.
 
 ### Step 3: Reciprocal Rank Fusion
 
@@ -280,17 +281,13 @@ docbert ignores `min_score` in RRF mode, because the RRF scores do not use the B
 
 ## Semantic-only search sequence
 
-docbert does semantic-only search in `docbert_core::search::semantic`. docbert does these steps:
-
-1. It reads the PLAID index (this gives `PlaidIndexMissing` if the index is missing).
-2. It reads all document metadata from `config.db`.
-3. It can keep only one collection.
-4. It encodes the query with the active ColBERT model.
-5. It gets more candidates than the count (`max(count * 8, 64)`) from `plaid::search`.
-6. It keeps one entry for each base document, with the id and score of the best chunk.
-7. It removes the results below the `min_score` value.
-8. It keeps a maximum of `count` results, unless you set `all`.
-9. It reads the titles from the file data on disk.
+`docbert_core::search::semantic` follows the same steps as the
+[hybrid semantic part](#step-2-semantic-part) with a chunk limit of
+`max(count × 8, 64)` before checking owners and collections.
+It applies `min_score` to the best chunk score for each document, then
+keeps up to `count` documents and reads their titles. The CLI's
+`--all` skips the final truncation. The earlier chunk limit still
+applies, even when MaxSim scores every chunk.
 
 ## Result data and document reads
 

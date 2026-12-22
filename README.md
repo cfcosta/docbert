@@ -272,6 +272,15 @@ RRF ignores `--min-score` because the RRF scores are not on the BM25 scale. docb
 
 Semantic-only search does not do a BM25 search. This search ranks the documents directly with the PLAID index.
 
+**CUDA scoring policy.** By default, MCP and CLI score all indexed
+chunks when the decoded rows and offsets fit a 512 MiB CUDA cache.
+MCP reuses those rows across requests. Larger indexes and CPU searches
+use the PLAID shortlist. This can change semantic and hybrid rankings
+on small CUDA indexes. Set `DOCBERT_PLAID_SEARCH=shortlist` to retain
+the old candidate selection, or `exhaustive` to score all chunks on
+any device. See [MCP search settings](docs/mcp.md#semantic-search-settings)
+and the [stdio measurements](docs/strata.md#measure-the-stdio-server).
+
 A PLAID index is necessary for the two modes. Without this index, search gives `Error::PlaidIndexMissing`. You can make this index with `docbert sync`, `docbert rebuild`, or `docbert reindex`.
 
 Refer to:

@@ -295,6 +295,31 @@ Entries from docbert releases before 1.0 had row-major `f32` data. docbert does 
 
 The embeddings use the most space of all docbert data. Thus `embeddings.db` usually uses the most disk space in docbert.
 
+## PLAID index and CUDA cache
+
+A writer creates a temporary file beside `plaid.idx` and publishes the
+finished index by atomic replacement. Keep enough disk space for both
+versions during a write. A failed write leaves the previous index
+available. This replacement covers one file. The LMDB databases and
+Tantivy commit separately.
+
+The process shares one deserialized index across requests. It checks
+the path, modification time, length and, on Unix, device and inode on
+the same open handle that supplies the bytes. A replacement or removal
+invalidates that entry on the next lookup. In-flight queries can finish
+with their previous version. Two versions may briefly occupy memory
+during a refresh. On systems without Unix file identity, avoid replacing
+an index externally while preserving both length and modification time.
+
+For eligible CUDA searches the process also keeps a decoded copy of
+that version. Its upper bound in bytes is
+`4 × pooled_token_count × dimension + 8 × indexed_chunk_count`.
+The actual allocation for offsets depends on the number of nonempty
+chunks and batches. Before preparing the copy, docbert checks for at
+least 256 MiB of free VRAM beyond the estimate. It streams the same rows
+if that check fails. This check cannot reserve memory against competing
+processes. See [semantic search settings](mcp.md#semantic-search-settings).
+
 ## Tantivy storage details
 
 The `tantivy/` directory keeps the lexical index entries for each prepared document.

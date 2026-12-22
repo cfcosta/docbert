@@ -211,6 +211,7 @@ The LMDB reader and writer locks let many processes use one data dir at the same
 | `bytemuck`    | `1.25.1` | Efficient `f32`/byte conversions for on-disk index serialization                      |
 | `candle-core` | `0.11.0` | Tensor ops for k-means assignment and MaxSim batch matmul (GPU under the `cuda` flag) |
 | `rand`        | `0.10`   | Randomized centroid initialization                                                    |
+| `tempfile`    | `3`      | Publish a completed PLAID index by atomic replacement and isolate round-trip tests    |
 | `thiserror`   | `2`      | Error definitions                                                                     |
 
 ### Direct dev-dependencies
@@ -220,7 +221,6 @@ The LMDB reader and writer locks let many processes use one data dir at the same
 | `criterion` | `0.8`   | Benchmarks (`kmeans`, `codec`, `search`, `build_index`) |
 | `hegeltest` | `0.54`  | Property-based / parameterized test helpers             |
 | `rand`      | `0.10`  | Random fixtures for kmeans/MaxSim tests                 |
-| `tempfile`  | `3`     | Temporary directories for index round-trip tests        |
 
 ### `docbert-plaid` feature relationships
 

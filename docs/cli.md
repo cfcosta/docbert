@@ -520,6 +520,12 @@ docbert selects the resolved model for commands in this sequence:
 | `DOCBERT_EMBEDDING_DTYPE`      | Sets the encoder precision. CUDA ModernBERT defaults to `bf16`. Other combinations default to `f32`. The `f16` override is experimental. See the [CUDA audit](cuda-audit.md).                                                                              |
 | `DOCBERT_EMBEDDING_BATCH_SIZE` | Overrides the embedding batch size that docbert uses when it encodes documents (default: 32 on CPU, 64 on CUDA/Metal). On accelerated devices, the value is a token-budget limit (`batch_size × document_length`). It is not a fixed document count.       |
 
+`DOCBERT_PLAID_SEARCH` and `DOCBERT_PLAID_CACHE_MIB` also apply to
+`search`, `ssearch` and `mcp`. The defaults are `auto` and `512`.
+A one-shot CLI search pays the cost of loading the index and preparing
+the rows on each invocation. See [semantic search settings](mcp.md#semantic-search-settings)
+for the available modes and the effect on ranking.
+
 ## Exit behavior
 
 If a command does not have an error, the exit status of the CLI is `0`. docbert shows the errors through the shared error path. The errors stop the command with a non-zero exit status.
