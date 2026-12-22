@@ -18,13 +18,14 @@
 //!      `ndocs`).
 //!    - Stage 3 (paper §4.2): approximate MaxSim without pruning on
 //!      the Stage 2 survivors; keep top `n_candidate_docs / 4` (paper's
-//!      `ndocs/4` empirical heuristic), clamped to at least `top_k`.
+//!      `ndocs/4` empirical heuristic rounded up). The paper defaults
+//!      ensure this limit is at least `top_k`.
 //! 5. Decode the survivors' stored residual codes into approximate
 //!    embeddings and compute exact MaxSim against the query.
 //! 6. Sort by exact MaxSim score and return the top-`top_k`.
 //!
 //! The pruning and interaction stages share a precomputed
-//! `[n_query_tokens, n_centroids]` query-centroid score matrix that
+//! `[n_centroids, n_query_tokens]` query-centroid score matrix that
 //! step 1 would conceptually compute anyway, and together they
 //! drastically shrink the set of candidates reaching the expensive
 //! decode in step 5. Callers that want the legacy behaviour (every
@@ -78,8 +79,8 @@ impl SearchParams {
     /// | > 100        | 4      | 0.4  | 4096  |
     ///
     /// The paper derives these empirically on MS MARCO and LoTTE; they
-    /// trade a small recall hit for large latency wins versus an
-    /// exhaustive probe. `ndocs` is always at least `4 * top_k` so
+    /// reduce work at the cost of recall. Check against exhaustive
+    /// search on your own collection. `ndocs` is at least `4 * top_k` so
     /// Stage 3's `ndocs/4` shortlist can still return enough candidates
     /// for the caller's requested result count.
     pub const fn paper_defaults(top_k: usize) -> Self {
@@ -159,6 +160,7 @@ pub fn search(
     // both candidate generation and centroid interaction; centroid
     // interaction uses the full qc_scores matrix for approximate
     // per-doc scoring.
+    let n_q = query_tokens.len() / dim;
     let qc_scores: Option<Vec<f32>> = (params
         .centroid_score_threshold
         .is_some()
@@ -171,14 +173,12 @@ pub fn search(
     }
     let pruned_mask: Option<Vec<bool>> =
         match (qc_scores.as_ref(), params.centroid_score_threshold) {
-            (Some(scores), Some(threshold)) => {
-                let per_cent = per_centroid_max_scores(
-                    scores,
-                    query_tokens.len() / dim,
-                    n_centroids,
-                );
-                Some(per_cent.iter().map(|&s| s < threshold).collect())
-            }
+            (Some(scores), Some(threshold)) => Some(
+                scores
+                    .chunks_exact(n_q)
+                    .map(|row| row.iter().all(|&score| score < threshold))
+                    .collect(),
+            ),
             _ => None,
         };
 
@@ -189,8 +189,8 @@ pub fn search(
     if n_probe < n_centroids {
         for (qi, token) in query_tokens.chunks_exact(dim).enumerate() {
             let ids = if let Some(scores) = &qc_scores {
-                let row = &scores[qi * n_centroids..(qi + 1) * n_centroids];
-                top_indices(row.iter().copied().enumerate().collect(), n_probe)
+                let dots = scores.chunks_exact(n_q).map(|row| row[qi]);
+                top_indices(dots.enumerate().collect(), n_probe)
             } else {
                 // Keep the one-row memory bound when no later stage
                 // needs the score matrix.
@@ -239,9 +239,6 @@ pub fn search(
     if let (Some(n_stage2), Some(qc_scores)) =
         (params.n_candidate_docs, qc_scores.as_ref())
     {
-        let n_q = query_tokens.len() / dim;
-        let n_c = index.codec.num_centroids();
-
         // With an empty mask the two rankings and their tie-breaks
         // coincide. The smaller prefix can be selected directly.
         if n_stage2 == 0
@@ -254,7 +251,6 @@ pub fn search(
                 index,
                 qc_scores,
                 n_q,
-                n_c,
                 pruned_mask.as_deref(),
                 n_stage2,
             )?;
@@ -264,15 +260,13 @@ pub fn search(
         // survivors down to `ndocs/4`, matching the paper's empirical
         // heuristic. Callers that want top-`k` results should set
         // `n_candidate_docs >= 4 * top_k` so Stage 3 doesn't undershoot
-        // their requested result count. docbert-core's default already
-        // does this (8 * top_k).
+        // their requested result count. The paper defaults do this.
         let n_stage3 = n_stage2.div_ceil(4).max(1);
         candidate_idxs = shortlist_by_approx_score(
             candidate_idxs,
             index,
             qc_scores,
             n_q,
-            n_c,
             None,
             n_stage3,
         )?;
@@ -367,7 +361,7 @@ fn top_indices(mut scored: Vec<(usize, f32)>, n: usize) -> Vec<usize> {
     scored.into_iter().map(|(i, _)| i).collect()
 }
 
-/// Compute the row-major `[n_q, n_centroids]` matrix of query-to-centroid
+/// Compute the row-major `[n_centroids, n_q]` matrix of query-to-centroid
 /// dot products used by PLAID's centroid-interaction stage.
 ///
 /// Materialising the whole matrix once amortises the per-centroid work
@@ -381,9 +375,9 @@ fn query_centroid_score_matrix(
     let n_q = query_tokens.len() / dim;
     let n_c = centroids.len() / dim;
     let mut out = vec![0.0f32; n_q * n_c];
-    for (qi, q) in query_tokens.chunks_exact(dim).enumerate() {
-        for (ci, c) in centroids.chunks_exact(dim).enumerate() {
-            out[qi * n_c + ci] = dot(q, c);
+    for (ci, c) in centroids.chunks_exact(dim).enumerate() {
+        for (qi, q) in query_tokens.chunks_exact(dim).enumerate() {
+            out[ci * n_q + qi] = dot(q, c);
         }
     }
     out
@@ -401,21 +395,20 @@ fn shortlist_by_approx_score(
     index: &Index,
     qc_scores: &[f32],
     n_q: usize,
-    n_centroids: usize,
     mask: Option<&[bool]>,
     limit: usize,
 ) -> Result<Vec<usize>> {
     if candidate_idxs.len() <= limit {
         return Ok(candidate_idxs);
     }
+    let mut best = vec![f32::NEG_INFINITY; n_q];
     let approx: Vec<(usize, f32)> = candidate_idxs
         .into_iter()
         .map(|doc_idx| {
             let score = approx_centroid_interaction_score(
                 index.doc_centroid_ids(doc_idx),
                 qc_scores,
-                n_q,
-                n_centroids,
+                &mut best,
                 mask,
             );
             (doc_idx, score)
@@ -429,34 +422,10 @@ fn shortlist_by_approx_score(
     Ok(top_indices(approx, limit))
 }
 
-/// For every centroid, return the max dot-product score achieved by
-/// any query token against that centroid.
-///
-/// PLAID's centroid pruning uses this "best any-query score" to cheaply
-/// rank centroids by query relevance: a centroid whose best score
-/// across all query tokens is still small cannot usefully participate
-/// in MaxSim, so it can be dropped without hurting top-K.
-fn per_centroid_max_scores(
-    qc_scores: &[f32],
-    n_q: usize,
-    n_centroids: usize,
-) -> Vec<f32> {
-    let mut out = vec![f32::NEG_INFINITY; n_centroids];
-    for q in 0..n_q {
-        let row = &qc_scores[q * n_centroids..(q + 1) * n_centroids];
-        for (c, &s) in row.iter().enumerate() {
-            if s > out[c] {
-                out[c] = s;
-            }
-        }
-    }
-    out
-}
-
 /// Approximate MaxSim for one candidate doc using only the centroids
 /// the doc touches. This is PLAID's centroid-interaction score:
 ///
-/// `Σ_q max_{c ∈ unique_centroids(doc)} qc_scores[q, c]`
+/// `Σ_q max_{c ∈ unique_centroids(doc)} qc_scores[c, q]`
 ///
 /// Duplicate centroid ids within the doc are filtered implicitly: a
 /// centroid that appears twice can't beat itself in the max, so the
@@ -470,41 +439,29 @@ fn per_centroid_max_scores(
 fn approx_centroid_interaction_score(
     doc_centroid_ids: &[u32],
     qc_scores: &[f32],
-    n_q: usize,
-    n_centroids: usize,
+    best: &mut [f32],
     pruned_mask: Option<&[bool]>,
 ) -> f32 {
     if doc_centroid_ids.is_empty() {
         return 0.0;
     }
-    // If every token's centroid is pruned, the doc has no D̃ rows left;
-    // report −∞ so the caller's ranking drops it instead of a
-    // deceptive 0.0.
-    if let Some(mask) = pruned_mask
-        && doc_centroid_ids.iter().all(|cid| mask[*cid as usize])
-    {
-        return f32::NEG_INFINITY;
-    }
-    let mut total = 0.0f32;
-    for q in 0..n_q {
-        let row = &qc_scores[q * n_centroids..(q + 1) * n_centroids];
-        let mut best = f32::NEG_INFINITY;
-        for &cid in doc_centroid_ids {
-            if let Some(mask) = pruned_mask
-                && mask[cid as usize]
-            {
-                continue;
-            }
-            let s = row[cid as usize];
-            if s > best {
-                best = s;
-            }
+    // Scan each token and test its mask once. Adjacent query lanes
+    // can update their maxima in parallel, keeping document order.
+    let n_q = best.len();
+    best.fill(f32::NEG_INFINITY);
+    for &cid in doc_centroid_ids {
+        let c = cid as usize;
+        if pruned_mask.is_some_and(|mask| mask[c]) {
+            continue;
         }
-        if best.is_finite() {
-            total += best;
+        let row = &qc_scores[c * n_q..(c + 1) * n_q];
+        for (max, &score) in best.iter_mut().zip(row) {
+            *max = if score > *max { score } else { *max };
         }
     }
-    total
+    // Sum in the original query order, including the initial +0. If
+    // every token was masked, all terms are still negative infinity.
+    best.iter().fold(0f32, |sum, &score| sum + score)
 }
 
 /// Score a batch of candidate docs against `query_tokens` with a
@@ -1481,6 +1438,51 @@ mod tests {
     }
 
     #[test]
+    fn a_nonempty_mask_must_keep_the_first_shortlist_pass() {
+        // All five documents tie after masking the north centroid. Only
+        // the last one also has a northern token. It wins if and only
+        // if it survives the first pass, whose tie-break is index order.
+        let docs: Vec<_> = (0..5)
+            .map(|i| {
+                let mut tokens = vec![1., 0.];
+                if i == 4 {
+                    tokens.extend_from_slice(&[0., 1.]);
+                }
+                DocumentTokens {
+                    doc_id: 50 - i,
+                    n_tokens: tokens.len() / 2,
+                    tokens,
+                }
+            })
+            .collect();
+        let mut index = build_index(&docs, params()).unwrap();
+        let east = index.doc_centroid_ids(0)[0] as usize;
+        let north = index.doc_centroid_ids(4)[1] as usize;
+        assert_ne!(east, north);
+        index.codec.centroids[2 * east] = 0.9;
+        index.codec.centroids[2 * north + 1] = 0.4;
+        for (threshold, expected) in
+            [(None, 46), (Some(0.4), 46), (Some(0.5), 50)]
+        {
+            let params = SearchParams {
+                top_k: 1,
+                n_probe: 2,
+                n_candidate_docs: Some(4),
+                centroid_score_threshold: threshold,
+            };
+            let query = [1., 0., 0., 1.];
+            let hits = search(&index, &query, params).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].doc_id, expected);
+            let params = SearchParams {
+                n_candidate_docs: Some(0),
+                ..params
+            };
+            assert!(search(&index, &query, params).unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn approx_score_skips_tokens_whose_centroid_is_pruned() {
         // Paper §4.3: D̃ must only be comprised of tokens whose centroid
         // passes the t_cs threshold. This directly exercises that
@@ -1489,20 +1491,19 @@ mod tests {
         // 3 centroids, 2 query tokens. Centroid 0 is strong for q0 only,
         // centroid 1 is strong for q1 only, centroid 2 is mediocre for
         // both. A doc with tokens in centroids [0, 2] would normally
-        // pull qc_scores[2] into the q1 max (because centroid 0 is weak
+        // pull centroid 2 into the q1 max (because centroid 0 is weak
         // for q1 and centroid 2 at least has 0.4). Pruning centroid 2
         // drops that contribution and only centroid 0's qc values
         // remain.
-        let n_q = 2;
-        let n_c = 3;
-        // qc_scores layout is row-major [n_q, n_c].
-        // q0 row: centroid 0 = 0.9, centroid 1 = 0.0, centroid 2 = 0.4.
-        // q1 row: centroid 0 = 0.0, centroid 1 = 0.9, centroid 2 = 0.4.
-        let qc = [0.9, 0.0, 0.4, 0.0, 0.9, 0.4];
+        let mut best = [0.0; 2];
+        // qc_scores layout is row-major [n_c, n_q].
+        // q0: centroid 0 = 0.9, centroid 1 = 0.0, centroid 2 = 0.4.
+        // q1: centroid 0 = 0.0, centroid 1 = 0.9, centroid 2 = 0.4.
+        let qc = [0.9, 0.0, 0.0, 0.9, 0.4, 0.4];
         let doc_cids: [u32; 2] = [0, 2];
 
         let unpruned =
-            approx_centroid_interaction_score(&doc_cids, &qc, n_q, n_c, None);
+            approx_centroid_interaction_score(&doc_cids, &qc, &mut best, None);
         // q0: max(0.9, 0.4) = 0.9; q1: max(0.0, 0.4) = 0.4. Total 1.3.
         assert!((unpruned - 1.3).abs() < 1e-5, "unpruned was {unpruned}");
 
@@ -1511,13 +1512,68 @@ mod tests {
         let pruned = approx_centroid_interaction_score(
             &doc_cids,
             &qc,
-            n_q,
-            n_c,
+            &mut best,
             Some(&pruned_mask),
         );
         // q0: max over {centroid 0} = 0.9; q1: max over {centroid 0} =
         // 0.0. Total 0.9.
         assert!((pruned - 0.9).abs() < 1e-5, "pruned was {pruned}");
+    }
+
+    #[test]
+    fn centroid_major_scores_match_scalar_query_loop_bit_for_bit() {
+        let mut state = 12345_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            state
+        };
+        for n_q in [1, 2, 3, 7, 8, 12, 17, 31, 32, 33, 65, 127] {
+            let n_c = 37;
+            let dim = 9;
+            let mut data = |n: usize| {
+                (0..n * dim)
+                    .map(|_| (next() as i32) as f32 / 1e9)
+                    .collect::<Vec<_>>()
+            };
+            let q = data(n_q);
+            let c = data(n_c);
+            let qc = query_centroid_score_matrix(&q, &c, dim);
+            let mut best = vec![f32::NAN; n_q];
+            for i in 0..128 {
+                let mask: Vec<_> =
+                    (0..n_c).map(|_| i == 1 || next() % 7 < 3).collect();
+                let ids: Vec<_> = (0..i).map(|_| next() % n_c as u32).collect();
+                for prune in [Some(mask.as_slice()), None] {
+                    let mut expected = 0.0f32;
+                    if !ids.is_empty() {
+                        for query in q.chunks_exact(dim) {
+                            let mut max = f32::NEG_INFINITY;
+                            for &id in &ids {
+                                let cid = id as usize;
+                                if !prune.is_some_and(|m| m[cid]) {
+                                    let score = dot(
+                                        query,
+                                        &c[cid * dim..(cid + 1) * dim],
+                                    );
+                                    if score > max {
+                                        max = score;
+                                    }
+                                }
+                            }
+                            expected += max;
+                        }
+                    }
+                    let actual = approx_centroid_interaction_score(
+                        &ids, &qc, &mut best, prune,
+                    );
+                    assert_eq!(
+                        actual.to_bits(),
+                        expected.to_bits(),
+                        "n_q={n_q} i={i}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1531,8 +1587,7 @@ mod tests {
         let score = approx_centroid_interaction_score(
             &doc_cids,
             &qc,
-            1,
-            1,
+            &mut [0.],
             Some(&mask),
         );
         assert!(
