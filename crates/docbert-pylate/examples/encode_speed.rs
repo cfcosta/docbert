@@ -12,7 +12,12 @@
 //! Usage:
 //!   encode_speed [--batch-size N] [--docs N] [--repeats N]
 //!                [--dtype f32|f16|bf16] [--uniform] [--queries]
-//!                [--cpu] [--parallel-batches] [--dump PATH | --compare PATH]
+//!                [--cpu] [--model SNAPSHOT_DIR] [--parallel-batches]
+//!                [--timed-corpus] [--dump PATH | --compare PATH [--exact]]
+//!
+//! With --timed-corpus, parity uses the benchmark documents or the
+//! individual interactive queries. --exact requires matching shapes,
+//! lengths and every output bit (including padding and signed zeros).
 //!
 //! Prints a single JSON object to stdout.
 //!
@@ -73,7 +78,7 @@ const WORDS: &[&str] = &[
 
 /// Build `count` documents. Varied mode samples target token lengths
 /// in [24, 320] (production chunks vary widely and often exceed the
-/// model's 180-token document_length, exercising truncation); uniform
+/// model's 300-token document_length, exercising truncation); uniform
 /// mode fixes ~300 tokens like the criterion bench.
 fn build_corpus(count: usize, uniform: bool) -> Vec<String> {
     let mut rng = Rng(0x00C0FFEE);
@@ -113,6 +118,25 @@ struct Dump {
     data: Vec<f32>,
 }
 
+fn validate(dims: (usize, usize, usize), lengths: &[u32], data: &[f32]) {
+    let (b, t, d) = dims;
+    assert!(b > 0 && t > 0 && d > 0);
+    assert_eq!(lengths.len(), b);
+    assert_eq!(data.len(), b * t * d);
+    assert!(data.iter().all(|x| x.is_finite()), "non-finite embedding");
+    for (i, &len) in lengths.iter().enumerate() {
+        assert!(
+            (1..=t).contains(&(len as usize)),
+            "invalid length for row {i}"
+        );
+        let padding = &data[(i * t + len as usize) * d..(i + 1) * t * d];
+        assert!(
+            padding.iter().all(|&x| x == 0.),
+            "nonzero padding in row {i}"
+        );
+    }
+}
+
 fn write_dump(path: &str, emb: &Tensor, lengths: &[u32]) {
     let (b, t, d) = emb.dims3().expect("3d embeddings");
     let data: Vec<f32> = emb
@@ -122,6 +146,7 @@ fn write_dump(path: &str, emb: &Tensor, lengths: &[u32]) {
         .expect("flatten")
         .to_vec1()
         .expect("to_vec1");
+    validate((b, t, d), lengths, &data);
     let mut bytes = Vec::with_capacity(24 + lengths.len() * 4 + data.len() * 4);
     for v in [b as u64, t as u64, d as u64] {
         bytes.extend_from_slice(&v.to_le_bytes());
@@ -141,6 +166,17 @@ fn read_dump(path: &str) -> Dump {
         u64::from_le_bytes(bytes[o..o + 8].try_into().unwrap()) as usize
     };
     let (b, t, d) = (u64_at(0), u64_at(8), u64_at(16));
+    let expected_size = b
+        .checked_mul(t)
+        .and_then(|v| v.checked_mul(d))
+        .and_then(|v| v.checked_add(b))
+        .and_then(|v| v.checked_mul(4))
+        .and_then(|v| v.checked_add(24));
+    assert_eq!(
+        expected_size,
+        Some(bytes.len()),
+        "dump payload size mismatch"
+    );
     let mut off = 24;
     let mut lengths = Vec::with_capacity(b);
     for _ in 0..b {
@@ -153,7 +189,7 @@ fn read_dump(path: &str) -> Dump {
         data.push(f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()));
         off += 4;
     }
-    assert_eq!(data.len(), b * t * d, "dump payload size mismatch");
+    validate((b, t, d), &lengths, &data);
     Dump {
         dims: (b, t, d),
         lengths,
@@ -169,6 +205,7 @@ fn compare_with_dump(
     lengths: &[u32],
     model: &ColBERT,
     queries: Option<&Tensor>,
+    exact: bool,
 ) -> serde_json::Value {
     let (b, t, d) = emb.dims3().expect("3d embeddings");
     let (rb, rt, rd) = reference.dims;
@@ -181,39 +218,51 @@ fn compare_with_dump(
         .to_vec1()
         .expect("to_vec1");
 
-    let mut min_cos = f32::INFINITY;
+    validate((b, t, d), lengths, &cur);
+    assert_eq!(lengths, reference.lengths, "token length mismatch");
+    let identical = reference.dims == (b, t, d)
+        && cur
+            .iter()
+            .zip(&reference.data)
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+    if exact {
+        assert!(identical, "output differs from reference dump");
+    }
+    let mut min_cos = 1f64;
     let mut sum_cos = 0f64;
     let mut max_abs = 0f32;
     let mut n_tokens = 0usize;
-    for i in 0..b {
-        assert_eq!(
-            lengths[i], reference.lengths[i],
-            "token length mismatch at sequence {i}"
-        );
-        for j in 0..(lengths[i] as usize).min(t).min(rt) {
+    for (i, &len) in lengths.iter().enumerate() {
+        for j in 0..len as usize {
             let cur_row = &cur[(i * t + j) * d..(i * t + j + 1) * d];
             let ref_row =
                 &reference.data[(i * rt + j) * d..(i * rt + j + 1) * d];
-            let mut dot = 0f32;
-            let mut na = 0f32;
-            let mut nb = 0f32;
-            for (a, r) in cur_row.iter().zip(ref_row) {
+            let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
+            for (&a, &r) in cur_row.iter().zip(ref_row) {
+                max_abs = max_abs.max((a - r).abs());
+                let (a, r) = (f64::from(a), f64::from(r));
                 dot += a * r;
                 na += a * a;
                 nb += r * r;
-                max_abs = max_abs.max((a - r).abs());
             }
-            let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-12);
+            // The query batch API returns no lengths. Right padding in
+            // non-expanding models is zero in both runs and has no angle.
+            if queries.is_none() && na == 0. && nb == 0. {
+                continue;
+            }
+            assert!(na > 0. && nb > 0., "zero embedding at {i}/{j}");
+            let cos = dot / (na.sqrt() * nb.sqrt());
             min_cos = min_cos.min(cos);
-            sum_cos += cos as f64;
+            sum_cos += cos;
             n_tokens += 1;
         }
     }
-
+    assert!(n_tokens > 0);
     let mut comparison = serde_json::json!({
+        "bit_identical": identical,
         "compared_tokens": n_tokens,
         "min_token_cosine": min_cos,
-        "mean_token_cosine": sum_cos / n_tokens.max(1) as f64,
+        "mean_token_cosine": sum_cos / n_tokens as f64,
         "max_abs_diff": max_abs,
     });
     let Some(queries) = queries else {
@@ -237,14 +286,32 @@ fn compare_with_dump(
         .expect("dtype")
         .to_device(&device)
         .expect("to cpu");
-    let ref_scores = model
-        .similarity(&queries, &ref_emb)
-        .expect("ref maxsim")
-        .data;
-    let cur_scores = model
-        .similarity(&queries, &cur_emb)
-        .expect("cur maxsim")
-        .data;
+    // Exclude document padding before max. Zero is greater than a
+    // negative dot product and would otherwise change the winner.
+    let scores = |docs: &Tensor| -> anyhow::Result<Vec<Vec<f32>>> {
+        let (_, width, _) = docs.dims3()?;
+        let mask = lengths
+            .iter()
+            .flat_map(|&len| {
+                (0..width).map(move |t| {
+                    if t < len as usize {
+                        0f32
+                    } else {
+                        f32::NEG_INFINITY
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let mask = Tensor::from_vec(mask, (1, b, 1, width), &device)?;
+        Ok(model
+            .raw_similarity(&queries, docs)?
+            .broadcast_add(&mask)?
+            .max(3)?
+            .sum(2)?
+            .to_vec2()?)
+    };
+    let ref_scores = scores(&ref_emb).expect("ref maxsim");
+    let cur_scores = scores(&cur_emb).expect("cur maxsim");
     let mut max_score_delta = 0f32;
     let mut top1_changes = 0usize;
     // For every flipped query, how far apart the two contenders were in
@@ -253,6 +320,7 @@ fn compare_with_dump(
     let mut top1_flip_margins = Vec::new();
     for (rq, cq) in ref_scores.iter().zip(&cur_scores) {
         for (r, c) in rq.iter().zip(cq) {
+            assert!(r.is_finite() && c.is_finite(), "non-finite MaxSim");
             max_score_delta = max_score_delta.max((r - c).abs());
         }
         let top = |row: &[f32]| {
@@ -285,9 +353,11 @@ fn compare_with_dump(
 fn main() {
     let args: Vec<String> = env::args().collect();
     let flag = |name: &str| -> Option<String> {
-        args.iter()
-            .position(|a| a == name)
-            .and_then(|i| args.get(i + 1).cloned())
+        args.iter().position(|a| a == name).map(|i| {
+            args.get(i + 1)
+                .unwrap_or_else(|| panic!("missing value for {name}"))
+                .clone()
+        })
     };
     let has = |name: &str| args.iter().any(|a| a == name);
 
@@ -310,12 +380,24 @@ fn main() {
         other => panic!("--dtype must be f32, f16, or bf16 (got {other})"),
     });
 
+    let exact = has("--exact");
+    let timed = has("--timed-corpus");
+    assert!(batch_size > 0 && repeats > 0 && n_docs > 0);
+    assert!(
+        !exact || compare_path.is_some(),
+        "--exact needs --compare PATH"
+    );
+    assert!(
+        compare_path.is_none() || dump_path.is_none(),
+        "choose --dump or --compare"
+    );
+    let model_id = flag("--model").unwrap_or_else(|| MODEL_ID.to_string());
     let device = if has("--cpu") {
         Device::Cpu
     } else {
         Device::new_cuda(0).expect("CUDA device 0 required")
     };
-    let mut builder = ColBERT::from(MODEL_ID)
+    let mut builder = ColBERT::from(&model_id)
         .with_device(device.clone())
         .with_batch_size(batch_size)
         .with_parallel_cuda_batches(should_parallelize_batches);
@@ -351,7 +433,9 @@ fn main() {
     let mean = wall_ms.iter().sum::<f64>() / wall_ms.len() as f64;
 
     let mut result = serde_json::json!({
-        "model": MODEL_ID,
+        "model": model_id,
+        "device": format!("{:?}", device.location()),
+        "wall_ms": wall_ms,
         "dtype": format!("{:?}", model.dtype).to_ascii_lowercase(),
         "batch_size": batch_size,
         "docs": n_docs,
@@ -379,6 +463,7 @@ fn main() {
             drop(out);
         }
         q_ms.sort_by(f64::total_cmp);
+        result["query_ms_p95"] = q_ms[q_ms.len() * 95 / 100].into();
         result["query_ms_p50"] = q_ms[q_ms.len() / 2].into();
         result["query_ms_min"] = q_ms[0].into();
     }
@@ -386,12 +471,37 @@ fn main() {
     if dump_path.is_some() || compare_path.is_some() {
         // Fixed parity corpora, independent of --docs. Query expansion rows
         // participate in MaxSim, so query dumps include every padded row.
-        let (emb, plens) = if bench_queries {
+        let (emb, plens) = if bench_queries && timed {
+            let queries = build_queries(32);
+            let rows: Vec<_> = queries
+                .iter()
+                .map(|q| {
+                    model
+                        .encode(std::slice::from_ref(q), true)
+                        .expect("parity q")
+                })
+                .collect();
+            let lengths: Vec<u32> =
+                rows.iter().map(|q| q.dim(1).unwrap() as u32).collect();
+            let width = *lengths.iter().max().unwrap();
+            let padded: Vec<_> = rows
+                .iter()
+                .zip(&lengths)
+                .map(|(q, &len)| {
+                    q.pad_with_zeros(1, 0, (width - len) as usize).unwrap()
+                })
+                .collect();
+            (Tensor::cat(&padded, 0).unwrap(), lengths)
+        } else if bench_queries {
             let emb = model
                 .encode(&build_queries(32), true)
                 .expect("parity queries");
             let (batch, tokens, _) = emb.dims3().expect("3d query embeddings");
             (emb, vec![tokens as u32; batch])
+        } else if timed {
+            model
+                .encode_documents_with_lengths(&corpus)
+                .expect("parity encode")
         } else {
             model
                 .encode_documents_with_lengths(&build_corpus(64, false))
@@ -417,6 +527,7 @@ fn main() {
                 &plens,
                 &model,
                 queries.as_ref(),
+                exact,
             );
         }
     }
