@@ -3,6 +3,8 @@
 Usage: bench-cuda.py MODE BASELINE CANDIDATE PAIRS [benchmark arguments ...]
 MODE is plaid, documents, queries, index or retrieval. Redirect standard output to save the run.
 Both binaries must implement the same version of the benchmark interface.
+For retrieval FIXTURE all resident, A decodes the full index on each search
+and B prepares it once per process. Use FIXTURE resident to test both warm.
 """
 
 import argparse
@@ -79,7 +81,16 @@ def run(exe, mode, flags, dump):
         )
         if key in result
     }
-    return times, digest, runtime
+    setup = None
+    if mode == "retrieval" and "resident_bytes" in result:
+        setup = {k: result[k] for k in ("resident_bytes", "prepare_ms", "first_ms")}
+        if (setup["resident_bytes"] > 0) != (flags[1] == "resident"):
+            raise ValueError("unexpected snapshot dispatch")
+        if any(not math.isfinite(t) or t < 0 for t in setup.values()):
+            raise ValueError("invalid retrieval preparation data")
+    elif mode == "retrieval" and flags[1] == "resident":
+        raise ValueError("no CUDA snapshot measurement")
+    return times, digest, runtime, setup
 
 
 def main():
@@ -117,9 +128,24 @@ def main():
         "binaries": {key: sha256(exe) for key, exe in binaries.items()},
         "pairs": [],
     }
+    commands = dict.fromkeys(binaries, args.flags)
     if args.mode == "retrieval":
-        if len(flags) != 2 or flags[1] not in ("10", "80", "100", "800", "all"):
-            parser.error("retrieval requires FIXTURE 10|80|100|800|all")
+        if flags[1:] == ["all", "resident"]:
+            commands = {
+                key: [args.flags[0], mode]
+                for key, mode in zip(binaries, flags[1:], strict=True)
+            }
+        elif len(flags) != 2 or flags[1] not in (
+            "10",
+            "80",
+            "100",
+            "800",
+            "all",
+            "resident",
+        ):
+            parser.error(
+                "retrieval requires FIXTURE 10|80|100|800|all|resident or FIXTURE all resident"
+            )
         folder = Path(flags[0])
         flags[0] = folder.name
         output["fixture"] = {
@@ -131,7 +157,13 @@ def main():
             order = "ab" if i % 2 == 0 else "ba"
             pair = {}
             for key in order:
-                times, digest, runtime = run(binaries[key], args.mode, args.flags, dump)
+                times, digest, runtime, setup = run(
+                    binaries[key], args.mode, commands[key], dump
+                )
+                if setup is not None:
+                    output.setdefault("preparation", {}).setdefault(key, []).append(
+                        setup
+                    )
                 if output.setdefault("runtime", runtime) != runtime:
                     raise ValueError(f"runtime changed in pair {i + 1}, binary {key}")
                 if output.setdefault("dump_sha256", digest) != digest:

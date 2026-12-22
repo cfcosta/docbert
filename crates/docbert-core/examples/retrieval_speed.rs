@@ -1,7 +1,7 @@
 //! Replay the same queries and persisted index through PLAID.
 //!
 //!   retrieval_speed prepare MODEL INPUTS.json NEW_DIRECTORY
-//!   retrieval_speed replay DUMP.json DIRECTORY TOP_K|all
+//!   retrieval_speed replay DUMP.json DIRECTORY TOP_K|all|resident
 //!
 //! INPUTS.json comes from scripts/check-encoder-reference.py. Each
 //! document is one input chunk. IDs are its zero-based corpus position.
@@ -105,14 +105,43 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
         })
         .collect();
     assert!(!queries.is_empty());
-    let params = if k == "all" {
+    let exhaustive = matches!(k, "all" | "resident");
+    let params = if exhaustive {
         SearchParams::exhaustive(index.num_documents())
     } else {
         SearchParams::paper_defaults(k.parse()?)
     };
     let device = default_device();
-    for query in queries.iter().take(5) {
-        search(&index, query, params)?;
+    device.synchronize()?;
+    let start = Instant::now();
+    #[cfg(feature = "cuda")]
+    let resident = if k == "resident" {
+        Some(
+            docbert_plaid::search::ResidentIndex::try_new(&index, 512 << 20)?
+                .ok_or("CUDA snapshot exceeds the 512 MiB replay budget")?,
+        )
+    } else {
+        None
+    };
+    #[cfg(feature = "cuda")]
+    let bytes = resident.as_ref().map_or(0, |index| index.storage_bytes());
+    #[cfg(not(feature = "cuda"))]
+    let bytes = 0;
+    device.synchronize()?;
+    let prepare_ms = start.elapsed().as_secs_f64() * 1e3;
+    let run = |query: &[f32]| {
+        #[cfg(feature = "cuda")]
+        if let Some(snapshot) = &resident {
+            return snapshot.search(query, params.top_k);
+        }
+        search(&index, query, params)
+    };
+    let first = Instant::now();
+    run(&queries[0])?;
+    device.synchronize()?;
+    let first_ms = first.elapsed().as_secs_f64() * 1e3;
+    for query in queries.iter().skip(1).take(4) {
+        run(query)?;
     }
     device.synchronize()?;
     let mut times = Vec::with_capacity(queries.len());
@@ -120,10 +149,10 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
     let mut n_hits = 0;
     for query in &queries {
         let start = Instant::now();
-        let hits = search(&index, query, params)?;
+        let hits = run(query)?;
         device.synchronize()?;
         times.push(start.elapsed().as_secs_f64() * 1e3);
-        if k == "all" {
+        if exhaustive {
             assert_eq!(hits.len(), index.num_documents());
         }
         n_hits += hits.len();
@@ -147,6 +176,7 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
         json!({
             "device":"cuda", "rows":index.num_tokens(), "docs":index.num_documents(), "centroids":index.params.k_centroids,
             "bits":index.params.nbits, "checked_samples":queries.len(),
+            "prepare_ms":prepare_ms, "first_ms":first_ms, "resident_bytes":bytes,
             "hits":n_hits, "query_ms_p50":times[times.len()/2],
             "query_ms_p95":times[times.len()*95/100], "search_ms":times.iter().sum::<f64>(),
         })
@@ -160,6 +190,6 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [action, model, inputs, output] if action == "prepare" => prepare(model, inputs, Path::new(output)),
         [action, dump, directory,k] if action == "replay" => replay(dump, Path::new(directory), k),
-        _ => Err("expected prepare MODEL INPUTS NEW_DIRECTORY or replay DUMP DIRECTORY TOP_K|all".into()),
+        _ => Err("expected prepare MODEL INPUTS NEW_DIRECTORY or replay DUMP DIRECTORY TOP_K|all|resident".into()),
     }
 }
