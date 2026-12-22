@@ -24,6 +24,14 @@ When the server starts, it:
 
 For each tool call or resource read, the server opens the config and embedding databases again as necessary. It does not keep those handles attached to one transaction permanently.
 
+For a comparison with the eager reference, set
+`DOCBERT_EMBEDDING_DTYPE=f32` for indexing and in the MCP client's
+server environment. Changing precision can change scores and rankings.
+Use `docbert rebuild --refresh-embeddings` if the store already contains
+vectors from a different precision or an earlier encoder implementation.
+The storage format still rounds normalized components to BF16 and
+quantizes the PLAID residuals. See the [CUDA audit](cuda-audit.md).
+
 ## Available MCP surfaces
 
 ### Tools

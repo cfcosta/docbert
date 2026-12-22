@@ -517,6 +517,7 @@ docbert selects the resolved model for commands in this sequence:
 | `DOCBERT_DATA_DIR`             | Overrides the data directory when you do not give `--data-dir`.                                                                                                                                                                                            |
 | `DOCBERT_MODEL`                | Overrides the resolved model when you do not give `--model`.                                                                                                                                                                                               |
 | `DOCBERT_LOG`                  | The tracing filter for the stderr log output (tracing-subscriber `EnvFilter` syntax). When you set it, `-v` does not change the verbosity. When you do not set it, the verbosity is `info` by default, `debug` with `-v`, and `trace` with `-vv` and more. |
+| `DOCBERT_EMBEDDING_DTYPE`      | Sets the encoder precision. CUDA ModernBERT defaults to `bf16`. Other combinations default to `f32`. The `f16` override is experimental. See the [CUDA audit](cuda-audit.md).                                                                              |
 | `DOCBERT_EMBEDDING_BATCH_SIZE` | Overrides the embedding batch size that docbert uses when it encodes documents (default: 32 on CPU, 64 on CUDA/Metal). On accelerated devices, the value is a token-budget limit (`batch_size × document_length`). It is not a fixed document count.       |
 
 ## Exit behavior

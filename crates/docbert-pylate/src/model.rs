@@ -460,8 +460,7 @@ impl ColBERT {
         // embeddings and can change rankings. See docs/cuda-audit.md.
         // Only ModernBERT is validated in half precision; other
         // architectures keep F32 unless the caller opts in explicitly.
-        // F16 is not a usable default: ModernBERT activations overflow
-        // its ±65504 range and produce NaN embeddings.
+        // F16 can overflow outside ±65504. Keep it opt-in.
         let dtype = dtype.unwrap_or({
             if architectures == "ModernBertModel" && device.is_cuda() {
                 DType::BF16
@@ -947,7 +946,9 @@ impl ColBERT {
         Ok((embeddings, lengths))
     }
 
-    /// Calculates the similarity scores between query and document embeddings.
+    /// Calculates MaxSim across every supplied document token. Trim
+    /// right padding first, since a zero row can beat a negative match.
+    /// Use [`Self::encode_documents_with_lengths`] to get the valid lengths.
     pub fn similarity(
         &self,
         queries_embeddings: &Tensor,

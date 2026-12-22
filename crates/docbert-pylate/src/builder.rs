@@ -157,11 +157,11 @@ impl ColbertBuilder {
 
     /// Sets the dtype the transformer trunk and Dense projection run in.
     ///
-    /// When unset, ModernBERT models on CUDA default to `BF16` (tensor-core
-    /// GEMMs, ~1.6× encode throughput, retrieval-equivalent output) and
-    /// everything else defaults to `F32`. Public embedding tensors are
-    /// always returned in `F32` regardless of this setting. `F16` overflows
-    /// to NaN on ModernBERT activations — prefer `BF16`.
+    /// ModernBERT on CUDA defaults to `BF16`. Other combinations default
+    /// to `F32`. Half precision changes token vectors and can change the
+    /// ranking. Choose `F32` for comparison with the eager reference.
+    /// Public embeddings are normalized and returned in `F32` in all
+    /// modes. The experimental `F16` mode can overflow on large activations.
     pub fn with_dtype(mut self, dtype: DType) -> Self {
         self.dtype = Some(dtype);
         self

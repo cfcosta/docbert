@@ -329,7 +329,7 @@ fn resolve_embedding_dtype(env_dtype: Option<&str>) -> Result<Option<DType>> {
 /// ```
 /// use docbert_core::ModelManager;
 ///
-/// // Create with default model (lightonai/LateOn)
+/// // Create with the configured model (defaults to lightonai/GTE-ModernColBERT-v1)
 /// let manager = ModelManager::new();
 /// assert!(!manager.is_loaded());
 ///
@@ -422,10 +422,8 @@ impl ModelManager {
 
     /// Ensures the model is loaded, downloading from HuggingFace Hub if needed.
     ///
-    /// The query prompt from `config_sentence_transformers.json` is overridden
-    /// with an empty string, so callers of `encode_query` don't need to prepend
-    /// anything and nothing is prepended by pylate either. Document prompts
-    /// still come from the model config.
+    /// DocBERT clears the optional query prompt. The checkpoint's query
+    /// prefix and document prefix and prompt still apply.
     fn ensure_loaded(&mut self) -> Result<&mut ColBERT> {
         Ok(self.ensure_loaded_and_config()?.0)
     }
@@ -515,8 +513,8 @@ impl ModelManager {
 
     /// Encodes a query string into ColBERT token-level embeddings.
     ///
-    /// docbert overrides the model's query prompt with an empty string, so
-    /// nothing is prepended to the query before tokenization.
+    /// Pass the plain query. The encoder supplies the checkpoint's prefix
+    /// (such as `[Q]`) and DocBERT clears the optional query prompt.
     ///
     /// Returns a 2D tensor of shape `[Q, D]` where Q is the number of query
     /// tokens and D is the embedding dimension.
@@ -529,7 +527,8 @@ impl ModelManager {
 
     /// Computes MaxSim similarity scores between query and document embeddings.
     ///
-    /// Both tensors must be 3D: `[batch, tokens, dimension]`. Returns a
+    /// Trim document padding first. Both tensors must have shape
+    /// `[batch, tokens, dimension]`. Returns a
     /// `Similarities` struct containing a `data: Vec<Vec<f32>>` matrix of scores.
     ///
     /// The model must already be loaded (via a prior `encode_*` call),

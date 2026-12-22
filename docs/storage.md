@@ -283,8 +283,8 @@ docbert writes each value in this format:
 - 4 bytes: the embedding dimension (`u32`, little-endian)
 - `token_count × dimension × 2` bytes: the `bf16` values (little-endian, 2 bytes each) in row-major sequence
 
-The final projection and normalization produce `f32` values even when the
-CUDA ModernBERT trunk uses `bf16`. Rounding those values to `bf16` for storage
+The encoder converts the projection output to `f32` before normalization,
+even when the CUDA ModernBERT trunk and projection use `bf16`. Rounding those values to `bf16` for storage
 loses precision and can affect near ties. The writer rejects nonfinite
 components, including finite inputs that overflow when rounded. The PLAID
 codec later quantizes residuals to 2 bits per dimension by default.
