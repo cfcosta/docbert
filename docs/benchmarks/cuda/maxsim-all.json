@@ -1,0 +1,116 @@
+{
+  "mode": "retrieval",
+  "args": ["fixture-pack-bf16", "all"],
+  "binaries": {
+    "a": "46c9abe0959c601d70385742b2d2544075ad0d570b74e74838fcaf7705388a50",
+    "b": "2e910082a62f943c79b653d6f6203214c91baefa5960a457cc8a6792eeac481f"
+  },
+  "pairs": [
+    {
+      "a": {
+        "query_ms_p50": 25.883211,
+        "query_ms_p95": 37.884122999999995,
+        "search_ms": 8167.161617999998
+      },
+      "b": {
+        "query_ms_p50": 13.121767,
+        "query_ms_p95": 15.300980000000001,
+        "search_ms": 3983.3109869999976
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 13.738719999999999,
+        "query_ms_p95": 16.163212,
+        "search_ms": 4148.6625760000015
+      },
+      "a": {
+        "query_ms_p50": 25.762696000000002,
+        "query_ms_p95": 38.244316,
+        "search_ms": 8064.065437000001
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 25.776,
+        "query_ms_p95": 38.592597,
+        "search_ms": 8043.553547000001
+      },
+      "b": {
+        "query_ms_p50": 13.13396,
+        "query_ms_p95": 15.406939,
+        "search_ms": 3986.5050530000026
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 13.685481,
+        "query_ms_p95": 16.262918000000003,
+        "search_ms": 4145.808449000001
+      },
+      "a": {
+        "query_ms_p50": 26.507067,
+        "query_ms_p95": 38.958972,
+        "search_ms": 8290.696900000003
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 26.238014,
+        "query_ms_p95": 39.152243000000006,
+        "search_ms": 8232.798861999998
+      },
+      "b": {
+        "query_ms_p50": 13.278500000000001,
+        "query_ms_p95": 15.612644,
+        "search_ms": 4014.4962180000007
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 14.020757999999999,
+        "query_ms_p95": 16.602612999999998,
+        "search_ms": 4229.486335
+      },
+      "a": {
+        "query_ms_p50": 25.95795,
+        "query_ms_p95": 38.910011000000004,
+        "search_ms": 8153.989044000002
+      }
+    }
+  ],
+  "fixture": {
+    "plaid.idx": "fc06b33aa3ddf65d3c00f3e28afac5c6fd9c4682677491b21061a60e13cb153c",
+    "queries.json": "c263871e75062feb58ddb44fac4955b38b9df1d24ef2a2a0a5932ebb6f3ce258"
+  },
+  "runtime": {
+    "device": "cuda",
+    "checked_samples": 300,
+    "docs": 5183,
+    "rows": 671228,
+    "centroids": 256,
+    "bits": 2,
+    "hits": 1554900
+  },
+  "dump_sha256": "86bcfd16edf30a8b39725c01a009d91265ea40be57462ad9eaaa78c7d8b6d5f9",
+  "summary": {
+    "query_ms_p50": {
+      "a": 25.9205805,
+      "b": 13.4819905,
+      "median_speedup": 1.9497105108932815,
+      "wins": 6
+    },
+    "query_ms_p95": {
+      "a": 38.751304000000005,
+      "b": 15.887928,
+      "median_speedup": 2.435749356748542,
+      "wins": 6
+    },
+    "search_ms": {
+      "a": 8160.575331,
+      "b": 4080.152333500001,
+      "median_speedup": 2.0087368250075928,
+      "wins": 6
+    }
+  }
+}

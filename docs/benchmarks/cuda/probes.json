@@ -1,0 +1,181 @@
+{
+  "mode": "plaid",
+  "args": [],
+  "binaries": {
+    "a": "b98c7736754462c530b237052f8b107734aa8c0d10fe465278e3418481eb058d",
+    "b": "2bee786c475e0161fc2867910f8565e426fa17b5fbc3ed818f2b5344b55b970f"
+  },
+  "pairs": [
+    {
+      "a": {
+        "assignment_ms": 1.059921,
+        "encoding_ms": 4.191494,
+        "search_ms": 1.6599519999999999
+      },
+      "b": {
+        "assignment_ms": 1.0591190000000001,
+        "encoding_ms": 4.170426,
+        "search_ms": 1.660925
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.0621960000000001,
+        "encoding_ms": 4.432345,
+        "search_ms": 1.6575680000000002
+      },
+      "a": {
+        "assignment_ms": 1.0606719999999998,
+        "encoding_ms": 4.3816109999999995,
+        "search_ms": 1.7103769999999998
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 1.0617750000000001,
+        "encoding_ms": 4.259182,
+        "search_ms": 1.675693
+      },
+      "b": {
+        "assignment_ms": 1.13456,
+        "encoding_ms": 4.5137670000000005,
+        "search_ms": 1.688216
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.058418,
+        "encoding_ms": 4.597633,
+        "search_ms": 1.773275
+      },
+      "a": {
+        "assignment_ms": 1.063437,
+        "encoding_ms": 4.696449,
+        "search_ms": 1.665723
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 1.0578269999999999,
+        "encoding_ms": 4.454196,
+        "search_ms": 1.707031
+      },
+      "b": {
+        "assignment_ms": 1.058208,
+        "encoding_ms": 4.261936,
+        "search_ms": 1.6741499999999998
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.059761,
+        "encoding_ms": 4.105995,
+        "search_ms": 1.677816
+      },
+      "a": {
+        "assignment_ms": 1.05888,
+        "encoding_ms": 4.0921389999999995,
+        "search_ms": 1.671305
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 1.056024,
+        "encoding_ms": 4.094183,
+        "search_ms": 1.674529
+      },
+      "b": {
+        "assignment_ms": 1.064439,
+        "encoding_ms": 4.315196,
+        "search_ms": 1.679309
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.056905,
+        "encoding_ms": 4.241859,
+        "search_ms": 1.694598
+      },
+      "a": {
+        "assignment_ms": 1.057788,
+        "encoding_ms": 4.104603,
+        "search_ms": 1.65835
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 1.0652409999999999,
+        "encoding_ms": 4.251557,
+        "search_ms": 1.681252
+      },
+      "b": {
+        "assignment_ms": 1.1165470000000002,
+        "encoding_ms": 4.349109,
+        "search_ms": 1.682285
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.090579,
+        "encoding_ms": 4.30685,
+        "search_ms": 1.695409
+      },
+      "a": {
+        "assignment_ms": 1.05907,
+        "encoding_ms": 4.260204,
+        "search_ms": 1.673368
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 1.062906,
+        "encoding_ms": 4.415884999999999,
+        "search_ms": 1.672296
+      },
+      "b": {
+        "assignment_ms": 1.066053,
+        "encoding_ms": 4.916881,
+        "search_ms": 1.697303
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 1.060713,
+        "encoding_ms": 4.260853999999999,
+        "search_ms": 1.6828159999999999
+      },
+      "a": {
+        "assignment_ms": 1.060062,
+        "encoding_ms": 4.364468,
+        "search_ms": 1.677125
+      }
+    }
+  ],
+  "runtime": {
+    "checked_samples": 21,
+    "rows": 65536,
+    "centroids": 256,
+    "bits": 2
+  },
+  "dump_sha256": "1a454c44bc3fe20c3b7e7b345565aab6aebb9e9b9d26a3e2da5b026e6349a18d",
+  "summary": {
+    "assignment_ms": {
+      "a": 1.0599915,
+      "b": 1.0614545,
+      "median_speedup": 0.998866958516593,
+      "wins": 3
+    },
+    "encoding_ms": {
+      "a": 4.259693,
+      "b": 4.3110230000000005,
+      "median_speedup": 0.9888615176774133,
+      "wins": 4
+    },
+    "search_ms": {
+      "a": 1.6739484999999998,
+      "b": 1.6825505,
+      "median_speedup": 0.9963687642617045,
+      "wins": 2
+    }
+  }
+}

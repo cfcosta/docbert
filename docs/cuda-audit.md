@@ -315,6 +315,9 @@ lockfile.
 | `residual_norm.cu` | Candle BF16 addition then `candle-nn` LayerNorm with a zero bias and `reduce.cu` at `layernorm`      | Round the residual before reduction. Match F32 sums, squared sums, XOR shuffle order, epsilon, reciprocal square root and final multiply-add. Compare both outputs. Exercise widths 1–1,024 including 31, 32, 33, 768 and 1,023, offsets, cancellation, constant rows, three epsilons, extreme values and fallbacks. |
 | `cutlass_geglu.cu` | Full fused Wi projection with Candle/cuBLAS, then the checked GeGLU                                  | Alias the two Wi weight halves, accumulate in F32, round **each** projection to BF16 before gating. Check alignment, device, dtype, dimensions, bias, rank, reduced precision and toolkit fallback. Raw differential tests bypass dispatch explicitly.                                                               |
 | `assign.cu`        | Candle F32 GEMM, affine scale, center norm addition and first-minimum L2 assignment                  | Preserve the separate scale and add. Select the lowest column on an exact tie, including when tied columns are in different lanes. See the PLAID section below.                                                                                                                                                      |
+| `pack.cu`          | Scalar codec and previous Candle bucket count and packing                                            | 1, 2, 4 and 8 bits. Test exact boundaries, adjacent floats, duplicate cutoffs, last-byte padding, signed zero, subnormals and candidate offsets. Check IDs and every byte.                                                                                                                                           |
+| `decode.cu`        | Previous Candle U32 LUT gather, F32 centroid addition and L2 normalization                           | Compare every byte value including 255, all bit widths, 1 to 1,536 dimensions, odd views, repeated and reordered documents and invalid IDs.                                                                                                                                                                          |
+| `maxsim.cu`        | `reduce_on_host` over the same unpadded F32 GEMM                                                     | Check ordered maxima and F32 sum at 14 widths from 1 to 511 query tokens, empty and malformed segments, cancellation, overflow, offsets and nonwinning non-finite values.                                                                                                                                            |
 
 Five of the six local dual-GEMM headers match NVIDIA's
 [example 45 at the pinned revision](https://github.com/NVIDIA/cutlass/tree/7d49e6c7e2f8896c47f586706e67e1fb215529dc/examples/45_dual_gemm).
@@ -437,9 +440,13 @@ cargo test --locked --release -p docbert-plaid --features cuda \
 cargo build --locked --release -p docbert-plaid --features cuda --example plaid_speed
 ```
 
-All 123 PLAID library tests including the GPU cases passed on CUDA 13.2.
-Compute Sanitizer memcheck reported zero errors on the CUDA assignment,
-tie and scalar pipeline cases.
+The first CUDA 13.2 run passed 123 PLAID library tests, including
+assignment, tie and scalar pipeline cases under memcheck. The new
+packing, decoding and MaxSim tests also passed memcheck, racecheck,
+initcheck and synccheck. Use filters `codec::cuda::`, `search::cuda::`
+and `search::maxsim::` on the PLAID test executable. Check that each
+filter selected tests. See [measured changes](strata.md#carry-the-packed-representation-through-scoring)
+for paired results and what the tests protect.
 
 ### Failure handling at the index boundary
 
@@ -450,7 +457,10 @@ query contribution. Check host data already copied for pooling, BF16
 rounding on write, existing values on read, codec data, query tokens and
 MaxSim scores. Invalid batches abort their LMDB transaction. Tests include
 an overflowing finite dot product, NaN, both infinities, BF16 overflow
-and rollback of a valid first row when the second fails. Use F32 or BF16
+and rollback of a valid first row when the second fails. A finite query
+can also overflow before the final scorer. Change `5a7e16aa4a8f` rejects
+infinite and NaN centroid dots and overflow in either direction during
+approximate ranking. Use F32 or BF16
 for the tested ModernBERT models. F16 remains an experimental override.
 
 ### Where the shortlist loses relevant documents

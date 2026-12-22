@@ -290,3 +290,71 @@ gave 1.005× on a fixed index. The [128-chunk build](benchmarks/cuda/pack-index.
 took 356.95 vs 358.25 ms and the [reverse run](benchmarks/cuda/pack-index-reversed.json)
 took 352.16 vs 351.98 ms. The local packing gain is repeatable. The small
 build and search timings show no repeatable change.
+
+## Carry the packed representation through scoring
+
+Start from the same persisted index and query arrays for every replay.
+The [quality audit](cuda-audit.md#where-the-shortlist-loses-relevant-documents)
+separates the shortened lists from exhaustive scoring. Holding a
+shortlist fixed is necessary to measure the implementation. It says
+nothing about whether that shortlist contains the best documents.
+
+1. **Decode**. Compare the packed encoder's original search with
+   `2ab826fba700`. The previous CUDA path widened bytes to U32 and used
+   a sequence of gathers, views and additions. A naive U8
+   `index_select` would be wrong. In Candle 0.11.1,
+   `candle-kernels/src/indexing.cu` treats the largest unsigned index
+   as padding. A stored 0xff must reconstruct a real residual. The new
+   kernel indexes the 256-entry table directly, adds an F32 centroid
+   component and ignores unused slots. Keep centers and table on the
+   device across chunks. Borrow consecutive index slices and gather
+   scattered candidates in their original order. Keep the same row
+   normalization and F32 GEMM shapes.
+2. **MaxSim**. Compare that decoder with `db2ce5697ffa`. Give each
+   document one warp. A lane walks a query token's column in document
+   order and keeps the first maximum. Broadcast maxima in query order,
+   including the tail after a group of 32, and add with round-to-nearest.
+   A tree sum would round differently under cancellation. Transfer one
+   value per document. NaN flags a non-finite similarity, even when it
+   lost the comparison. Infinity flags overflow in the sum. Empty
+   segments score zero.
+3. **Probes**. Compare that reducer with `bb2db2b16391`. Apply the
+   [full-selection shortcut](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L102-L116)
+   on the host and reuse the F32 dots for selection. Visit a posting list
+   only once. Select a prefix by score and then original index, sorting
+   just the winners. When no centroid was pruned, the smaller shortlist
+   is exactly a prefix of the larger ranking. Take it directly. A zero
+   candidate limit still returns no hits. `5a7e16aa4a8f` additionally
+   rejects overflow in dots and approximate scores before ranking.
+
+Synthetic rows report search time, including exhaustive decoding.
+SciFact reports the median across processes of each process's median
+query time. The [replay command](cuda-audit.md#where-the-shortlist-loses-relevant-documents)
+uses 300 individual GPU searches per side with BF16 encoder inputs.
+The 80- and 800-hit requests represent the semantic candidates for
+ordinary MCP semantic and hybrid searches at limit ten. The all-documents
+case returns 1,554,900 scored hits per process. No encoder or fusion
+time is included. The drivers also record total and p95 retrieval time.
+
+| Change | Workload                                        | A (ms) | B (ms) | Paired A/B |  Wins |
+| ------ | ----------------------------------------------- | -----: | -----: | ---------: | ----: |
+| Decode | [65,536 rows](benchmarks/cuda/decode.json)      |  3.319 |  2.455 |     1.341× | 12/12 |
+| Decode | [1,024 rows](benchmarks/cuda/decode-small.json) |  0.135 |  0.114 |     1.178× | 12/12 |
+| Decode | [SciFact 80](benchmarks/cuda/decode-80.json)    | 11.029 | 10.569 |     1.046× | 11/12 |
+| Decode | [SciFact all](benchmarks/cuda/decode-all.json)  | 33.248 | 25.305 |     1.327× |   6/6 |
+| MaxSim | [65,536 rows](benchmarks/cuda/maxsim.json)      |  2.447 |  1.692 |     1.447× | 12/12 |
+| MaxSim | [1,024 rows](benchmarks/cuda/maxsim-small.json) |  0.114 |  0.105 |     1.092× | 12/12 |
+| MaxSim | [SciFact 80](benchmarks/cuda/maxsim-80.json)    | 10.494 | 10.057 |     1.044× | 12/12 |
+| MaxSim | [SciFact all](benchmarks/cuda/maxsim-all.json)  | 25.921 | 13.482 |     1.950× |   6/6 |
+| Probes | [65,536 rows](benchmarks/cuda/probes.json)      |  1.674 |  1.683 |     0.996× |  2/12 |
+| Probes | [1,024 rows](benchmarks/cuda/probes-small.json) |  0.106 |  0.081 |     1.300× | 12/12 |
+| Probes | [SciFact 80](benchmarks/cuda/probes-80.json)    |  9.891 |  8.044 |     1.229× | 12/12 |
+| Probes | [SciFact 800](benchmarks/cuda/probes-800.json)  | 15.440 |  9.730 |     1.577× | 12/12 |
+
+The 65,536-row synthetic exhaustive case bypasses centroid interaction.
+Its 0.5% regression in median times after changing probes and the near-flat
+paired ratio show no gain at that size. The SciFact gains come primarily
+from avoiding duplicate work on large shortlists. Replays on the F32
+encoder fixture also preserved ordered IDs and score bits. Separate
+coverage for receiving a nonempty pruning mask is essential because
+none of the SciFact queries exercises that case at these thresholds.
