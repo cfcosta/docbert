@@ -42,7 +42,8 @@ fn parse_header(bytes: &[u8]) -> Option<(u32, u32, usize)> {
         u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     let dimension =
         u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    let components = (num_tokens as usize) * (dimension as usize);
+    let components = (num_tokens as usize).checked_mul(dimension as usize)?;
+    components.checked_mul(F32_BYTES)?;
     Some((num_tokens, dimension, components))
 }
 
@@ -55,12 +56,15 @@ fn parse_embedding_matrix(bytes: &[u8]) -> Result<Option<EmbeddingMatrix>> {
     // Byte-wise reads keep decoding independent of the mmap'd slice's
     // alignment.
     if body.len() == components * BF16_BYTES {
-        let data = body
+        let data: Vec<_> = body
             .as_chunks::<BF16_BYTES>()
             .0
             .iter()
             .map(|c| bf16::from_bits(u16::from_le_bytes(*c)).to_f32())
             .collect();
+        if !data.iter().all(|x| x.is_finite()) {
+            return Err(Error::NonFiniteEmbedding);
+        }
         Ok(Some(EmbeddingMatrix {
             num_tokens,
             dimension,
@@ -101,14 +105,18 @@ fn serialize_embedding_matrix(
     num_tokens: u32,
     dimension: u32,
     data: &[f32],
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(HEADER_SIZE + data.len() * BF16_BYTES);
     bytes.extend_from_slice(&num_tokens.to_le_bytes());
     bytes.extend_from_slice(&dimension.to_le_bytes());
     for &value in data {
-        bytes.extend_from_slice(&bf16::from_f32(value).to_bits().to_le_bytes());
+        let rounded = bf16::from_f32(value);
+        if !rounded.is_finite() {
+            return Err(Error::NonFiniteEmbedding);
+        }
+        bytes.extend_from_slice(&rounded.to_bits().to_le_bytes());
     }
-    bytes
+    Ok(bytes)
 }
 
 /// Stores ColBERT token embedding matrices keyed by numeric document ID.
@@ -118,13 +126,9 @@ fn serialize_embedding_matrix(
 /// - 4 bytes: embedding dimension `D` (`u32`, little-endian)
 /// - `T * D * 2` bytes: `bf16` values in row-major order
 ///
-/// Components are stored as `bf16` because that's all the precision the
-/// pipeline carries: the encoder trunk computes in bf16 on CUDA, so the
-/// low 16 mantissa bits of the f32s handed to [`store`](Self::store)
-/// are normalization noise below the model's own noise floor — and the
-/// downstream consumer (the PLAID bridge) re-quantizes every token to
-/// 2 bits per dimension anyway. Dropping them halves docbert's
-/// dominant on-disk artifact.
+/// BF16 halves the payload relative to F32. Rounding is lossy even for a
+/// BF16 trunk because normalization and pooling return F32. The database
+/// rejects non-finite components on read and after rounding on write.
 ///
 /// Entries written by docbert releases before 1.0 carried `T * D * 4`
 /// bytes of little-endian `f32` data instead. That layout is no longer
@@ -210,7 +214,7 @@ impl EmbeddingDb {
             "data length must equal num_tokens * dimension"
         );
 
-        let bytes = serialize_embedding_matrix(num_tokens, dimension, data);
+        let bytes = serialize_embedding_matrix(num_tokens, dimension, data)?;
 
         let mut wtxn = self.env.write_txn()?;
         self.db.put(&mut wtxn, &doc_id, bytes.as_slice())?;
@@ -337,7 +341,7 @@ impl EmbeddingDb {
             );
 
             let bytes =
-                serialize_embedding_matrix(*num_tokens, *dimension, data);
+                serialize_embedding_matrix(*num_tokens, *dimension, data)?;
             self.db.put(&mut wtxn, doc_id, bytes.as_slice())?;
         }
         wtxn.commit()?;
@@ -540,6 +544,35 @@ mod tests {
         assert_eq!(matrix.num_tokens, 3);
         assert_eq!(matrix.dimension, 4);
         assert_eq!(matrix.data, data);
+    }
+
+    #[test]
+    fn reject_nonfinite_bf16_without_committing_partial_batches() {
+        let (_tmp, db) = test_db();
+        db.store(1, 1, 1, &[1.]).unwrap();
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+            assert!(matches!(
+                db.store(1, 1, 1, &[invalid]),
+                Err(Error::NonFiniteEmbedding)
+            ));
+            let batch = [(1, 1, 1, vec![2.]), (2, 1, 1, vec![invalid])];
+            assert!(matches!(
+                db.batch_store(&batch),
+                Err(Error::NonFiniteEmbedding)
+            ));
+            assert_eq!(db.load(1).unwrap().unwrap().data, [1.]);
+            assert!(db.load(2).unwrap().is_none());
+        }
+        let mut corrupted = serialize_embedding_matrix(1, 1, &[0.]).unwrap();
+        corrupted[HEADER_SIZE..]
+            .copy_from_slice(&bf16::NAN.to_bits().to_le_bytes());
+        db.insert_raw(2, &corrupted).unwrap();
+        assert!(matches!(db.load(2), Err(Error::NonFiniteEmbedding)));
+        assert!(
+            parse_embedding_matrix(&[255; HEADER_SIZE])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

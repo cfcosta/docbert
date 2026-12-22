@@ -152,11 +152,13 @@ fn encode_batch<E: DocumentEncoder>(
     })?;
     let (batch_size, padded_tokens, dimension) = dims;
 
-    if lengths.len() != batch_size {
+    if batch_size != doc_ids.len()
+        || lengths.len() != batch_size
+        || lengths.iter().any(|&n| n as usize > padded_tokens)
+    {
         return Err(Error::Config(format!(
-            "encoder returned {} lengths for a batch of {}",
-            lengths.len(),
-            batch_size
+            "encoder returned invalid batch dimensions or lengths for {} documents (shape {dims:?}, lengths {lengths:?})",
+            doc_ids.len()
         )));
     }
 
@@ -182,40 +184,31 @@ fn encode_batch<E: DocumentEncoder>(
     })
 }
 
+impl EncodedBatch {
+    /// Slice the valid prefix after validating lengths in encode_batch.
+    /// Never inspect embedding values to infer where padding begins.
+    fn valid_tokens(&self, i: usize) -> Result<&[f32]> {
+        let start = i * self.padded_tokens * self.dimension;
+        let len = self.lengths[i] as usize * self.dimension;
+        self.flat_embeddings.get(start..start + len).ok_or_else(|| {
+            Error::Config(format!(
+                "failed to slice embedding batch for document {i}"
+            ))
+        })
+    }
+}
+
 fn pool_batch(batch: EncodedBatch) -> Result<Vec<EncodedEmbeddingEntry>> {
-    let EncodedBatch {
-        doc_ids,
-        lengths,
-        flat_embeddings,
-        flat_dots,
-        padded_tokens,
-        dimension,
-    } = batch;
-    let doc_token_stride = padded_tokens * dimension;
+    let padded_tokens = batch.padded_tokens;
+    let dimension = batch.dimension;
     let doc_dots_stride = padded_tokens * padded_tokens;
-
-    let mut entries = Vec::with_capacity(doc_ids.len());
-    for (i, doc_id) in doc_ids.into_iter().enumerate() {
-        let num_tokens = usize::min(lengths[i] as usize, padded_tokens);
-        let token_start = i * doc_token_stride;
-        // Take only the first `num_tokens` rows; the tail of the doc's
-        // slice in the padded tensor is guaranteed-zero padding that
-        // `finalize_embeddings` already masked out in pylate. We used
-        // to scan for trailing all-zero rows here; with explicit
-        // lengths threaded through from the tokenizer, we slice
-        // directly in O(num_tokens · dim) instead of the worst-case
-        // O(padded_tokens · dim) per doc.
-        let trimmed_end = token_start + num_tokens * dimension;
-        let trimmed =
-            flat_embeddings.get(token_start..trimmed_end).ok_or_else(|| {
-                Error::Config(format!(
-                    "failed to slice embedding batch for doc index {i} (len={num_tokens}, padded={padded_tokens})"
-                ))
-            })?;
-
+    let mut entries = Vec::with_capacity(batch.doc_ids.len());
+    for (i, &doc_id) in batch.doc_ids.iter().enumerate() {
+        let num_tokens = batch.lengths[i] as usize;
+        let trimmed = batch.valid_tokens(i)?;
         let dots_start = i * doc_dots_stride;
         let dots_end = dots_start + doc_dots_stride;
-        let doc_dots = flat_dots.get(dots_start..dots_end).ok_or_else(|| {
+        let doc_dots = batch.flat_dots.get(dots_start..dots_end).ok_or_else(|| {
             Error::Config(format!(
                 "failed to slice dot-product batch for doc index {i} (padded={padded_tokens})"
             ))
@@ -318,7 +311,8 @@ where
     })
 }
 
-/// Convert a 2D Tensor [tokens, dimension] into a flat Vec<f32>.
+/// Reject invalid model values before Ward linkage or persistence. Both
+/// the embeddings and the precomputed similarities are already on the host.
 fn tensor_to_flat_f32(tensor: &Tensor) -> Result<Vec<f32>> {
     let flat = tensor
         .flatten_all()
@@ -327,6 +321,9 @@ fn tensor_to_flat_f32(tensor: &Tensor) -> Result<Vec<f32>> {
         .map_err(|e| {
             Error::Config(format!("failed to convert tensor to f32: {e}"))
         })?;
+    if !flat.iter().all(|x| x.is_finite()) {
+        return Err(Error::NonFiniteEmbedding);
+    }
     Ok(flat)
 }
 
@@ -452,6 +449,31 @@ mod tests {
 
     struct PaddedEncoder;
 
+    #[test]
+    fn invalid_encoder_results_never_reach_pooling() {
+        struct Invalid(f32);
+        impl DocumentEncoder for Invalid {
+            fn encode_documents(
+                &mut self,
+                _texts: &[String],
+            ) -> Result<(Tensor, Vec<u32>)> {
+                let row =
+                    Tensor::new(&[[[self.0]]], &candle_core::Device::Cpu)?;
+                Ok((row, vec![1]))
+            }
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+            // MAX is finite, but its self dot-product overflows.
+            assert!(matches!(
+                encode_batch(&mut Invalid(value), vec![(1, String::new())]),
+                Err(Error::NonFiniteEmbedding)
+            ));
+        }
+        assert!(
+            encode_batch(&mut PaddedEncoder, vec![(1, String::new())]).is_err()
+        );
+    }
+
     impl DocumentEncoder for PaddedEncoder {
         fn encode_documents(
             &mut self,
@@ -566,12 +588,10 @@ mod tests {
         }
     }
 
-    /// If the encoder over-reports a length (e.g. a length larger than
-    /// the tensor's actual padded dimension), we clamp to the padded
-    /// dimension rather than panic. This covers the pathological case
-    /// where a tokenizer config and a model forward pass disagree.
+    /// A length above the tensor width means tokens are missing.
+    /// Surface the mismatch before writing a truncated document.
     #[test]
-    fn embed_documents_clamps_length_at_padded_dim() {
+    fn embed_documents_rejects_overreported_lengths() {
         struct OverReportingEncoder;
         impl DocumentEncoder for OverReportingEncoder {
             fn encode_documents(
@@ -590,9 +610,11 @@ mod tests {
         }
 
         let mut encoder = OverReportingEncoder;
-        let entries =
-            embed_documents_with(&mut encoder, vec![(1, "x".into())]).unwrap();
-        assert_eq!(entries, vec![(1, 1, 2, vec![1.0, 2.0])]);
+        let error = embed_documents_with(&mut encoder, vec![(1, "x".into())])
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::Config(msg) if msg.contains("lengths [9]"))
+        );
     }
 
     /// Property test: for any batch of docs where each doc reports a
@@ -653,25 +675,18 @@ mod tests {
                 .collect()
         }
 
-        // SUT: slice by reported lengths directly.
-        fn sut_slice(
-            data: &[f32],
-            batch_size: usize,
-            padded: usize,
-            dim: usize,
-            lengths: &[u32],
-        ) -> Vec<Vec<f32>> {
-            (0..batch_size)
-                .map(|b| {
-                    let start = b * padded * dim;
-                    let take = usize::min(lengths[b] as usize, padded) * dim;
-                    data[start..start + take].to_vec()
-                })
-                .collect()
-        }
-
         let reference = reference_trim(&data, batch_size, padded, dim);
-        let got = sut_slice(&data, batch_size, padded, dim, &lengths);
+        let batch = EncodedBatch {
+            doc_ids: (0..batch_size as u64).collect(),
+            lengths,
+            flat_embeddings: data,
+            flat_dots: Vec::new(),
+            padded_tokens: padded,
+            dimension: dim,
+        };
+        let got: Vec<_> = (0..batch_size)
+            .map(|i| batch.valid_tokens(i).unwrap())
+            .collect();
 
         assert_eq!(got, reference);
     }

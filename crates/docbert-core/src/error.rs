@@ -57,6 +57,11 @@ pub enum Error {
     #[error("tensor error: {0}")]
     Candle(#[from] candle_core::Error),
 
+    #[error(
+        "non-finite embedding or similarity, check the model and embedding dtype before rebuilding"
+    )]
+    NonFiniteEmbedding,
+
     #[error("plaid index error: {0}")]
     Plaid(#[from] docbert_plaid::PlaidError),
 

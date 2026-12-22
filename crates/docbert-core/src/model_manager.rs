@@ -42,11 +42,9 @@ pub const DEFAULT_ACCELERATED_EMBEDDING_BATCH_SIZE: usize = 64;
 /// Environment variable checked for an embedding dtype override
 /// (`f32` | `f16` | `bf16`).
 ///
-/// When unset, docbert-pylate picks the dtype itself: `bf16` for
-/// ModernBERT models on CUDA (tensor-core GEMMs, ~1.6× encode
-/// throughput, retrieval-equivalent output — see PROPOSAL.md), `f32`
-/// everywhere else. `f16` overflows ModernBERT activations to NaN and
-/// exists only for experimentation.
+/// The default is `bf16` for ModernBERT on CUDA and `f32` elsewhere.
+/// BF16 changes embeddings and can change rankings. See docs/cuda-audit.md.
+/// `f16` can overflow ModernBERT activations and is experimental.
 pub const EMBEDDING_DTYPE_ENV_VAR: &str = "DOCBERT_EMBEDDING_DTYPE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
