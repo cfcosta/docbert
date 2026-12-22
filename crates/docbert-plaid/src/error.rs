@@ -32,6 +32,10 @@ pub enum PlaidError {
     #[error("invalid codec: {0}")]
     InvalidCodec(String),
 
+    /// Comparing a NaN can silently discard a token or change its bucket.
+    #[error("non-finite value in {0}")]
+    NonFinite(&'static str),
+
     /// An on-disk index file was readable but its contents violated
     /// the expected format (wrong magic bytes, unknown format
     /// version, out-of-range header fields, or a centroid_id above
@@ -50,3 +54,15 @@ pub enum PlaidError {
 /// Crate-level `Result` alias. Every public function that can fail
 /// returns this.
 pub type Result<T> = std::result::Result<T, PlaidError>;
+
+pub(crate) fn check_finite(
+    values: &[f32],
+    context: &'static str,
+) -> Result<()> {
+    // A reduction permits vectorized checks on large host-side token pools.
+    if values.iter().fold(true, |ok, x| ok & x.is_finite()) {
+        Ok(())
+    } else {
+        Err(PlaidError::NonFinite(context))
+    }
+}

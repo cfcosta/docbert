@@ -117,6 +117,7 @@ pub struct SearchResult {
 ///
 /// Returns [`PlaidError::Tensor`] if the batched MaxSim matmul fails
 /// (e.g. CUDA OOM on the final decode tensor).
+/// Rejects non-finite queries or MaxSim similarities.
 ///
 /// # Panics
 ///
@@ -139,6 +140,7 @@ pub fn search(
         dim,
     );
 
+    crate::error::check_finite(query_tokens, "query tokens")?;
     if query_tokens.is_empty() || index.num_documents() == 0 {
         return Ok(Vec::new());
     }
@@ -619,6 +621,7 @@ fn batch_maxsim_with_cap(
             .matmul(&q_transposed)?
             .flatten_all()?
             .to_vec1::<f32>()?;
+        crate::error::check_finite(&scores_flat, "MaxSim similarities")?;
 
         for (i, &doc_idx) in chunk_candidates.iter().enumerate() {
             let range_start = chunk_offsets[i];
@@ -636,9 +639,10 @@ fn batch_maxsim_with_cap(
                         best = s;
                     }
                 }
-                if best.is_finite() {
-                    total += best;
-                }
+                total += best;
+            }
+            if !total.is_finite() {
+                return Err(crate::PlaidError::NonFinite("MaxSim score"));
             }
             out.push((doc_idx, total));
         }
@@ -902,6 +906,17 @@ mod tests {
         let centroids = [0.0, 0.0, 5.0, 0.0];
         let out = top_n_centroids(&[0.0, 0.0], &centroids, 2, 10);
         assert_eq!(out, vec![0, 1]);
+    }
+
+    #[test]
+    fn reject_nonfinite_query_tokens_before_probing() {
+        let index = build_index(&corpus(), params()).unwrap();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                search(&index, &[1., bad], SearchParams::paper_defaults(1)),
+                Err(crate::PlaidError::NonFinite("query tokens"))
+            ));
+        }
     }
 
     #[test]

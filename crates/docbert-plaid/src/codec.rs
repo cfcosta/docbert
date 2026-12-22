@@ -238,6 +238,14 @@ impl ResidualCodec {
     /// Returns [`PlaidError::InvalidCodec`] with a description of the
     /// constraint that's violated.
     pub fn validate(&self) -> Result<()> {
+        self.validate_layout()?;
+        if !self.centroids.iter().all(|v| v.is_finite()) {
+            return Err(PlaidError::InvalidCodec("non-finite centroid".into()));
+        }
+        Ok(())
+    }
+
+    fn validate_layout(&self) -> Result<()> {
         if self.dim == 0 {
             return Err(PlaidError::InvalidCodec(
                 "codec: dim must be positive".into(),
@@ -265,6 +273,11 @@ impl ResidualCodec {
                 expected_buckets,
                 self.bucket_weights.len(),
             )));
+        }
+        if !self.bucket_weights.iter().all(|v| v.is_finite()) {
+            return Err(PlaidError::InvalidCodec(
+                "non-finite bucket weight".into(),
+            ));
         }
         if self.bucket_cutoffs.len() != expected_buckets - 1 {
             return Err(PlaidError::InvalidCodec(format!(
@@ -299,6 +312,7 @@ impl ResidualCodec {
     /// Panics if `vector.len() != dim`.
     pub fn encode_vector(&self, vector: &[f32]) -> Result<EncodedVector> {
         self.validate()?;
+        crate::error::check_finite(vector, "token")?;
         assert_eq!(
             vector.len(),
             self.dim,
@@ -403,6 +417,7 @@ impl ResidualCodec {
             return Ok((Vec::new(), Vec::new()));
         }
 
+        crate::error::check_finite(tokens, "tokens")?;
         let device = default_device();
         let k = self.num_centroids();
         let packed_per_token = self.packed_bytes();
@@ -523,15 +538,9 @@ impl ResidualCodec {
     /// Same as [`batch_encode_tokens`] but reuses a pre-uploaded tokens
     /// tensor for the nearest-centroid matmul.
     ///
-    /// The PLAID builder runs k-means on this same corpus immediately
-    /// before calling batch encode; threading the device tensor
-    /// through saves the second 3.47 GB host→device copy that would
-    /// otherwise collide with the first one in cudarc's caching
-    /// allocator and OOM a 12 GB card.
-    ///
-    /// `tokens` must be the host-side backing buffer for
-    /// `tokens_tensor` — the residual + bit-pack loop is scalar and
-    /// still reads token bytes from the host slice.
+    /// `tokens` must contain the same values as the F32 tensor. We
+    /// validate the shape and host data here. The tensor supplies the
+    /// values for assignment, subtraction, bucketing and packing.
     ///
     /// # Errors
     ///
@@ -561,6 +570,15 @@ impl ResidualCodec {
             return Ok((Vec::new(), Vec::new()));
         }
 
+        if tokens_tensor.dims() != [n, self.dim]
+            || tokens_tensor.dtype() != candle_core::DType::F32
+        {
+            return Err(PlaidError::InvalidCodec(format!(
+                "expected F32 tokens shaped [{n}, {}]",
+                self.dim
+            )));
+        }
+        crate::error::check_finite(tokens, "tokens")?;
         let device = tokens_tensor.device();
         let k = self.num_centroids();
         let packed_per_token = self.packed_bytes();
@@ -625,6 +643,7 @@ impl ResidualCodec {
     ///
     /// [`PlaidError::InvalidCodec`]: crate::PlaidError::InvalidCodec
     pub fn decode_vector(&self, encoded: &EncodedVector) -> Result<Vec<f32>> {
+        self.validate_layout()?;
         let table = DecodeTable::new(self);
         self.decode_vector_with_table(encoded, &table)
     }
@@ -647,7 +666,9 @@ impl ResidualCodec {
         encoded: &EncodedVector,
         table: &DecodeTable,
     ) -> Result<Vec<f32>> {
-        self.validate()?;
+        // Check only the referenced center for a scalar decode. A full
+        // validation per token would scan the entire codebook each time.
+        self.validate_layout()?;
         assert_eq!(
             table.nbits, self.nbits,
             "decode_vector_with_table: table nbits {} != codec nbits {}",
@@ -684,6 +705,7 @@ impl ResidualCodec {
                 out.push(centroid_slice[dim_idx] + w);
             }
         }
+        crate::error::check_finite(&out, "decoded token")?;
         Ok(out)
     }
 
@@ -1014,6 +1036,28 @@ mod tests {
         let codec = two_bit_1d_codec_with_centroids(vec![0.0]);
         // Residual −0.25 lives in bucket 1, which decodes to −0.25.
         assert_eq!(codec.reconstruction_error(&[-0.25]).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn invalid_values_cannot_be_assigned_or_packed() -> Result<()> {
+        let codec = two_bit_1d_codec_with_centroids(vec![0.]);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(codec.encode_vector(&[bad]).is_err());
+            assert!(codec.batch_encode_tokens(&[bad]).is_err());
+            let mut invalid = codec.clone();
+            invalid.centroids[0] = bad;
+            assert!(invalid.validate().is_err());
+            invalid = codec.clone();
+            invalid.bucket_weights[0] = bad;
+            assert!(invalid.validate().is_err());
+        }
+        let wrong = Tensor::new(&[[0f32, 1.]], default_device())?;
+        assert!(
+            codec
+                .batch_encode_tokens_on_tensor(&wrong, &[0., 1.])
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

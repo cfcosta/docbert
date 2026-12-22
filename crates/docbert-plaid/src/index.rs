@@ -373,12 +373,8 @@ pub fn build_index_from_pool(
         total_tokens,
     );
 
-    // Upload the [n, dim] pool tensor once and share it across the
-    // k-means phase and the final batch-encode pass. Without this, each
-    // phase uploaded its own ~3.47 GB copy for a real docbert corpus,
-    // cudarc's caching allocator held the stale block, and the PLAID
-    // build tipped a 12 GB card into CUDA OOM as soon as the encoder
-    // model was also resident.
+    // Reject invalid model output before subsampling for k-means.
+    crate::error::check_finite(&pool, "training tokens")?;
     let pool_bytes = pool.len() * std::mem::size_of::<f32>();
     let device_info = crate::device::device_memory_info();
     eprintln!(
