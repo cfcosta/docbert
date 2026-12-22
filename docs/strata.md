@@ -36,6 +36,148 @@ reproduction. Each linked JSON file includes the exact arguments,
 executable hashes, workload and output digest, and every process pair.
 Build both versions with the same examples and run them serially.
 
+## What transfers from each Strata model
+
+I matched the catalog to the [GGUF dispatcher](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/program/generate.cpp#L4229-L4239),
+the [build options](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/CMakeLists.txt#L97-L128),
+the [additional engines](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/CMakeLists.txt#L1270-L1425)
+and the CUDA implementations. A model name alone misses several paths.
+Core CUDA requires a build switch. Ling, the split engine, Hy4, NemoChonk
+and Glimmer have distinct switches. Inkling's target defaults on.
+Qwen4 also has a [standalone build](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/CMakeLists.txt).
+This is a review of model execution, memory management and verification.
+It covers CUDA and its CPU handoffs at this revision, without validating
+the HIP, SYCL or Metal implementations. The tree includes experiments
+and code that the standard installer never selects.
+
+### Text engines
+
+- **Qwen3.8-Flash-Next**. The [packs and variants](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/MODELS.md#qwen38-flash-next)
+  include Coder, Swift 1.5, Gyro, Unsloth, NVFP4 and OrcaRouter.
+  A [loop adapter](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/LOOPED_ADAPTER.md) can repeat core blocks.
+  Follow the qwen4exp dispatch into [recurrent Gated DeltaNet](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/fused_gdn.cu),
+  [sparse block selection](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L102-L196),
+  [prompt attention](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_prompt_attn.cu),
+  [packed KV](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/kv_q4.cu#L72-L178)
+  and [routed experts](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/native_moe.cu).
+  The useful patterns are to skip selection when all rows qualify,
+  define ties at the selection boundary, read packed bytes directly
+  and gather only the rows needed. We use these in PLAID. Making
+  encoder attention sparse would remove context the model was trained
+  to see. QSA's causal windows and special tail key have no role here.
+- **Qwen3.6-35B-A3B and Ornith-1.5**. These [share the qwen35moe route](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/MODELS.md#ornith-15-35b-a3b).
+  Its [driver](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/qwen35/q36_engine.cu#L1-L15)
+  groups rows to read expert weights once, fuses recurrent updates,
+  merges split attention with log-sum-exp, and captures decode graphs.
+  The [batch path](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/qwen35/q36_engine.cu#L1648-L1670)
+  needs different kernels from a single-token step. Reuse DocBERT's
+  dense weights over batches and test singleton queries separately.
+  Splitting a softmax changes the order of addition. Keep the eager
+  reference for cases where accuracy matters more than throughput.
+- **Qwen4-35B-A3B**. Compact, Balanced, Ultra and GGUF choices use the
+  [Q4 engine](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L137-L155).
+  Its three-kernel expert chain can beat fusion at one row, so fusion
+  is opt-in there. [Graph segments](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L284-L308)
+  retain pointers to per-slot state, with host embedding staging, graph
+  buckets and special Blackwell paths. This argues for narrow dispatch
+  and a direct comparison of fused GeGLU with the stock library on each
+  measured device, library and shape. A faster large batch says little
+  about a query.
+- **Meta Muse-Glimmer 1.5 30B**. This is the closest dense text stack.
+  Compare its [architecture switches](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/glimmer/glimmer_engine.cu#L1389-L1429),
+  [quantized feed-forward paths](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/glimmer/glimmer_engine.cu#L3399-L3700)
+  and [attention preparation](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/glimmer/glimmer_engine.cu#L3877-L3910).
+  It mixes full and sliding causal attention, normalizes Q/K, rotates
+  heads and writes KV. Its fused SwiGLU can feed a quantized down
+  projection. Reuse a projection layout, keep the model-specific
+  window schedule, and avoid intermediate copies. ModernBERT requires
+  bidirectional attention, LayerNorm and GeGLU. Substituting RMSNorm,
+  SiLU, a soft cap or a quantized activation changes those values.
+- **Mistral 5 NemoChonk**. The catalog lists Nano. The [coverage matrix](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/NEMOCHONK.md#architecture-coverage)
+  and [engine](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/nemochonk/nc_engine.cu#L1-L12)
+  also include Flash-422B. Fused GDP and sparse attention, three
+  residual streams, shortcut experts, speculative heads and vision
+  are architecture-specific. The [workspace and staging code](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/nemochonk/nc_engine.cu#L173-L314)
+  and [larger engine](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/nemochonk/ncx/ncx_main.cu)
+  use scratch reuse, overlapping copies and expert placement. For
+  DocBERT, bound temporary decode memory per chunk and retain immutable
+  data only when repeated access justifies the space.
+- **Ling 3.2 Air**. The [Ling driver](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/ling32/ling32_engine.cu#L46-L149)
+  combines KDA and latent attention with tiled low-bit experts, tiered
+  placement, predictive loads and a multi-token drafter. It chooses
+  inline or side-stream work by backend. This is relevant to overlapping
+  PLAID transfers with scoring. Time through synchronization and check
+  buffer lifetimes before adding streams. DocBERT has no expert routing
+  to predict.
+- **Inkling-2-Mini**. The [looped model](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/inkling2/ink_cpu_backend.cpp#L1-L10)
+  shares 24 blocks over 48 visits. ShortConv, attention residuals,
+  recurrent state and draft verification follow this execution order.
+  The [CUDA planner](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/inkling2/cuda/ink_cuda_backend.cu#L124-L269)
+  reserves working memory before allocating expert tiers. Its
+  [allocation path](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/inkling2/cuda/ink_cuda_backend.cu#L793-L840)
+  can shrink prefill work. Use a bounded cache and preserve an uncached
+  path. Skipping a visit or sharing intermediate encoder states across
+  documents would alter context.
+- **Tencent Hy4-Flash**. Distinguish the [packed model loader](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash/run/hy4_gpu_model.hip.h#L289-L395)
+  from the [optional GGUF route](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/CMakeLists.txt#L1047),
+  [forward pass](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash_gguf/forward.cu),
+  [attention](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash_gguf/attention.cu),
+  [Engram](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash_gguf/engram_layer.cu) and
+  [DFly](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash_gguf/dfly.cu). Streaming, index
+  pools and cached rows are useful patterns for large indexes. Hybrid
+  latent attention, n-gram lookups, latent experts and drafting need
+  corresponding trained weights. DeepSeek V4.1-Flash is [retired](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/DEEPSEEK41.md).
+
+### Vision, image conditioning and shared runtime
+
+The [image setup](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/IMAGES.md#image-generation-qwen-image-21-turbo)
+describes a separate stable-diffusion.cpp route. The tree also contains
+a [native image runner](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/terminal/tools/image/sdcpp_native/qi21-native.cu),
+a [ViT](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/terminal/tools/vision/own/vit_gpu.cu), the
+[Qwen3-VL text encoder](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/te/qwen3vl_te.cu#L404-L465),
+[diffusion transformer kernels](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/dit/qi21_kernels.cu#L299)
+and a [VAE](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/vae/wan_vae.cu#L1-L14).
+The conditioning encoder's combined projection, offset addressing and
+chunked strided GEMMs are directly relevant. Its F16 operands, F32
+residual accumulation inside GEMM, diffusion tiles and VAE convolutions
+have different rounding or operations. See the measured QKV port below.
+
+Four other patterns recur across these families.
+
+1. **Keep data in place.** [Weight staging](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/prefill/gemm.cu#L1216),
+   [scratch aliasing](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/PREFILL_HEAD_ALIAS.md),
+   [expert caching](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/core/expert_cache.cpp) and
+   [elastic VRAM](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/VRAM_ELASTIC.md) address bandwidth and
+   peak memory. Retain centroids and the decode table during a query.
+   Transfer one score per survivor. A [batched DMA trial](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/BATCHED_DMA.md#initial-measurement)
+   cut submission overhead much more than total time. Avoid adding a
+   driver dependency without a search-level win.
+2. **Reduce launches where shapes repeat.** [CUDA graphs](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/core/graph.cpp#L47-L85)
+   and [batch slots](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/BATCHING.md) benefit stable shapes and
+   addresses. A credible encoder trial needs retained input, intermediate
+   and output buffers per stream, graph keys for dtype, masks and lengths,
+   and measured cache misses. Padding, regrouping rows or changing the
+   GEMM batch to fit a graph can change exact outputs. The current
+   variable-length path keeps valid rows and the original arithmetic.
+3. **Separate reuse from generative shortcuts.** [Conversation snapshots](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/MESSAGE_BOUNDARY_CACHE.md),
+   [draft policy](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/spec/draft_policy.cpp),
+   [suffix prediction](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/spec/suffix_drafter.cpp) and
+   multi-token verification exploit causal history. In a bidirectional
+   encoder even the first token sees future text. Cache complete indexed
+   rows with invalidation. Avoid reusing partial prompts. [Peer experts](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/core/peer_experts.cpp),
+   [split execution](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/SPLIT_ENGINE.md) and [multiple GPUs](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/MULTI_GPU.md)
+   target models that exceed a card. They add transfers and synchronization
+   for the small encoders measured here.
+4. **Name the reference.** Strata's [benchmark protocol](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/BENCHMARK_PROTOCOL.md#measurements),
+   [determinism controls](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/DETERMINISTIC.md) and
+   [batch comparisons](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/BATCHING.md#exactness) distinguish
+   fixed placement from adaptive defaults. Its [tensor-core scorer](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L201-L212)
+   can change near ties. [V2](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L468-L475)
+   targets the preceding tensor-core path. The [other precision variants](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L624-L636)
+   and [split-product variant](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L947-L952)
+   provide no guarantee against DocBERT's sequential F32 dots. Keep those
+   dots intact and verify every score bit.
+
 ## Read Q, K and V from one projection
 
 Strata's [Qwen3-VL conditioning encoder](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/te/qwen3vl_te.cu#L114-L146)
