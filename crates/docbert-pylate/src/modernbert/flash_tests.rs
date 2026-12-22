@@ -164,3 +164,31 @@ fn flash_applies_score_scale_once_on_each_path() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an Ampere or newer CUDA GPU"]
+fn masked_attention_rounds_only_after_softmax() -> Result<()> {
+    let device = &Device::new_cuda(0)?;
+    // The subtraction and exponential must also run in F32. A widened
+    // sum alone does not recover a rounded intermediate probability.
+    for dtype in [DType::BF16, DType::F16] {
+        let raw = (0..257)
+            .map(|i| -((i * 17 % 97) as f32) / 8.)
+            .collect::<Vec<_>>();
+        let inputs =
+            Tensor::from_vec(raw, (1, 257), device)?.to_dtype(dtype)?;
+        let reference =
+            softmax_last_dim(&inputs.to_dtype(DType::F32)?)?.to_dtype(dtype)?;
+        let actual = attention_softmax(&inputs)?;
+        assert_eq!(actual.dtype(), dtype);
+        let values =
+            |t: Tensor| t.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>();
+        let differences = values(reference)?
+            .iter()
+            .zip(values(actual)?)
+            .filter(|(a, b)| a.to_bits() != b.to_bits())
+            .count();
+        assert_eq!(differences, 0, "{dtype:?} probabilities changed");
+    }
+    Ok(())
+}

@@ -279,6 +279,18 @@ impl RotaryEmbedding {
     }
 }
 
+fn attention_softmax(logits: &Tensor) -> Result<Tensor> {
+    // Transformers computes the entire softmax in F32. Candle's half
+    // kernels widen the sum but store rounded exponentials in the output.
+    match logits.dtype() {
+        DType::BF16 | DType::F16 => {
+            softmax_last_dim(&logits.to_dtype(DType::F32)?)?
+                .to_dtype(logits.dtype())
+        }
+        _ => softmax_last_dim(logits),
+    }
+}
+
 #[derive(Clone)]
 struct ModernBertAttention {
     qkv: Linear,
@@ -352,7 +364,7 @@ impl ModernBertAttention {
 
         let att = (att * f64::from(self.score_scale()))?
             .broadcast_add(attention_mask)?;
-        let att = softmax_last_dim(&att)?;
+        let att = attention_softmax(&att)?;
 
         let xs = att.matmul(&v)?;
 
