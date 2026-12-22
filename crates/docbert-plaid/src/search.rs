@@ -35,6 +35,8 @@ use candle_core::{Device, Tensor};
 
 #[cfg(feature = "cuda")]
 mod cuda;
+#[cfg(feature = "cuda")]
+mod maxsim;
 
 use crate::{
     Result,
@@ -484,10 +486,8 @@ fn approx_centroid_interaction_score(
 ///   chunks. A kernel reconstructs centroids and packed residuals in
 ///   one pass, followed by row normalization and the MaxSim GEMM.
 ///
-/// The per-doc max-then-sum reduction still runs on the host because
-/// candle doesn't expose a native segmented-max primitive and we want
-/// to avoid materialising the padded `[n_docs, max_len, n_q]` tensor
-/// the paper explicitly rejects.
+/// Reduce the unpadded score matrix in query order on the selected
+/// device. CUDA transfers just the final per-document scores.
 fn batch_maxsim(
     query_tokens: &[f32],
     candidate_idxs: &[usize],
@@ -539,8 +539,7 @@ fn decode_chunk_capacity(dim: usize) -> usize {
 ///
 /// Splits `candidate_idxs` into contiguous runs whose cumulative
 /// token count stays under `max_tokens_per_chunk`, decodes each run
-/// in isolation (one upload, one matmul, one `to_vec2`), and does
-/// the per-doc MaxSim reduction on the host before releasing the
+/// in isolation and performs MaxSim reduction before releasing the
 /// chunk's tensors. Peak VRAM during search is therefore bounded by
 /// the chunk budget rather than by the total candidate set — which
 /// previously blew past available memory for 1536-dim models on
@@ -634,26 +633,32 @@ fn batch_maxsim_with_cap(
 
         // `[chunk_tokens, dim] × [dim, n_q]` GEMM, same shape rule as
         // the pre-chunk implementation but bounded by the chunk cap.
-        // Pull the result back as a single flat host buffer — one
-        // allocation rather than the per-row Vec<Vec<f32>> that
-        // `to_vec2` builds.
-        let scores_flat: Vec<f32> = decoded
-            .matmul(&q_transposed)?
-            .flatten_all()?
-            .to_vec1::<f32>()?;
-        crate::error::check_finite(&scores_flat, "MaxSim similarities")?;
+        let scores = decoded.matmul(&q_transposed)?;
+        let totals = match &backend {
+            Backend::Cpu => reduce_on_host(&scores, &chunk_offsets)?,
+            #[cfg(feature = "cuda")]
+            Backend::Cuda(_) => maxsim::reduce(&scores, &chunk_offsets)?,
+        };
+        out.extend(chunk_candidates.iter().copied().zip(totals));
 
-        for (i, &doc_idx) in chunk_candidates.iter().enumerate() {
-            let range_start = chunk_offsets[i];
-            let range_end = chunk_offsets[i + 1];
-            if range_start == range_end {
-                out.push((doc_idx, 0.0));
-                continue;
-            }
-            let mut total = 0.0f32;
+        start = end;
+    }
+
+    Ok(out)
+}
+
+/// Scalar reference for CPU and CUDA shapes beyond the device index range.
+fn reduce_on_host(scores: &Tensor, offsets: &[usize]) -> Result<Vec<f32>> {
+    let n_q = scores.dim(1)?;
+    let scores_flat = scores.flatten_all()?.to_vec1::<f32>()?;
+    crate::error::check_finite(&scores_flat, "MaxSim similarities")?;
+    let mut out = Vec::with_capacity(offsets.len() - 1);
+    for range in offsets.windows(2) {
+        let mut total = 0.0f32;
+        if range[0] != range[1] {
             for q in 0..n_q {
                 let mut best = f32::NEG_INFINITY;
-                for t in range_start..range_end {
+                for t in range[0]..range[1] {
                     let s = scores_flat[t * n_q + q];
                     if s > best {
                         best = s;
@@ -664,12 +669,9 @@ fn batch_maxsim_with_cap(
             if !total.is_finite() {
                 return Err(crate::PlaidError::NonFinite("MaxSim score"));
             }
-            out.push((doc_idx, total));
         }
-
-        start = end;
+        out.push(total);
     }
-
     Ok(out)
 }
 

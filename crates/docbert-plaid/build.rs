@@ -6,6 +6,7 @@ fn main() {
         "src/kmeans/assign.cu",
         "src/codec/pack.cu",
         "src/search/decode.cu",
+        "src/search/maxsim.cu",
     ];
     for source in sources {
         println!("cargo::rerun-if-changed={source}");
