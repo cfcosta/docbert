@@ -113,3 +113,54 @@ fn flash_attends_exactly_the_allowed_keys() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an Ampere or newer CUDA GPU"]
+fn flash_applies_score_scale_once_on_each_path() -> Result<()> {
+    let device = &Device::new_cuda(0)?;
+    let (offsets, max) = cumulative_seqlens(&[2], device)?;
+    let positions = packed_position_ids(&[2], device)?;
+    for dtype in [DType::BF16, DType::F16] {
+        let mut attn = uniform_attention(device, dtype)?;
+        let eye = Tensor::eye(DIM, DType::F32, device)?.to_dtype(dtype)?;
+        attn.qkv = Linear::new(Tensor::cat(&[&eye, &eye, &eye], 0)?, None);
+        let hidden = (eye.narrow(0, 0, 2)? * 4.0)?.unsqueeze(0)?;
+        let packed = hidden.squeeze(0)?;
+        // Orthogonal vectors of length 4 give logits 16/sqrt(64) and 0.
+        let expected = 4. / (1. + (-2f32).exp());
+        for window in [None, Some(1)] {
+            for output in [
+                attn.forward_unmasked(&hidden, window)?,
+                attn.forward_varlen_fully_packed(
+                    &packed,
+                    &positions,
+                    &[2],
+                    &offsets,
+                    max,
+                    window,
+                )?
+                .unsqueeze(0)?,
+                attn.forward_query_varlen(
+                    &hidden,
+                    &[2],
+                    &offsets,
+                    &offsets,
+                    max,
+                    window,
+                )?,
+            ] {
+                let values = output.to_dtype(DType::F32)?.to_vec3::<f32>()?;
+                for (i, row) in values[0].iter().enumerate() {
+                    assert!(
+                        (row[i] - expected).abs() < 0.01,
+                        "{dtype:?} row {i} got {}",
+                        row[i]
+                    );
+                    assert!((row[1 - i] - (4. - expected)).abs() < 0.002);
+                    assert!(row[2..].iter().all(|&v| v == 0.));
+                }
+            }
+        }
+    }
+    Ok(())
+}

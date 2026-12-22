@@ -289,28 +289,11 @@ impl ModernBertAttention {
         let attention_head_size =
             config.hidden_size / config.num_attention_heads;
 
-        let qkv = {
-            let qkv = linear_no_bias(
-                config.hidden_size,
-                config.hidden_size * 3,
-                vb.pp("Wqkv"),
-            )?;
-            let q_scale = (attention_head_size as f64).powf(-0.5);
-            let q_weight =
-                (qkv.weight().narrow(0, 0, config.hidden_size)? * q_scale)?;
-            let k_weight = qkv.weight().narrow(
-                0,
-                config.hidden_size,
-                config.hidden_size,
-            )?;
-            let v_weight = qkv.weight().narrow(
-                0,
-                config.hidden_size * 2,
-                config.hidden_size,
-            )?;
-            let weight = Tensor::cat(&[&q_weight, &k_weight, &v_weight], 0)?;
-            Linear::new(weight, None)
-        };
+        let qkv = linear_no_bias(
+            config.hidden_size,
+            config.hidden_size * 3,
+            vb.pp("Wqkv"),
+        )?;
         let proj = linear_no_bias(
             config.hidden_size,
             config.hidden_size,
@@ -324,6 +307,12 @@ impl ModernBertAttention {
             attention_head_size,
             rotary_emb,
         })
+    }
+
+    // Keep the checkpoint intact. Folding this into Wqkv would round
+    // the learned weights before the projection and rotary operations.
+    fn score_scale(&self) -> f32 {
+        (self.attention_head_size as f64).sqrt().recip() as f32
     }
 
     fn forward(
@@ -352,7 +341,8 @@ impl ModernBertAttention {
 
         let att = q.matmul(&k.transpose(D::Minus2, D::Minus1)?)?;
 
-        let att = att.broadcast_add(attention_mask)?;
+        let att = (att * f64::from(self.score_scale()))?
+            .broadcast_add(attention_mask)?;
         let att = softmax_last_dim(&att)?;
 
         let xs = att.matmul(&v)?;
@@ -399,11 +389,17 @@ impl ModernBertAttention {
                 &q,
                 &k,
                 &v,
-                1.0,
+                self.score_scale(),
                 Some(window),
                 Some(window),
             )?,
-            None => candle_flash_attn::flash_attn(&q, &k, &v, 1.0, false)?,
+            None => candle_flash_attn::flash_attn(
+                &q,
+                &k,
+                &v,
+                self.score_scale(),
+                false,
+            )?,
         };
 
         let xs = xs.reshape((b, seq_len, d))?;
@@ -461,7 +457,7 @@ impl ModernBertAttention {
                 seqlens,
                 max_seq_len,
                 max_seq_len,
-                1.0,
+                self.score_scale(),
                 Some(window),
                 Some(window),
             )?,
@@ -473,7 +469,7 @@ impl ModernBertAttention {
                 seqlens,
                 max_seq_len,
                 max_seq_len,
-                1.0,
+                self.score_scale(),
                 false,
             )?,
         };
@@ -536,7 +532,7 @@ impl ModernBertAttention {
                 seqlens_k,
                 seq_len,
                 max_seqlen_k,
-                1.0,
+                self.score_scale(),
                 Some(window),
                 Some(window),
             )?,
@@ -548,7 +544,7 @@ impl ModernBertAttention {
                 seqlens_k,
                 seq_len,
                 max_seqlen_k,
-                1.0,
+                self.score_scale(),
                 false,
             )?,
         };
@@ -1418,6 +1414,45 @@ mod attention_mask_tests {
             let mut variant = sample_config();
             variant[key] = bad.into();
             assert!(Config::from_checkpoint(variant)?.validate().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scale_scores_after_projection_for_an_irrational_scale() -> Result<()> {
+        let mut config = Config::from_checkpoint(sample_config())?;
+        config.hidden_size = 8;
+        config.num_attention_heads = 1;
+        let device = &Device::Cpu;
+        let eye = Tensor::eye(8, DType::F32, device)?;
+        let vb = VarBuilder::from_tensors(
+            HashMap::from([
+                ("Wqkv.weight".into(), Tensor::cat(&[&eye, &eye, &eye], 0)?),
+                ("Wo.weight".into(), eye.clone()),
+            ]),
+            DType::F32,
+            device,
+        );
+        let rotary = Arc::new(RotaryEmbedding {
+            cos: Tensor::ones((2, 4), DType::F32, device)?,
+            sin: Tensor::zeros((2, 4), DType::F32, device)?,
+            #[cfg(feature = "cuda")]
+            packed_cos_sin: Arc::new(LastUsedCache::new()),
+        });
+        let attention = ModernBertAttention::load(vb, &config, rotary)?;
+        // Folding 1/sqrt(8) into Q before rounding changes the checkpoint.
+        assert_eq!(
+            attention.qkv.weight().narrow(0, 0, 8)?.to_vec2::<f32>()?,
+            eye.to_vec2::<f32>()?
+        );
+        let input = (eye.narrow(0, 0, 2)?.unsqueeze(0)? * 2.0)?;
+        let mask = Tensor::zeros((1, 1, 2, 2), DType::F32, device)?;
+        let output = attention.forward(&input, &mask)?.to_vec3::<f32>()?;
+        let expected = 2. / (1. + (-4.0f32 / 8.0f32.sqrt()).exp());
+        for (i, row) in output[0].iter().enumerate() {
+            assert!((row[i] - expected).abs() < 1e-6);
+            assert!((row[1 - i] - (2. - expected)).abs() < 1e-6);
+            assert!(row[2..].iter().all(|&v| v == 0.));
         }
         Ok(())
     }
