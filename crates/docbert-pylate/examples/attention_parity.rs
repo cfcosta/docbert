@@ -16,7 +16,7 @@
 //! between correct paths), so BF16 numbers are only useful relative
 //! to a same-dtype baseline, not as a correctness gate.
 //!
-//! Usage: attention_parity [--dtype f32|bf16]
+//! Usage: attention_parity [--dtype f32|bf16] [--model SNAPSHOT_DIR]
 //!        (requires CUDA and the HF model cache)
 
 use candle_core::{DType, Device, IndexOp, Tensor};
@@ -73,6 +73,10 @@ fn token_batch(
 /// row's valid prefix. Per-row values pinpoint which sequence in a
 /// ragged batch diverges when something is wrong.
 fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f32, Vec<f32>) {
+    assert_eq!(a.dims(), b.dims(), "output shape mismatch");
+    let (batch, width, _) = a.dims3().expect("3d output");
+    assert_eq!(batch, lens.len());
+    assert!(lens.iter().all(|&len| (1..=width).contains(&len)));
     let mut max_abs = 0f32;
     let mut row_min_cos = Vec::with_capacity(lens.len());
     for (row, &len) in lens.iter().enumerate() {
@@ -90,13 +94,17 @@ fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f32, Vec<f32>) {
         for (ta, tb) in take(a).iter().zip(&take(b)) {
             let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
             for (&x, &y) in ta.iter().zip(tb) {
+                assert!(
+                    x.is_finite() && y.is_finite(),
+                    "non-finite value in row {row}"
+                );
                 max_abs = max_abs.max((x - y).abs());
                 dot += f64::from(x) * f64::from(y);
                 na += f64::from(x) * f64::from(x);
                 nb += f64::from(y) * f64::from(y);
             }
-            min_cos =
-                min_cos.min((dot / (na.sqrt() * nb.sqrt()).max(1e-30)) as f32);
+            assert!(na > 0. && nb > 0., "zero vector in valid row {row}");
+            min_cos = min_cos.min((dot / (na.sqrt() * nb.sqrt())) as f32);
         }
         row_min_cos.push(min_cos);
     }
@@ -115,25 +123,38 @@ fn main() {
         None => DType::F32,
     };
     let device = Device::new_cuda(0).expect("CUDA device 0 required");
-    let (owner, name) = MODEL_ID.split_once('/').unwrap_or(("", MODEL_ID));
-    let repo = hf_hub::HFClientSync::new()
-        .expect("hf hub client")
-        .model(owner, name);
-    let get = |file: &str| repo.download_file().filename(file).send();
-    let config_bytes = std::fs::read(get("config.json").expect("config"))
-        .expect("read config");
+    let (config_path, weights) =
+        if let Some(i) = args.iter().position(|a| a == "--model") {
+            let path = std::path::Path::new(
+                args.get(i + 1).expect("--model needs a directory"),
+            );
+            (path.join("config.json"), path.join("model.safetensors"))
+        } else {
+            let (owner, name) = MODEL_ID.split_once('/').unwrap();
+            let repo = hf_hub::HFClientSync::new()
+                .expect("hf hub client")
+                .model(owner, name);
+            let get = |file: &str| {
+                repo.download_file()
+                    .filename(file)
+                    .send()
+                    .expect("download")
+            };
+            (get("config.json"), get("model.safetensors"))
+        };
+    let config_bytes = std::fs::read(config_path).expect("read config");
     let config: Config =
         serde_json::from_slice(&config_bytes).expect("parse config");
-    let weights = get("model.safetensors").expect("weights");
     let vb = unsafe {
         VarBuilder::from_mmaped_safetensors(&[weights], dtype, &device)
             .expect("varbuilder")
     };
     let model = ModernBert::load(vb, &config).expect("load model");
 
-    // (name, per-row valid lengths). 299 > the 129-token full-attention
-    // threshold, so "long" cases exercise the sliding window; "short"
-    // cases stay under it.
+    // A token at position 0 can see positions 0..=64 in the local
+    // layers. The first excluded token is at 65, at sequence length 66.
+    // Cover the boundary in isolation, including packed batches whose
+    // *longest* sequence used to fit under a spurious 129-token cutoff.
     let cases: Vec<(&str, Vec<usize>)> = vec![
         ("uniform_short", vec![64; 8]),
         ("uniform_long", vec![299; 8]),
@@ -150,10 +171,21 @@ fn main() {
                 188, 174, 161, 150,
             ],
         ),
+        ("edge_65", vec![65; 2]),
+        ("edge_66", vec![66; 2]),
+        ("edge_128", vec![128; 2]),
+        ("edge_129", vec![129; 2]),
+        ("edge_130", vec![130; 2]),
+        ("packed_65", vec![65, 64, 1]),
+        ("packed_66", vec![66, 65, 1]),
+        ("packed_96", vec![96, 79, 65, 17]),
+        ("packed_129", vec![129, 96, 65, 1]),
+        ("packed_130", vec![130, 129, 66, 1]),
     ];
 
     let mut rng = Rng(0xDEC0DE);
     let mut results = serde_json::Map::new();
+    let mut worst = 1f32;
     for (name, lens) in cases {
         let (ids, mask) = token_batch(&mut rng, &lens, &device);
         let reference = model.forward(&ids, &mask).expect("eager");
@@ -164,6 +196,7 @@ fn main() {
             model.forward_varlen_padded(&ids, &lens).expect("varlen")
         };
         let (max_abs, min_cos, row_min_cos) = compare(&reference, &fast, &lens);
+        worst = worst.min(min_cos);
         results.insert(
             name.to_string(),
             serde_json::json!({
@@ -204,6 +237,7 @@ fn main() {
         .expect("query varlen");
     let all_rows = vec![query_seq_len; query_valid_lens.len()];
     let (max_abs, min_cos, row_min_cos) = compare(&reference, &fast, &all_rows);
+    worst = worst.min(min_cos);
     results.insert(
         "query_expansion".to_string(),
         serde_json::json!({
@@ -218,4 +252,10 @@ fn main() {
         serde_json::to_string_pretty(&serde_json::Value::Object(results))
             .expect("json")
     );
+    if dtype == DType::F32 {
+        assert!(
+            worst >= 0.999,
+            "F32 attention parity failed, worst cosine {worst}"
+        );
+    }
 }
