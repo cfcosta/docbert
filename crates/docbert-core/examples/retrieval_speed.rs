@@ -106,12 +106,7 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
         .collect();
     assert!(!queries.is_empty());
     let params = if k == "all" {
-        SearchParams {
-            top_k: index.num_documents(),
-            n_probe: index.codec.num_centroids(),
-            n_candidate_docs: None,
-            centroid_score_threshold: None,
-        }
+        SearchParams::exhaustive(index.num_documents())
     } else {
         SearchParams::paper_defaults(k.parse()?)
     };

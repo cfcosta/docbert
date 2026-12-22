@@ -69,6 +69,18 @@ pub struct SearchParams {
 }
 
 impl SearchParams {
+    /// Score every nonempty document against its decoded, normalized
+    /// token rows. This bypasses both shortlist stages. Residual
+    /// compression and any pooling at index time still apply.
+    pub const fn exhaustive(top_k: usize) -> Self {
+        Self {
+            top_k,
+            n_probe: usize::MAX,
+            n_candidate_docs: None,
+            centroid_score_threshold: None,
+        }
+    }
+
     /// Defaults from Table 2 of the PLAID paper (Santhanam et al., 2022),
     /// bucketed by requested `top_k`.
     ///
@@ -274,7 +286,7 @@ pub fn search(
 
     // 5. Score every surviving candidate with one batched MaxSim matmul
     //    on decoded tokens.
-    let mut scored: Vec<SearchResult> = if candidate_idxs.is_empty() {
+    let scored: Vec<SearchResult> = if candidate_idxs.is_empty() {
         Vec::new()
     } else {
         batch_maxsim(query_tokens, &candidate_idxs, index, dim)?
@@ -286,15 +298,19 @@ pub fn search(
             .collect()
     };
 
-    // 6. Rank by score (desc), tie-break by doc_id (asc) for determinism.
+    Ok(rank(scored, params.top_k))
+}
+
+fn rank(mut scored: Vec<SearchResult>, top_k: usize) -> Vec<SearchResult> {
+    // Rank by score (desc), tie-break by doc_id (asc) for determinism.
     scored.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.doc_id.cmp(&b.doc_id))
     });
-    scored.truncate(params.top_k);
-    Ok(scored)
+    scored.truncate(top_k);
+    scored
 }
 
 /// Indices of the `n` centroids with the highest dot-product against
@@ -495,11 +511,11 @@ fn batch_maxsim(
 
 /// Target resident-tensor budget per chunk during on-device decode.
 ///
-/// The GPU decode + MaxSim pipeline holds roughly five
-/// `[chunk_tokens, dim]` f32 tensors live at once (centroid
-/// embeddings, residuals-flat, residuals-padded alias, decoded rows
-/// post-add, and the L2-normalise scratch) plus the
-/// `[chunk_tokens, n_q]` scores matmul output. Budgeting around
+/// Keep the original conservative allowance of five
+/// `[chunk_tokens, dim]` F32 matrices even though direct CUDA decode
+/// removes two full-sized intermediates. Changing chunk boundaries
+/// can change the GEMM algorithm and its last bits. Allow additional
+/// space for the `[chunk_tokens, n_q]` scores. Budgeting around
 /// **64 MiB** of combined working set keeps the transient footprint
 /// small enough that a 12 GiB card still has room left over once
 /// the ColBERT model is resident and a query encode has happened.
@@ -516,12 +532,34 @@ const DECODE_CHUNK_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 ///
 /// Returns at least 64 so a pathologically wide model still makes
 /// progress — a single doc's tokens fall into one chunk even if the
-/// strict byte budget would ask for fewer. The floor is also what
-/// keeps tests with `dim=2` corpora from picking an absurdly large
-/// cap that defeats the chunking coverage.
+/// strict byte budget would ask for fewer.
 fn decode_chunk_capacity(dim: usize) -> usize {
     let per_token = dim.saturating_mul(4 * 5).max(1);
     (DECODE_CHUNK_BUDGET_BYTES / per_token).max(64)
+}
+
+/// Preserve the same GEMM shapes whether a chunk is decoded on demand
+/// or kept for reuse. Always take an oversized document on its own.
+fn document_batches<'a>(
+    index: &'a Index,
+    mut docs: &'a [usize],
+    cap: usize,
+) -> impl Iterator<Item = (&'a [usize], usize)> {
+    std::iter::from_fn(move || {
+        let mut rows = index.doc_token_count(*docs.first()?);
+        let mut end = 1;
+        while end < docs.len() {
+            let next = index.doc_token_count(docs[end]);
+            if rows + next > cap {
+                break;
+            }
+            rows += next;
+            end += 1;
+        }
+        let (chunk, rest) = docs.split_at(end);
+        docs = rest;
+        Some((chunk, rows))
+    })
 }
 
 /// Chunked implementation of [`batch_maxsim`] that caps how many
@@ -577,24 +615,9 @@ fn batch_maxsim_with_cap(
     let q_transposed = q_t.t()?.contiguous()?;
 
     let mut out = Vec::with_capacity(candidate_idxs.len());
-    let mut start = 0usize;
-    while start < candidate_idxs.len() {
-        // Grow the chunk until adding the next doc would exceed the
-        // cap, but always include at least one doc — a single doc
-        // larger than the cap still has to decode on its own, and
-        // that's a better failure mode than looping forever.
-        let mut end = start + 1;
-        let mut chunk_tokens = index.doc_token_count(candidate_idxs[start]);
-        while end < candidate_idxs.len() {
-            let next = index.doc_token_count(candidate_idxs[end]);
-            if chunk_tokens + next > max_tokens_per_chunk {
-                break;
-            }
-            chunk_tokens += next;
-            end += 1;
-        }
-
-        let chunk_candidates = &candidate_idxs[start..end];
+    for (chunk_candidates, chunk_tokens) in
+        document_batches(index, candidate_idxs, max_tokens_per_chunk)
+    {
         let mut chunk_offsets: Vec<usize> =
             Vec::with_capacity(chunk_candidates.len() + 1);
         chunk_offsets.push(0);
@@ -610,7 +633,6 @@ fn batch_maxsim_with_cap(
         // A chunk of empty documents can precede an oversized document.
         if chunk_tokens == 0 {
             out.extend(chunk_candidates.iter().map(|&idx| (idx, 0.)));
-            start = end;
             continue;
         }
         let decoded = match &backend {
@@ -630,8 +652,6 @@ fn batch_maxsim_with_cap(
             Backend::Cuda(_) => maxsim::reduce(&scores, &chunk_offsets)?,
         };
         out.extend(chunk_candidates.iter().copied().zip(totals));
-
-        start = end;
     }
 
     Ok(out)
