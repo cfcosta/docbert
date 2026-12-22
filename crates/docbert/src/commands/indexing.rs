@@ -200,12 +200,9 @@ fn process_document_batch(
             finish_progress_bar(&mut pb);
         }
 
-        // Persist each manifest after the embeddings it references are
-        // stored. set_doc_chunks atomically updates chunk_owners so
-        // the reverse index always agrees with the manifests.
-        for (doc_num_id, manifest) in &per_doc_manifests {
-            config_db.set_doc_chunks(*doc_num_id, manifest)?;
-        }
+        // Commit the manifests and reverse owners together once all
+        // embeddings in this batch are available.
+        config_db.batch_set_doc_chunks(&per_doc_manifests)?;
     }
 
     // Step 2: Store metadata (cheap, rarely fails).

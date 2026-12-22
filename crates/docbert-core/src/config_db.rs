@@ -750,9 +750,43 @@ impl ConfigDb {
         doc_num_id: u64,
         manifest: &[DocChunkEntry],
     ) -> Result<()> {
-        let mut wtxn = self.env.write_txn()?;
+        self.write_manifests(std::iter::once((doc_num_id, manifest)))
+    }
 
-        let previous_unique = match self.doc_chunks.get(&wtxn, &doc_num_id)? {
+    /// Replace a batch of ordered chunk manifests and their reverse
+    /// owner entries in one LMDB transaction. Repeated documents apply
+    /// in input order. Any failure rolls back the whole batch.
+    pub fn batch_set_doc_chunks(
+        &self,
+        entries: &[(u64, Vec<DocChunkEntry>)],
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        self.write_manifests(
+            entries.iter().map(|(id, chunks)| (*id, chunks.as_slice())),
+        )
+    }
+
+    fn write_manifests<'a>(
+        &self,
+        entries: impl Iterator<Item = (u64, &'a [DocChunkEntry])>,
+    ) -> Result<()> {
+        let mut wtxn = self.env.write_txn()?;
+        for (doc_num_id, manifest) in entries {
+            self.set_manifest_in_txn(&mut wtxn, doc_num_id, manifest)?;
+        }
+        wtxn.commit()?;
+        Ok(())
+    }
+
+    fn set_manifest_in_txn(
+        &self,
+        wtxn: &mut heed::RwTxn<'_>,
+        doc_num_id: u64,
+        manifest: &[DocChunkEntry],
+    ) -> Result<()> {
+        let previous_unique = match self.doc_chunks.get(wtxn, &doc_num_id)? {
             Some(bytes) => {
                 let entries: Vec<DocChunkEntry> = decode_aligned(bytes)?;
                 unique_chunk_ids(&entries)
@@ -770,7 +804,7 @@ impl ConfigDb {
             if !current.contains(&chunk_doc_id) {
                 remove_owner_in_txn(
                     &self.chunk_owners,
-                    &mut wtxn,
+                    wtxn,
                     chunk_doc_id,
                     doc_num_id,
                 )?;
@@ -780,7 +814,7 @@ impl ConfigDb {
             if !previous.contains(&chunk_doc_id) {
                 add_owner_in_txn(
                     &self.chunk_owners,
-                    &mut wtxn,
+                    wtxn,
                     chunk_doc_id,
                     doc_num_id,
                 )?;
@@ -788,15 +822,13 @@ impl ConfigDb {
         }
 
         if manifest.is_empty() {
-            self.doc_chunks.delete(&mut wtxn, &doc_num_id)?;
+            self.doc_chunks.delete(wtxn, &doc_num_id)?;
         } else {
             let manifest_vec: Vec<DocChunkEntry> = manifest.to_vec();
             let bytes = encode_bytes(&manifest_vec)?;
-            self.doc_chunks
-                .put(&mut wtxn, &doc_num_id, bytes.as_slice())?;
+            self.doc_chunks.put(wtxn, &doc_num_id, bytes.as_slice())?;
         }
 
-        wtxn.commit()?;
         Ok(())
     }
 
@@ -1461,6 +1493,61 @@ mod tests {
 
         let loaded = db.get_doc_chunks(42).unwrap().unwrap();
         assert_eq!(loaded, manifest);
+    }
+
+    #[test]
+    fn batch_manifests_match_individual_replacements_in_order() {
+        let (_a, batched) = test_db();
+        let (_b, single) = test_db();
+        let writes = [
+            (3, vec![entry(8, 0, 10), entry(7, 10, 20), entry(8, 30, 5)]),
+            (1, vec![entry(7, 0, 10)]),
+            (2, vec![entry(7, 0, 10), entry(9, 10, 12)]),
+            (1, vec![]),
+            (2, vec![entry(7, 0, 10), entry(8, 10, 12)]),
+        ];
+        for db in [&single, &batched] {
+            db.set_doc_chunks(3, &[entry(6, 0, 1)]).unwrap();
+        }
+        for (doc, manifest) in &writes {
+            single.set_doc_chunks(*doc, manifest).unwrap();
+        }
+        batched.batch_set_doc_chunks(&writes).unwrap();
+        batched.batch_set_doc_chunks(&[]).unwrap();
+        for doc in 1..=3 {
+            assert_eq!(
+                batched.get_doc_chunks(doc).unwrap(),
+                single.get_doc_chunks(doc).unwrap()
+            );
+        }
+        for chunk in 6..=9 {
+            assert_eq!(
+                batched.get_chunk_owners(chunk).unwrap(),
+                single.get_chunk_owners(chunk).unwrap()
+            );
+        }
+        assert_eq!(batched.get_chunk_owners(7).unwrap(), [2, 3]);
+        assert_eq!(batched.get_chunk_owners(8).unwrap(), [2, 3]);
+        assert!(batched.get_chunk_owners(9).unwrap().is_empty());
+        assert!(batched.get_doc_chunks(1).unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_batch_rolls_back_prior_manifests_and_reverse_owners() {
+        let (_tmp, db) = test_db();
+        let original = vec![entry(1, 0, 7)];
+        db.set_doc_chunks(5, &original).unwrap();
+        // A malformed old manifest fails decoding on the second write.
+        let mut txn = db.env.write_txn().unwrap();
+        db.doc_chunks.put(&mut txn, &7, &[0xff]).unwrap();
+        txn.commit().unwrap();
+        let writes = [(5, vec![entry(2, 0, 6)]), (7, vec![entry(3, 0, 4)])];
+        assert!(db.batch_set_doc_chunks(&writes).is_err());
+        assert_eq!(db.get_doc_chunks(5).unwrap(), Some(original));
+        assert_eq!(db.get_chunk_owners(1).unwrap(), [5]);
+        for chunk in [2, 3] {
+            assert!(db.get_chunk_owners(chunk).unwrap().is_empty());
+        }
     }
 
     #[test]
