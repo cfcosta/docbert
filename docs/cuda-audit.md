@@ -9,6 +9,14 @@ fixtures. See the [Strata review](strata.md) for experiments against
 the corrected encoder and codec. Do not multiply gains from different
 experiments.
 
+For end-to-end results, see the [MCP measurements](strata.md#measure-the-stdio-server).
+On the real 9,000-chunk SciFact collection, scoring every chunk raised
+BF16 semantic Recall@10 from 58.85% to 87.22%. Reusing those decoded
+rows cut warm median latency from 16.98 to 5.04 ms at identical responses.
+These are separate comparisons. The default switches to exhaustive
+scoring only for CUDA indexes within a 512 MiB budget. See the
+[configuration and limits](mcp.md#semantic-search-settings).
+
 ## Test environment
 
 - Shared Linux desktop, RTX 3080 Ti (SM 86, 12 GiB), driver 595.45.04.

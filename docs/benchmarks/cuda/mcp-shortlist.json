@@ -1,0 +1,34 @@
+{
+  "dataset": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+  "dtype": "bf16",
+  "docs": 5183,
+  "index": "67516172c680b19d761d619369ce9221c28ffcc850432d295ca70615ce31f497",
+  "device": "cuda",
+  "command": "b32fe95fdbc601d1bb6f3bdf0cee63e2d8b66cc6a3358c407cbd0de785575643",
+  "mode": "shortlist",
+  "responses": {
+    "semantic_search": {
+      "queries": 300,
+      "hits": 3000,
+      "p50": 8.188396000000001,
+      "p95": 12.082482,
+      "total_ms": 2588.331571,
+      "first_ms": 860.503495,
+      "digest": "232da711a51d71354a0671a01dc0c0a20f8bc28c65d4025c5c69dd5c981617a5",
+      "recall10": 0.5885,
+      "ndcg10": 0.5402871168957785
+    },
+    "search": {
+      "queries": 300,
+      "hits": 3000,
+      "p50": 17.825104500000002,
+      "p95": 32.64483,
+      "total_ms": 5847.736599,
+      "first_ms": 13.688665,
+      "digest": "ea1deecfb5fd830ee163376c3696af9ebd6d66ee17eb385decbaae95caf99775",
+      "recall10": 0.7279444444444444,
+      "ndcg10": 0.641219032524061
+    }
+  }
+}

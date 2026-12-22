@@ -441,3 +441,99 @@ documents, invalid IDs and offsets, query widths across warp boundaries
 and a budget one byte too small. A separate four-thread test verifies
 sharing and eviction when a file changes. The published file and a live
 GPU snapshot can safely have different lifetimes.
+
+## Measure the stdio server
+
+The [one-chunk experiment](cuda-audit.md#where-the-shortlist-loses-relevant-documents)
+isolates PLAID. To measure the actual MCP tools, use a second fixture.
+With [the pinned SciFact archive](cuda-audit.md#full-corpus-test-on-scifact),
+write each title and abstract to a separate Markdown file. Use a local
+GTE snapshot so the chunker reads the 300-token document limit. Run
+`collection add` and `sync` in an isolated data directory. The
+[BF16 build](benchmarks/cuda/mcp-bf16-prepared.json) has 5,183 documents,
+9,000 chunks and 812,287 pooled rows of width 128. The on-disk index
+is 29,481,468 bytes. Its normalized CUDA copy and 32 batches of offsets
+use 415,927,072 bytes (396.66 MiB) plus allocator overhead.
+
+Run [bench-mcp.py](../scripts/bench-mcp.py) from `33876bc801e1` or later.
+Use `51a6e3bed841` for `old` and `a3f200d96f72` for `bin` in the display ID
+test. Reuse `bin` for both sides of the cache comparison and control.
+Set the same six Rayon threads, offline model path and CUDA environment
+as the [encoder experiment](#how-to-accept-a-change).
+
+```bash
+root="$work/stdio-bf16"
+archive="$work/scifact/scifact.zip"
+python scripts/bench-mcp.py prepare "$bin" "$snapshot" "$archive" "$root" --dtype bf16
+python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline "$old"
+python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline-mode stream
+python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6
+python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist
+```
+
+Each arm starts a fresh stdio process. Verify CUDA with `doctor`, check
+the document count via `status` and verify the selected scorer in the
+debug log. Run `semantic_search` then `search`, each with five warmups
+followed by the 300 test queries in sorted ID order. The limit is ten
+with the usual snippets. Time the client round trip from request encoding
+through response parsing. This includes query encoding, index access,
+scoring, owner lookup, hybrid fusion when applicable, display IDs, titles,
+snippet reads and transport. Digest the entire canonical JSON result,
+including text and structured fields. Check all repeated warmups against
+the measured responses. Server startup and digesting are outside the
+timer. Each tool returned 3,000 hits in each measured run.
+
+### Ranking change
+
+The [MCP policy](mcp.md#semantic-search-settings) introduced at
+`c83f551201fd` switches the default for this index. These runs use the
+same compressed bytes and encoder. Recall@10 is the mean fraction of
+each query's relevant papers returned. nDCG@10 uses binary relevance.
+The semantic scorer passes at most 80 or 800 chunk hits respectively
+to owner lookup before collapse and fusion.
+
+| Tool              | [Shortlist](benchmarks/cuda/mcp-shortlist.json) Recall@10 | [All chunks](benchmarks/cuda/mcp-stream.json) Recall@10 | Shortlist nDCG@10 | All chunks nDCG@10 |
+| ----------------- | --------------------------------------------------------: | ------------------------------------------------------: | ----------------: | -----------------: |
+| `semantic_search` |                                                  0.588500 |                                                0.872222 |          0.540287 |           0.755983 |
+| `search`          |                                                  0.727944 |                                                0.855278 |          0.641219 |           0.742608 |
+
+These figures measure one corpus and its test judgments. Scores and
+order can change. Use the forced shortlist to compare a rollout at the
+old selection policy. Reaching the 512 MiB budget depends on pooled
+token count, dimension and chunk count. Free memory affects reuse only.
+
+### Changes that preserved responses
+
+At `51a6e3bed841`, a tie between documents 3 and 4 had yielded both
+`[7, 4, 3, 9]` and `[7, 3, 4, 9]`. Rank tied owners by ascending numeric
+ID before truncation or fusion. Keep that correction in both arms.
+For display IDs the previous logic recomputed every document hash for
+each hit. A shared prefix is a contiguous interval of the big-endian
+numeric metadata keys. Checking both immediate neighbors gives the
+longest shared prefix, including when the target is missing. The new
+algorithm assumes the normal metadata key derived from collection and
+relative path. Unit tests compare to a full scan and resolve display IDs
+back to their source documents.
+
+Both arms of the display ID comparison use exhaustive cached scoring.
+The cache trial fixes the display ID code and compares streamed
+exhaustive scoring with reuse. The control runs cached scoring twice.
+All three experiments returned the same two tool digests. Latencies in
+milliseconds are medians of process statistics over six alternating
+pairs.
+
+| Change                                         | Tool     | A p50 | B p50 | A p95 | B p95 | Paired p50 A/B | Wins |
+| ---------------------------------------------- | -------- | ----: | ----: | ----: | ----: | -------------: | ---: |
+| [Display IDs](benchmarks/cuda/mcp-prefix.json) | semantic | 55.13 |  4.68 | 63.83 |  5.30 |        11.895× |  6/6 |
+| Display IDs                                    | hybrid   | 61.05 |  9.18 | 71.50 | 12.82 |         6.481× |  6/6 |
+| [CUDA reuse](benchmarks/cuda/mcp-stream.json)  | semantic | 16.98 |  5.04 | 18.94 |  5.95 |         3.373× |  6/6 |
+| CUDA reuse                                     | hybrid   | 20.53 |  9.99 | 25.34 | 15.08 |         2.113× |  6/6 |
+| [Unchanged](benchmarks/cuda/mcp-control.json)  | semantic |  4.77 |  4.86 |  5.53 |  5.54 |         0.988× |  1/6 |
+| Unchanged                                      | hybrid   |  9.30 |  9.73 | 12.72 | 13.31 |         0.966× |  0/6 |
+
+The first semantic request after initialization includes loading the
+model and index. In the cache trial this took 860.75 ms streamed and
+861.89 ms cached. The first hybrid request already has a warm encoder
+and index. The ratios above apply only to repeated requests in a live
+process. The unchanged hybrid result also shows why a small effect can
+look consistent on a shared machine.
