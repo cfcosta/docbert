@@ -3,6 +3,7 @@ use candle_core::{
     CpuStorage,
     CudaStorage,
     CustomOp2,
+    Device,
     Layout,
     Result,
     Shape,
@@ -20,6 +21,19 @@ pub(super) fn reduce(
     offsets: &[usize],
 ) -> crate::Result<Vec<f32>> {
     let (rows, nq) = scores.dims2()?;
+    if rows == 0
+        || nq == 0
+        || nq > i32::MAX as usize
+        || scores.elem_count() > u32::MAX as usize
+    {
+        check_offsets(offsets, rows)?;
+        return super::reduce_on_host(scores, offsets);
+    }
+    let segments = Segments::new(offsets, rows, scores.device())?;
+    read(&segments.totals(scores)?)
+}
+
+fn check_offsets(offsets: &[usize], rows: usize) -> crate::Result<()> {
     if offsets.len() < 2
         || offsets.len() > u32::MAX as usize
         || offsets.first() != Some(&0)
@@ -30,19 +44,49 @@ pub(super) fn reduce(
             "invalid MaxSim offsets".into(),
         ));
     }
-    if rows == 0
-        || nq == 0
-        || nq > i32::MAX as usize
-        || scores.elem_count() > u32::MAX as usize
-    {
-        return super::reduce_on_host(scores, offsets);
+    Ok(())
+}
+
+/// Offsets can be kept on device when the same rows serve many queries.
+pub(super) struct Segments {
+    offsets: Tensor,
+    rows: usize,
+}
+
+impl Segments {
+    pub(super) fn new(
+        offsets: &[usize],
+        rows: usize,
+        device: &Device,
+    ) -> crate::Result<Self> {
+        check_offsets(offsets, rows)?;
+        if rows > u32::MAX as usize {
+            return Err(crate::PlaidError::InvalidIndex(
+                "too many rows in a CUDA segment".into(),
+            ));
+        }
+        Ok(Self {
+            offsets: Tensor::from_vec(
+                offsets.iter().map(|&v| v as u32).collect::<Vec<_>>(),
+                offsets.len(),
+                device,
+            )?,
+            rows,
+        })
     }
-    let ends = Tensor::from_vec(
-        offsets.iter().map(|&v| v as u32).collect::<Vec<_>>(),
-        offsets.len(),
-        scores.device(),
-    )?;
-    let results = scores.apply_op2_no_bwd(&ends, &MaxSim)?.to_vec1::<f32>()?;
+
+    pub(super) fn totals(&self, scores: &Tensor) -> crate::Result<Tensor> {
+        if scores.dim(0)? != self.rows {
+            return Err(crate::PlaidError::InvalidIndex(
+                "MaxSim row count changed".into(),
+            ));
+        }
+        Ok(scores.apply_op2_no_bwd(&self.offsets, &MaxSim)?)
+    }
+}
+
+pub(super) fn read(totals: &Tensor) -> crate::Result<Vec<f32>> {
+    let results = totals.to_vec1::<f32>()?;
     // NaN is the device signal for a nonfinite matrix entry. Summing
     // finite maxima in order can overflow to infinity but never to NaN.
     if results.iter().any(|s| s.is_nan()) {

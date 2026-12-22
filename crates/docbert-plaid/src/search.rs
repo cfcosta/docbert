@@ -38,6 +38,10 @@ use candle_core::{Device, Tensor};
 mod cuda;
 #[cfg(feature = "cuda")]
 mod maxsim;
+#[cfg(feature = "cuda")]
+mod resident;
+#[cfg(feature = "cuda")]
+pub use resident::ResidentIndex;
 
 use crate::{
     Result,
