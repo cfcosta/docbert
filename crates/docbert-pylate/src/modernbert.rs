@@ -39,6 +39,63 @@ pub struct Config {
     pub classifier_config: Option<ClassifierConfig>,
 }
 
+impl Config {
+    /// Read the pretrained encoder options that determine the arithmetic.
+    /// The low-level Config describes the supported bias-free GeGLU variant.
+    pub fn from_checkpoint(mut json: serde_json::Value) -> Result<Self> {
+        for key in ["attention_bias", "mlp_bias", "norm_bias"] {
+            if json.get(key).is_some_and(|v| v != false) {
+                candle_core::bail!(
+                    "unsupported ModernBERT option {key}={}",
+                    json[key]
+                )
+            }
+        }
+        if json.get("hidden_activation").is_some_and(|v| v != "gelu") {
+            candle_core::bail!(
+                "expected ModernBERT gelu, got {}",
+                json["hidden_activation"]
+            )
+        }
+        // Transformers uses norm_eps. Older pylate-rs files only supplied
+        // layer_norm_eps. Prefer the actual encoder setting when both exist.
+        if let Some(eps) = json.get("norm_eps").cloned() {
+            json["layer_norm_eps"] = eps;
+        }
+        serde_json::from_value(json).map_err(candle_core::Error::wrap)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.num_attention_heads == 0
+            || self.hidden_size == 0
+            || !self.hidden_size.is_multiple_of(self.num_attention_heads)
+            || !(self.hidden_size / self.num_attention_heads).is_multiple_of(2)
+            || self.hidden_size.checked_mul(3).is_none()
+            || self.intermediate_size == 0
+            || self.intermediate_size.checked_mul(2).is_none()
+            || self.global_attn_every_n_layers == 0
+            || !(1..=i32::MAX as usize).contains(&self.max_position_embeddings)
+        {
+            candle_core::bail!(
+                "invalid ModernBERT dimensions or attention schedule"
+            )
+        }
+        if [
+            self.layer_norm_eps,
+            self.global_rope_theta,
+            self.local_rope_theta,
+        ]
+        .iter()
+        .any(|&v| !v.is_finite() || v <= 0.)
+        {
+            candle_core::bail!(
+                "invalid ModernBERT LayerNorm epsilon or rotary base"
+            )
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Copy, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ClassifierPooling {
@@ -603,17 +660,22 @@ impl ModernBertLayer {
         vb: VarBuilder,
         config: &Config,
         rotary_emb: Arc<RotaryEmbedding>,
-        uses_local_attention: bool,
+        layer_id: usize,
     ) -> Result<Self> {
         let attn =
             ModernBertAttention::load(vb.pp("attn"), config, rotary_emb)?;
         let mlp = ModernBertMLP::load(vb.pp("mlp"), config)?;
-        let attn_norm = layer_norm_no_bias_fused(
-            config.hidden_size,
-            config.layer_norm_eps,
-            vb.pp("attn_norm"),
-        )
-        .ok();
+        // Transformers uses Identity only on the first layer. Any other
+        // missing or malformed tensor must fail the checkpoint load.
+        let attn_norm = if layer_id == 0 {
+            None
+        } else {
+            Some(layer_norm_no_bias_fused(
+                config.hidden_size,
+                config.layer_norm_eps,
+                vb.pp("attn_norm"),
+            )?)
+        };
         let mlp_norm = layer_norm_no_bias_fused(
             config.hidden_size,
             config.layer_norm_eps,
@@ -624,7 +686,8 @@ impl ModernBertLayer {
             mlp,
             attn_norm,
             mlp_norm,
-            uses_local_attention,
+            uses_local_attention: !layer_id
+                .is_multiple_of(config.global_attn_every_n_layers),
         })
     }
 
@@ -986,6 +1049,7 @@ pub struct ModernBert {
 
 impl ModernBert {
     pub fn load(vb: VarBuilder, config: &Config) -> Result<Self> {
+        config.validate()?;
         let word_embeddings = embedding(
             config.vocab_size,
             config.hidden_size,
@@ -1021,7 +1085,7 @@ impl ModernBert {
                 } else {
                     global_rotary_emb.clone()
                 },
-                layer_uses_local_attention,
+                layer_id,
             )?);
         }
 
@@ -1339,6 +1403,91 @@ impl ModernBertForSequenceClassification {
 #[cfg(test)]
 mod attention_mask_tests {
     use super::*;
+
+    fn sample_config() -> serde_json::Value {
+        serde_json::json!({
+            "vocab_size": 10, "hidden_size": 4, "num_hidden_layers": 2,
+            "num_attention_heads": 2, "intermediate_size": 6,
+            "max_position_embeddings": 128, "layer_norm_eps": 1e-5,
+            "pad_token_id": 0, "global_attn_every_n_layers": 3,
+            "global_rope_theta": 160000., "local_rope_theta": 10000.,
+            "local_attention": 128
+        })
+    }
+
+    #[test]
+    fn honor_the_encoder_config_or_reject_unsupported_arithmetic() -> Result<()>
+    {
+        let mut json = sample_config();
+        json["norm_eps"] = 1e-6.into();
+        assert_eq!(Config::from_checkpoint(json.clone())?.layer_norm_eps, 1e-6);
+        for key in ["attention_bias", "mlp_bias", "norm_bias"] {
+            let mut variant = json.clone();
+            variant[key] = true.into();
+            assert!(Config::from_checkpoint(variant).is_err());
+        }
+        json["hidden_activation"] = "silu".into();
+        assert!(Config::from_checkpoint(json).is_err());
+        for (key, bad) in [
+            ("num_attention_heads", 0),
+            ("num_attention_heads", 3),
+            ("hidden_size", 6),
+            ("global_attn_every_n_layers", 0),
+            ("max_position_embeddings", 0),
+            ("layer_norm_eps", 0),
+        ] {
+            let mut variant = sample_config();
+            variant[key] = bad.into();
+            assert!(Config::from_checkpoint(variant)?.validate().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_layer_zero_omits_the_attention_norm() -> Result<()> {
+        let config: Config = serde_json::from_value(sample_config()).unwrap();
+        let device = &Device::Cpu;
+        let mut tensors = HashMap::new();
+        for (name, dims) in [
+            ("embeddings.tok_embeddings", vec![10, 4]),
+            ("embeddings.norm", vec![4]),
+            ("final_norm", vec![4]),
+        ] {
+            tensors.insert(
+                format!("{name}.weight"),
+                Tensor::ones(dims, DType::F32, device)?,
+            );
+        }
+        for i in 0..2 {
+            for (name, dims) in [
+                ("attn.Wqkv", vec![12, 4]),
+                ("attn.Wo", vec![4, 4]),
+                ("mlp.Wi", vec![12, 4]),
+                ("mlp.Wo", vec![4, 6]),
+                ("mlp_norm", vec![4]),
+            ] {
+                tensors.insert(
+                    format!("layers.{i}.{name}.weight"),
+                    Tensor::ones(dims, DType::F32, device)?,
+                );
+            }
+        }
+        let load = |tensors| {
+            ModernBert::load(
+                VarBuilder::from_tensors(tensors, DType::F32, device),
+                &config,
+            )
+        };
+        let key = "layers.1.attn_norm.weight".to_string();
+        assert!(load(tensors.clone()).is_err(), "missing second norm");
+        tensors.insert(key.clone(), Tensor::ones(3, DType::F32, device)?);
+        assert!(load(tensors.clone()).is_err(), "malformed second norm");
+        tensors.insert(key, Tensor::ones(4, DType::F32, device)?);
+        let model = load(tensors)?;
+        assert!(model.layers[0].attn_norm.is_none());
+        assert!(model.layers[1].attn_norm.is_some());
+        Ok(())
+    }
 
     #[test]
     fn validate_before_packing_flash_offsets() -> Result<()> {

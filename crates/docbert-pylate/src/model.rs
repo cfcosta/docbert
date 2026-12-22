@@ -456,8 +456,8 @@ impl ColBERT {
                 )
             })?;
 
-        // BF16 halves GEMM traffic and runs on tensor cores (~1.6× encode
-        // throughput, retrieval-equivalent output — see PROPOSAL.md §3).
+        // BF16 reduces GEMM traffic and uses tensor cores. It changes
+        // embeddings and can change rankings. See docs/cuda-audit.md.
         // Only ModernBERT is validated in half precision; other
         // architectures keep F32 unless the caller opts in explicitly.
         // F16 is not a usable default: ModernBERT activations overflow
@@ -503,8 +503,9 @@ impl ColBERT {
             let vb = vb.clone().set_device(device.clone());
             let model = match architectures {
                 "ModernBertModel" => {
-                    let config: ModernBertConfig =
-                        serde_json::from_slice(&config_bytes)?;
+                    let config = ModernBertConfig::from_checkpoint(
+                        config_value.clone(),
+                    )?;
                     BaseModel::ModernBert(ModernBert::load(vb, &config)?)
                 }
                 "BertForMaskedLM" | "BertModel" => {

@@ -143,8 +143,10 @@ fn main() {
             (get("config.json"), get("model.safetensors"))
         };
     let config_bytes = std::fs::read(config_path).expect("read config");
-    let config: Config =
-        serde_json::from_slice(&config_bytes).expect("parse config");
+    let config = Config::from_checkpoint(
+        serde_json::from_slice(&config_bytes).expect("parse config"),
+    )
+    .expect("supported config");
     let vb = unsafe {
         VarBuilder::from_mmaped_safetensors(&[weights], dtype, &device)
             .expect("varbuilder")
