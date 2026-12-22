@@ -1,0 +1,182 @@
+{
+  "mode": "retrieval",
+  "args": ["fixture-pack-f32", "all", "resident"],
+  "binaries": {
+    "a": "ce53cfa46f958aa557cf5240e148815c93affba8893298b6610c30b9b7cbba63",
+    "b": "ce53cfa46f958aa557cf5240e148815c93affba8893298b6610c30b9b7cbba63"
+  },
+  "pairs": [
+    {
+      "a": {
+        "query_ms_p50": 11.156936,
+        "query_ms_p95": 11.726039,
+        "search_ms": 3358.692045999999
+      },
+      "b": {
+        "query_ms_p50": 1.337871,
+        "query_ms_p95": 1.640636,
+        "search_ms": 412.75894400000027
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 1.335396,
+        "query_ms_p95": 1.645657,
+        "search_ms": 412.44580200000007
+      },
+      "a": {
+        "query_ms_p50": 11.212159,
+        "query_ms_p95": 11.914983000000001,
+        "search_ms": 3374.394170000001
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 11.241754,
+        "query_ms_p95": 11.996804999999998,
+        "search_ms": 3386.295266000002
+      },
+      "b": {
+        "query_ms_p50": 1.3458750000000002,
+        "query_ms_p95": 1.645116,
+        "search_ms": 416.0470660000001
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 1.34287,
+        "query_ms_p95": 1.642019,
+        "search_ms": 414.48224799999997
+      },
+      "a": {
+        "query_ms_p50": 11.104327000000001,
+        "query_ms_p95": 11.713606,
+        "search_ms": 3339.5410909999987
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 10.857205,
+        "query_ms_p95": 11.303028999999999,
+        "search_ms": 3262.9145320000007
+      },
+      "b": {
+        "query_ms_p50": 1.354753,
+        "query_ms_p95": 1.6550639999999999,
+        "search_ms": 416.7700719999997
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 1.3541020000000001,
+        "query_ms_p95": 1.646247,
+        "search_ms": 416.7909690000003
+      },
+      "a": {
+        "query_ms_p50": 10.912128000000001,
+        "query_ms_p95": 11.580277,
+        "search_ms": 3284.494909999998
+      }
+    }
+  ],
+  "fixture": {
+    "plaid.idx": "ade4fd6654ce9a152d4f9a82b3638bc18e070b7cf52213625efa8be6583b82e6",
+    "queries.json": "5b88fce90f52ae5ac9cc6250a07f81f23dbdad8ce349addb2699da84ea864e26"
+  },
+  "preparation": {
+    "a": [
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.00037099999999999996,
+        "first_ms": 60.272898
+      },
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.000361,
+        "first_ms": 69.708596
+      },
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.00037099999999999996,
+        "first_ms": 66.508143
+      },
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.000361,
+        "first_ms": 66.12139
+      },
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.000511,
+        "first_ms": 68.498012
+      },
+      {
+        "resident_bytes": 0,
+        "prepare_ms": 0.00047999999999999996,
+        "first_ms": 66.797323
+      }
+    ],
+    "b": [
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 25.911015,
+        "first_ms": 39.955879
+      },
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 25.677058,
+        "first_ms": 39.874567
+      },
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 25.533169,
+        "first_ms": 39.513953
+      },
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 25.784489,
+        "first_ms": 39.66193
+      },
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 25.96677,
+        "first_ms": 37.658153999999996
+      },
+      {
+        "resident_bytes": 343689572,
+        "prepare_ms": 24.880739,
+        "first_ms": 37.528983000000004
+      }
+    ]
+  },
+  "runtime": {
+    "device": "cuda",
+    "checked_samples": 300,
+    "docs": 5183,
+    "rows": 671228,
+    "centroids": 256,
+    "bits": 2,
+    "hits": 1554900
+  },
+  "dump_sha256": "d405b5b4aa6dc23a0b9f9400e06ed6e0a166103151ea17b9c7252c35b538cff9",
+  "summary": {
+    "query_ms_p50": {
+      "a": 11.1306315,
+      "b": 1.3443725,
+      "median_speedup": 8.304210856860433,
+      "wins": 6
+    },
+    "query_ms_p95": {
+      "a": 11.7198225,
+      "b": 1.6453864999999999,
+      "median_speedup": 7.140456246113198,
+      "wins": 6
+    },
+    "search_ms": {
+      "a": 3349.1165684999987,
+      "b": 415.26465700000006,
+      "median_speedup": 8.097157353310429,
+      "wins": 6
+    }
+  }
+}

@@ -392,3 +392,52 @@ Neither exhaustive synthetic workload runs this stage. The two 80-hit
 versions changed p95 from 13.27 to 13.09 ms and 13.07 to 5.33 ms
 respectively. The median regression in **all** pairs rejected the first
 version. Checking p95 alone would have missed it.
+
+## Keep a bounded decoded index on CUDA
+
+Strata's [text-encoder memory modes](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/te/qwen3vl_te.cu#L200-L211)
+and [Inkling memory plan](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/inkling2/cuda/ink_cuda_backend.cu#L124-L162)
+use available capacity to avoid repeated work. The natural unit of
+reuse for DocBERT is an immutable index version. At `5b4018b7ae5a`,
+`ResidentIndex` retains normalized F32 rows and U32 segment boundaries
+for nonempty chunks. Each query uses the ordinary chunk sequence,
+GEMM shapes, reduction, tie-break and truncation. The GPU concatenates
+the scores for one synchronized transfer. No candidate is pruned.
+
+Unlike the preceding timing rows, this compares **two modes of one
+executable**. Use the replay harness at `7e869336f1d6` and the saved
+[fixtures](cuda-audit.md#where-the-shortlist-loses-relevant-documents).
+
+```bash
+python scripts/bench-cuda.py retrieval "$play" "$play" 12 "$bf16" all resident
+python scripts/bench-cuda.py retrieval "$play" "$play" 6 "$f32" all resident
+python scripts/bench-cuda.py retrieval "$play" "$play" 8 "$bf16" resident
+```
+
+Each side runs a fresh process. A loads the index and decodes all rows
+on every search. B loads it and decodes once. The driver checks that B
+actually retained device memory. The control runs B on both sides.
+Each timed process returned exactly 1,554,900 ordered IDs and score bits.
+Both fixture dumps also matched the pre-optimization exhaustive replay.
+
+| Fixture                                               | A median ms | B median ms | A p95 ms | B p95 ms | Paired median A/B |  Wins |
+| ----------------------------------------------------- | ----------: | ----------: | -------: | -------: | ----------------: | ----: |
+| [BF16](benchmarks/cuda/resident.json)                 |      11.091 |       1.331 |   11.647 |    1.631 |            8.324× | 12/12 |
+| [F32](benchmarks/cuda/resident-f32.json)              |      11.131 |       1.344 |   11.720 |    1.645 |            8.304× |   6/6 |
+| [BF16 control](benchmarks/cuda/resident-control.json) |       1.340 |       1.340 |    1.641 |    1.643 |            0.997× |   3/8 |
+
+For BF16, preparation took a median **24.93 ms**. Including preparation,
+the first search after loading took 62.78 ms vs 64.71 ms streamed.
+The first query also initializes GPU libraries. The warm speedup applies
+to repeated searches. Both fixtures retained 343,689,572 bytes (327.8
+MiB) for 671,228 rows plus offsets. Allow additional space for the
+encoder, score matrices, allocator and workspace. Timings exclude
+startup, loading the index, encoding queries and document retrieval.
+
+`search::resident::` and `search::maxsim::` together passed five tests
+under each of memcheck, racecheck, initcheck and synccheck. Tests force
+small and oversized chunks, duplicate scores, nonmonotonic IDs, empty
+documents, invalid IDs and offsets, query widths across warp boundaries
+and a budget one byte too small. A separate four-thread test verifies
+sharing and eviction when a file changes. The published file and a live
+GPU snapshot can safely have different lifetimes.
