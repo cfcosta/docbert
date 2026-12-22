@@ -70,9 +70,11 @@ impl CustomOp3 for RotaryPair {
         let count = q_layout.shape().elem_count();
         let table_count = tokens * (dim / 2);
         let device = q.device();
+        // Keep the strided ABI distinct. The old entry point ignores
+        // token_gap and silently rotates the wrong rows on QKV views.
         let function = device.get_or_load_custom_func(
-            "apply_rotary_pair_bf16",
-            "docbert_rope_pair",
+            "apply_rotary_pair_strided_bf16",
+            "docbert_rope_pair_strided",
             include_str!(concat!(env!("OUT_DIR"), "/rope_pair.ptx")),
         )?;
         // All heads within a token are dense. QKV views skip two

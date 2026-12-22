@@ -17,7 +17,7 @@ __device__ __forceinline__ unsigned short sub_bf16(unsigned short a, unsigned sh
         : "=h"(r) : "h"(a), "h"(b));
     return r;
 }
-extern "C" __global__ void apply_rotary_pair_bf16(
+extern "C" __global__ void apply_rotary_pair_strided_bf16(
     const unsigned short *q, const unsigned short *k,
     const unsigned short *cos, const unsigned short *sin,
     unsigned short *out, unsigned int count, unsigned int tokens,

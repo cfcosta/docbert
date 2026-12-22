@@ -8,6 +8,7 @@ fn main() {
     }
     println!("cargo::rerun-if-env-changed=CUDA_PATH");
     println!("cargo::rerun-if-env-changed=NVCC");
+    println!("cargo::rerun-if-env-changed=NVCC_CCBIN");
     if env::var_os("CARGO_FEATURE_CUDA").is_none() {
         return;
     }
