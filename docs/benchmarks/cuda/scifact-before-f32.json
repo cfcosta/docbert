@@ -1,0 +1,38 @@
+{
+  "snapshot": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+  "mode": "cuda-f32",
+  "batches": {
+    "queries": {
+      "tokens": 6456,
+      "min_cos": 0.9999678015766655,
+      "mean_cos": 0.9999999619421328,
+      "max_abs": 0.0017176643013954163
+    },
+    "documents": {
+      "tokens": 1330645,
+      "min_cos": 0.8361844091877194,
+      "mean_cos": 0.999981194537605,
+      "max_abs": 0.12826719880104065
+    }
+  },
+  "max_score_delta": 0.1504840850830078,
+  "top1_changes": 0,
+  "queries": 300,
+  "documents": 5183,
+  "pairs": 1554900,
+  "reference": {
+    "ndcg10": 0.7642252535832825,
+    "recall10": 0.8812222222222222,
+    "recall100": 0.9633333333333334
+  },
+  "candidate": {
+    "ndcg10": 0.7645858054492141,
+    "recall10": 0.8812222222222222,
+    "recall100": 0.96
+  },
+  "overlap10": 0.9906666666666667,
+  "changed": [],
+  "mean_score_delta": 0.0009134150459431112,
+  "p99_score_delta": 0.025714874267578125,
+  "embedding_sha256": "dec1b5cd49537ea2a9aff11ce63aa9475e95ea954eed08df5c5b0f57e12647d9"
+}

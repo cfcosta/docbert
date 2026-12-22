@@ -88,6 +88,63 @@ search tests use content-derived chunk IDs and register their owners.
 The previous fixture used raw document IDs and no owners, so the
 semantic-only test failed while hybrid tests could pass on lexical hits.
 
+### Full-corpus test on SciFact
+
+Use [BEIR SciFact](https://huggingface.co/datasets/BeIR/scifact) with
+the [BEIR archive](https://github.com/beir-cellar/beir/wiki/Datasets-available)
+and the GTE snapshot above. The harness checks the archive SHA-256
+`536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165`.
+It joins the title and body with a space, truncates to the model limit
+and sorts by token length then document ID. Each input group has up to
+16 items. The Rust example encodes up to four at once. Short groups
+exercise both sides of the local attention boundary.
+
+For both encoders the same CPU PyTorch F32 scorer compares all 300 test
+queries with all 5,183 documents (1,554,900 scores, 6,456 query tokens,
+1,330,645 document tokens). It removes padding, uses token dot products,
+takes a maximum per document for each query token and sums them. Exact
+ties keep corpus order. Recall and nDCG use binary test judgments.
+Overlap is the mean fraction of the reference top ten present in the
+candidate top ten, regardless of order. This isolates encoder error.
+The test excludes chunking, BF16 storage, pooling, PLAID and hybrid search.
+
+| CUDA encoder                                                  | Minimum token cosine | 99th percentile absolute score error | Maximum error | Top hit changes | Overlap |  nDCG@10 | Recall@100 |
+| ------------------------------------------------------------- | -------------------: | -----------------------------------: | ------------: | --------------: | ------: | -------: | ---------: |
+| Eager CPU PyTorch reference                                   |                    1 |                                    0 |             0 |               0 |    100% | 0.764225 |   0.963333 |
+| [Previous F32](benchmarks/cuda/scifact-before-f32.json)       |             0.836184 |                             0.025715 |      0.150484 |               0 |  99.07% | 0.764586 |   0.960000 |
+| [Previous BF16](benchmarks/cuda/scifact-before-bf16.json)     |             0.836690 |                             0.061659 |      0.183456 |               3 |  97.83% | 0.765079 |   0.963333 |
+| [Corrected F32](benchmarks/cuda/scifact-corrected-f32.json)   |          0.999999987 |                           0.00000573 |    0.00001908 |               0 |    100% | 0.764225 |   0.963333 |
+| [Corrected BF16](benchmarks/cuda/scifact-corrected-bf16.json) |             0.847933 |                             0.056534 |      0.107264 |               3 |  98.57% | 0.764865 |   0.963333 |
+| [Corrected F16](benchmarks/cuda/scifact-corrected-f16.json)   |             0.967086 |                             0.006796 |      0.026940 |               2 |  99.83% | 0.765407 |   0.963333 |
+
+The previous encoder uses `93ebc3ac47b1`. The corrected encoder includes
+`705199b60fd8`. All runs had Recall@10 of 0.881222. Only corrected F32
+passed the reference gate. The three changed BF16 queries (275, 587, 775)
+each had a reference margin under 0.001 between the two winners. The same
+holds for both F16 changes (324, 775). Similar relevance metrics can hide
+substantial individual errors. This single corpus does not establish a
+quality gain for either half precision. Use `DOCBERT_EMBEDDING_DTYPE=f32`
+on both the indexer and MCP server for the closest reference match.
+The existing ModernBERT CUDA default remains BF16. For speed changes require
+**identical output at a fixed precision**, even when recall is unchanged.
+
+Use the Python environment and release example above. Save the dataset and
+oracle outside the repository. Allow several GiB of disk and host RAM.
+Each comparison prints JSON before exiting nonzero on a failed numerical
+or top-hit gate. Keep that output, including failed controls.
+
+```bash
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 TOKENIZERS_PARALLELISM=false
+curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip \
+  -o "$work/scifact.zip"
+ref=(python scripts/check-encoder-reference.py "$snapshot" "$work/scifact")
+"${ref[@]}" generate --scifact "$work/scifact.zip"
+"${ref[@]}" check "$bin/encoder_reference" cuda-f32 --min-cos .9999 --max-score-delta .0001
+# Both of these are diagnostic failures against eager F32 on this corpus.
+"${ref[@]}" check "$bin/encoder_reference" cuda-bf16 --min-cos .99 --max-score-delta .025
+"${ref[@]}" check "$bin/encoder_reference" cuda-f16 --min-cos .99 --max-score-delta .025
+```
+
 ## ModernBERT attention
 
 **Existing indexes** — Run `docbert rebuild --refresh-embeddings` once
