@@ -144,6 +144,19 @@ async fn mcp_stdio_search_roundtrip() -> Result<(), Box<dyn std::error::Error>>
         !tools.is_empty(),
         "expected docbert MCP server to advertise tools"
     );
+    let mut names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "bm25_search",
+            "get",
+            "multi_get",
+            "search",
+            "semantic_search",
+            "status"
+        ]
+    );
     for tool in &tools {
         assert!(
             !tool.input_schema.contains_key("$schema"),
@@ -229,6 +242,100 @@ async fn mcp_stdio_search_roundtrip() -> Result<(), Box<dyn std::error::Error>>
         _ => panic!("expected text resource"),
     }
 
+    client.cancel().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "set DOCBERT_MODEL to a local GTE-ModernColBERT-v1 snapshot"]
+async fn semantic_mcp_search_uses_the_index_written_by_sync()
+-> Result<(), Box<dyn std::error::Error>> {
+    let model = PathBuf::from(
+        std::env::var_os("DOCBERT_MODEL").expect("local model directory"),
+    );
+    assert!(model.is_dir());
+    let tempdir = tempfile::tempdir()?;
+    let notes = tempdir.path().join("notes");
+    std::fs::create_dir(&notes)?;
+    let documents = [
+        (
+            "bread.md",
+            "Mix sourdough starter with water, flour and salt. Let the dough rise before baking the bread.",
+        ),
+        (
+            "ocean.md",
+            "Marine biologists study fish populations and coral reefs along the coast.",
+        ),
+        (
+            "astronomy.md",
+            "Jupiter is a gas giant with several moons that orbit the planet.",
+        ),
+        (
+            "storage.md",
+            "The database stores records on disk and maintains an index of keys for fast queries.",
+        ),
+        (
+            "music.md",
+            "The orchestra played a symphony with strings, brass and woodwind instruments.",
+        ),
+    ];
+    for (name, sentence) in documents {
+        std::fs::write(notes.join(name), format!("{sentence}\n").repeat(5))?;
+    }
+    setup_config(&ConfigDb::open(&tempdir.path().join("config.db"))?, &notes)?;
+    let sync = run_sync(tempdir.path())?;
+    assert!(
+        sync.status.success(),
+        "sync failed\n{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    let transport = TokioChildProcess::new(
+        tokio::process::Command::new(docbert_bin()?).configure(|cmd| {
+            cmd.arg("mcp").env("DOCBERT_DATA_DIR", tempdir.path());
+        }),
+    )?;
+    let client = ().serve(transport).await?;
+    let status = client
+        .peer()
+        .call_tool(CallToolRequestParams::new("status"))
+        .await?;
+    assert_eq!(
+        status.structured_content.unwrap()["documents"],
+        documents.len()
+    );
+    let mut bread_results = None;
+    for (query, path) in [
+        ("How do I bake sourdough bread?", "bread.md"),
+        ("What type of planet is Jupiter?", "astronomy.md"),
+        ("How do I bake sourdough bread?", "bread.md"),
+    ] {
+        let args = json!({ "query": query, "limit": 3 });
+        let result = client
+            .peer()
+            .call_tool(
+                CallToolRequestParams::new("semantic_search")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await?;
+        let content = result
+            .structured_content
+            .expect("structured search results");
+        let hit = &content["results"][0];
+        assert_eq!(hit["collection"], "notes", "{content}");
+        assert_eq!(hit["path"], path, "{content}");
+        assert!(
+            hit["score"]
+                .as_f64()
+                .is_some_and(|score| score.is_finite() && score > 0.)
+        );
+        eprintln!("{query} -> {path} score={}", hit["score"]);
+        if path == "bread.md" {
+            assert_eq!(
+                bread_results.get_or_insert_with(|| content.clone()),
+                &content
+            );
+        }
+    }
     client.cancel().await?;
     Ok(())
 }
