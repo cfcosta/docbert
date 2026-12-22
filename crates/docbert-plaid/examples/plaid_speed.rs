@@ -19,21 +19,34 @@ use docbert_plaid::{
 const DIM: usize = 128;
 const DOC_LEN: usize = 128;
 
-fn measure<T>(mut f: impl FnMut() -> Result<T>) -> Result<(T, Vec<f64>)> {
+const SAMPLES: usize = 21;
+
+fn measure<T, U: PartialEq>(
+    mut f: impl FnMut() -> Result<T>,
+    mut capture: impl FnMut(T) -> Result<U>,
+) -> Result<(U, Vec<f64>)> {
     let device = default_device();
     for _ in 0..5 {
         black_box(f()?);
     }
     device.synchronize()?;
     let mut samples = vec![];
-    for _ in 0..21 {
+    let mut reference = None;
+    for _ in 0..SAMPLES {
         let start = Instant::now();
         let result = f()?;
         device.synchronize()?;
         samples.push(start.elapsed().as_secs_f64() * 1e3);
-        black_box(result);
+        // Include only the operation and synchronization in the timer.
+        // Every measured result must match the first one exactly.
+        let sample = capture(result)?;
+        if let Some(expected) = &reference {
+            assert!(*expected == sample, "PLAID repeats differ");
+        } else {
+            reference = Some(sample);
+        }
     }
-    Ok((f()?, samples))
+    Ok((reference.expect("no samples"), samples))
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -60,7 +73,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let centers = shared::random_unit_vectors(0xC047, k, DIM);
     let p = Tensor::from_slice(&points, (n, DIM), device)?;
     let c = Tensor::from_slice(&centers, (k, DIM), device)?;
-    let (assigned, assignment_ms) = measure(|| assign_as_tensor(&p, &c))?;
+    let (assigned, assignment_ms) =
+        measure(|| assign_as_tensor(&p, &c), |x| Ok(x.to_vec1::<u32>()?))?;
 
     let levels = 1usize << nbits;
     let step = 0.5 / levels as f32;
@@ -74,8 +88,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             .collect(),
     };
     let ((ids, bytes), encoding_ms) =
-        measure(|| codec.batch_encode_tokens_on_tensor(&p, &points))?;
-    assert_eq!(assigned.to_vec1::<u32>()?, ids);
+        measure(|| codec.batch_encode_tokens_on_tensor(&p, &points), Ok)?;
+    assert_eq!(assigned, ids);
     assert_eq!(ids.len(), n);
     assert_eq!(bytes.len(), n * codec.packed_bytes());
     let mut lists = vec![vec![]; k];
@@ -110,19 +124,29 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         centroid_score_threshold: None,
     };
     let query = shared::random_unit_vectors(0xBEEF, 12, DIM);
-    let (hits, search_ms) = measure(|| search(&index, &query, params))?;
+    let (hits, search_ms) = measure(
+        || search(&index, &query, params),
+        |hits| {
+            Ok(hits
+                .into_iter()
+                .map(|hit| {
+                    assert!(hit.score.is_finite());
+                    (hit.doc_id, hit.score.to_bits())
+                })
+                .collect::<Vec<_>>())
+        },
+    )?;
     assert_eq!(hits.len(), ndocs);
     let mut data =
         bytemuck::cast_slice::<_, u8>(&index.doc_centroid_ids).to_vec();
     data.extend_from_slice(&index.doc_residual_bytes);
-    for hit in hits {
-        assert!(hit.score.is_finite());
-        data.extend(hit.doc_id.to_le_bytes());
-        data.extend(hit.score.to_le_bytes());
+    for (id, bits) in hits {
+        data.extend(id.to_le_bytes());
+        data.extend(bits.to_le_bytes());
     }
     fs::write(dump, data)?;
     println!(
-        r#"{{"rows":{n},"centroids":{k},"bits":{nbits},"assignment_ms":{assignment_ms:?},"encoding_ms":{encoding_ms:?},"search_ms":{search_ms:?}}}"#
+        r#"{{"rows":{n},"centroids":{k},"bits":{nbits},"checked_samples":{SAMPLES},"assignment_ms":{assignment_ms:?},"encoding_ms":{encoding_ms:?},"search_ms":{search_ms:?}}}"#
     );
     Ok(())
 }
