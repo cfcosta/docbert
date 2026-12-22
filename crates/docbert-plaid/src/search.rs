@@ -122,7 +122,7 @@ pub struct SearchResult {
 ///
 /// Returns [`PlaidError::Tensor`] if the batched MaxSim matmul fails
 /// (e.g. CUDA OOM on the final decode tensor).
-/// Rejects non-finite queries or MaxSim similarities.
+/// Rejects non-finite queries, centroid scores and MaxSim similarities.
 ///
 /// # Panics
 ///
@@ -166,6 +166,9 @@ pub fn search(
     .then(|| {
         query_centroid_score_matrix(query_tokens, &index.codec.centroids, dim)
     });
+    if let Some(scores) = &qc_scores {
+        crate::error::check_finite(scores, "query-centroid similarities")?;
+    }
     let pruned_mask: Option<Vec<bool>> =
         match (qc_scores.as_ref(), params.centroid_score_threshold) {
             (Some(scores), Some(threshold)) => {
@@ -189,7 +192,18 @@ pub fn search(
                 let row = &scores[qi * n_centroids..(qi + 1) * n_centroids];
                 top_indices(row.iter().copied().enumerate().collect(), n_probe)
             } else {
-                top_n_centroids(token, &index.codec.centroids, dim, n_probe)
+                // Keep the one-row memory bound when no later stage
+                // needs the score matrix.
+                let row = query_centroid_score_matrix(
+                    token,
+                    &index.codec.centroids,
+                    dim,
+                );
+                crate::error::check_finite(
+                    &row,
+                    "query-centroid similarities",
+                )?;
+                top_indices(row.into_iter().enumerate().collect(), n_probe)
             };
             for id in ids {
                 selected[id] = true;
@@ -243,7 +257,7 @@ pub fn search(
                 n_c,
                 pruned_mask.as_deref(),
                 n_stage2,
-            );
+            )?;
         }
 
         // Stage 3 — unpruned centroid interaction. Refines the Stage 2
@@ -261,7 +275,7 @@ pub fn search(
             n_c,
             None,
             n_stage3,
-        );
+        )?;
     }
 
     // 5. Score every surviving candidate with one batched MaxSim matmul
@@ -390,9 +404,9 @@ fn shortlist_by_approx_score(
     n_centroids: usize,
     mask: Option<&[bool]>,
     limit: usize,
-) -> Vec<usize> {
+) -> Result<Vec<usize>> {
     if candidate_idxs.len() <= limit {
-        return candidate_idxs;
+        return Ok(candidate_idxs);
     }
     let approx: Vec<(usize, f32)> = candidate_idxs
         .into_iter()
@@ -407,7 +421,12 @@ fn shortlist_by_approx_score(
             (doc_idx, score)
         })
         .collect();
-    top_indices(approx, limit)
+    // Each candidate was reached through an unpruned centroid, so a
+    // non-finite score here indicates overflow, even for negative sums.
+    if approx.iter().any(|(_, score)| !score.is_finite()) {
+        return Err(crate::PlaidError::NonFinite("centroid interaction score"));
+    }
+    Ok(top_indices(approx, limit))
 }
 
 /// For every centroid, return the max dot-product score achieved by
@@ -974,6 +993,43 @@ mod tests {
             assert!(matches!(
                 search(&index, &[1., bad], SearchParams::paper_defaults(1)),
                 Err(crate::PlaidError::NonFinite("query tokens"))
+            ));
+        }
+    }
+
+    #[test]
+    fn reject_centroid_overflow_before_selection() {
+        let mut index = build_index(&corpus(), params()).unwrap();
+        index.codec.centroids.copy_from_slice(&[2., -2., 1., 0.]);
+        for params in [
+            SearchParams::paper_defaults(1),
+            SearchParams {
+                top_k: 1,
+                n_probe: 1,
+                n_candidate_docs: None,
+                centroid_score_threshold: None,
+            },
+        ] {
+            for q in [[f32::MAX, 0.], [f32::MAX, f32::MAX]] {
+                assert!(matches!(
+                    search(&index, &q, params),
+                    Err(crate::PlaidError::NonFinite(
+                        "query-centroid similarities"
+                    ))
+                ));
+            }
+        }
+        index.codec.centroids.fill(1.);
+        let params = SearchParams {
+            top_k: 1,
+            n_probe: 2,
+            n_candidate_docs: Some(1),
+            centroid_score_threshold: None,
+        };
+        for x in [f32::MAX, -f32::MAX] {
+            assert!(matches!(
+                search(&index, &[x, 0., x, 0.], params),
+                Err(crate::PlaidError::NonFinite("centroid interaction score"))
             ));
         }
     }
