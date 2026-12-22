@@ -1,5 +1,11 @@
 # Proposal: Operate the embedding encoder in BF16
 
+> **Historical results.** The [CUDA audit](cuda-audit.md) found an
+> incorrect local attention window and implicit F16 attention in the
+> earlier F32 baseline. The old top-1 and cosine observations apply to
+> those fixtures only. Use the corrected reference, current commands
+> and cache refresh instructions in the audit for new measurements.
+
 **Summary:** Document embedding is the part of `docbert sync`/`rebuild` that
 operates for minutes. It operates the ModernBERT trunk fully in F32. The
 candle F32 GEMMs use `CUBLAS_COMPUTE_32F` as the default. As a result, they

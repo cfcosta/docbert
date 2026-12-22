@@ -80,6 +80,166 @@ A padded zero would beat any negative match. Compare the entire score
 matrix and report top-1 changes. This small fixture detects regressions.
 It cannot establish corpus-wide retrieval quality.
 
+The low-level [pylate-rs similarity](https://github.com/lightonai/pylate-rs/blob/7033ed6d95ff5a44db1716ac05e7b98645d08f3c/src/model.rs#L322-L337)
+and DocBERT's matching `ColBERT::similarity` reduce every supplied row.
+Use unpadded documents with that API. The oracle, timed comparisons and
+production PLAID retrieval use valid lengths or token offsets. The
+search tests use content-derived chunk IDs and register their owners.
+The previous fixture used raw document IDs and no owners, so the
+semantic-only test failed while hybrid tests could pass on lexical hits.
+
+## ModernBERT attention
+
+**Existing indexes** — Run `docbert rebuild --refresh-embeddings` once
+with every affected collection root available. Check warnings for files
+that could not be read. A plain rebuild can hit the embedding cache.
+`reindex` trains PLAID from the existing rows. The MCP test replaces
+a valid row with zeros in a temporary collection, confirms a normal
+rebuild keeps the zeros, forces a refresh, and checks that the vector
+and search results are restored. No existing user store was modified.
+
+### What went wrong
+
+- The [Transformers 4.48.2 local mask](https://github.com/huggingface/transformers/blob/v4.48.2/src/transformers/models/modernbert/modeling_modernbert.py#L1024-L1038)
+  and [pylate-rs](https://github.com/lightonai/pylate-rs/blob/7033ed6d95ff5a44db1716ac05e7b98645d08f3c/src/modernbert.rs#L385-L397)
+  allow `abs(q - k) <= local_attention / 2`. For 128, a middle token
+  can see 129 keys. An **edge** token can see only 65. The previous
+  FlashAttention path incorrectly allowed every key up to width 129.
+  The relevant width is the maximum in the actual batch. Change
+  `d4a60426bb82` supplies radius 64 starting at width 66 for uniform,
+  packed and query paths. Global layers still see all valid keys.
+- With query expansion and short valid prefixes, a local query row can
+  be far from the last valid key. FlashAttention aligns unequal query
+  and key lengths at the end. For these long local queries, use an
+  explicit mask in the original positions. Combine local and padding
+  constraints with a minimum. Every blocked entry gets the same finite
+  minimum for the dtype, even in a fully masked row.
+- An explicit F32 request still performed attention in F16. Once the
+  mask was fixed, two random-ID runs missed the 0.999 cosine gate.
+  In a separate control, round Q, K and V after rotation and the
+  attention result before projection to F16 and back, keeping eager F32
+  matmuls and masks. Minimum cosine fell to 0.996934 (packed 96) and
+  0.998286 (expanded query). Change `46c306dfb34a` keeps F32 eager.
+  It can cost more time and memory. BF16 remains the default on CUDA
+  ModernBERT. The other tested encoders default to F32.
+- Check layer and checkpoint semantics before comparing kernels.
+  [Only encoder layer zero omits attention normalization](https://github.com/huggingface/transformers/blob/v4.48.2/src/transformers/models/modernbert/modeling_modernbert.py#L537-L545).
+  A failed lookup used to silently disable normalization at later
+  layers. Change `b8ff66f6416c` requires those weights, prefers
+  `norm_eps` and rejects unsupported biases and activations. The
+  residual fusion only accepts an `EncoderNorm` with a known zero
+  bias. Validate prefix lengths, RoPE limits and cumulative signed
+  offsets before packing.
+- [Transformers scales QK after the rotary operations and computes
+  softmax in F32](https://github.com/huggingface/transformers/blob/v4.48.2/src/transformers/models/modernbert/modeling_modernbert.py#L346-L368).
+  The old loader folded the scale into learned Q weights, changing
+  an identity weight to 0.35355338 at head width eight. Change
+  `45df587e0451` passes the scale to FlashAttention and scales eager
+  logits directly. With orthogonal keys of length four at head width 64
+  the correct logits are 2 and 0. A test checks both probabilities on
+  each CUDA path. The stock F32 and BF16 checkpoint reports were
+  unchanged at the power-of-two scale of 1/8.
+- The eager CUDA half softmax widens the sum after rounding each
+  exponential. In a 257-way control, 82 BF16 probabilities differed.
+  Compute the entire eager softmax in F32, then cast once. FlashAttention
+  has a separate online reduction. The loader also rejects unsupported
+  [RoPE scaling modes](https://github.com/huggingface/transformers/blob/v4.48.2/src/transformers/models/modernbert/modeling_modernbert.py#L245-L258)
+  instead of ignoring the declared frequency policy.
+
+### Controls and results
+
+The [old random-ID paths](benchmarks/cuda/attention-before.json) fell
+to 0.250093 at width 129 and 0.442970 at packed width 96. Compare
+[mask fix and rounding control](benchmarks/cuda/attention-roundtrip.json),
+[F32 after both fixes](benchmarks/cuda/attention-strict64.json) and
+[BF16 diagnostics](benchmarks/cuda/attention-half.json). The 22 F32
+cases against CPU eager reached a minimum of 0.999999989. The BF16
+FlashAttention vs BF16 eager minimum was 0.590626 for long uniform
+random IDs. After [correcting the eager softmax](benchmarks/cuda/attention-eager-softmax.json),
+the minimum was **0.435157** on a ragged batch crossing the local
+window. The F32 threshold does not hold in that comparison.
+Accumulated low-precision error is a risk even when every tested fused
+primitive agrees with its immediate reference.
+
+To isolate the discrepancy, replay that exact ragged batch at all
+22 layers. Feed each pair the same normalized BF16 activations. Use
+unpaired RoPE, an independently constructed rectangular mask and F32
+QK, softmax and value reduction as the reference. Read the FlashAttention
+context through an identity output matrix, then advance the model once
+through the learned output projection. Across 1,072 valid positions per
+layer, [the lowest context cosine](benchmarks/cuda/attention-layers.txt)
+was 0.999997501 and the largest layer relative L2 error was 0.001828.
+The thresholds are 0.999 and 0.01. Good one-layer agreement does not
+guarantee that independent low-precision trajectories stay close.
+
+A separate analytic test probes the **actual CUDA kernels** with zero
+queries and keys, identity value and output projections, position
+markers and large sentinel values in the padding. Uniform attention
+gives a known fraction at every output channel. The test checks widths
+1, 48, 64, 65, 66, 96, 128, 129, 130, 300 and 519 in BF16 and F16.
+It allows 0.5% relative error on nonzero fractions and requires exact
+zero on excluded channels. Restoring the old cutoff in a scratch build
+failed both the CPU mask check and the GPU test at width 66. The latter
+returned 0.0302734 where the correct result was 0.0307692.
+
+| Model                | Old F32 minimum cosine | Corrected F32 minimum | Old BF16 minimum | Corrected BF16 minimum | BF16 max score error |
+| -------------------- | ---------------------: | --------------------: | ---------------: | ---------------------: | -------------------: |
+| GTE-ModernColBERT-v1 |               0.913585 |         >0.9999999999 |         0.913388 |               0.993974 |             0.014565 |
+| ColBERT-Zero         |               0.964199 |         >0.9999999999 |         0.963608 |               0.999738 |             0.019957 |
+| LateOn               |               0.980077 |         >0.9999999999 |         0.980026 |               0.999924 |             0.008226 |
+
+Rows compare the public encoder with PyTorch F32. The score matrix
+uses the mixed documents. The minimum also includes single-width and
+ragged probes. Across all five stock checkpoints, F32 changed 0 of 25
+top hits and had maximum score error 1.145e-5. The three BF16 runs
+changed 0 of 15. Their old versions also passed top-1, despite the
+mask defect. Read [before F32](benchmarks/cuda/reference-before-f32.jsonl),
+[before BF16](benchmarks/cuda/reference-before-bf16.jsonl),
+[window only F32](benchmarks/cuda/reference-window-f32.jsonl),
+[window BF16](benchmarks/cuda/reference-window-bf16.jsonl) and
+[strict F32](benchmarks/cuda/reference-strict-f32.jsonl).
+The [F16 probes](benchmarks/cuda/reference-strict-f16.jsonl) were
+finite on these texts, with maximum score error 0.003214. The old
+overflow report did not reproduce here. F16 remains experimental.
+The 12.9 and 13.2 runs produced identical per-batch JSON for all three
+precisions on the stock ModernBERT cases before the scaling correction.
+After the correction the [13.2 F16 errors](benchmarks/cuda/reference-scaled-f16.jsonl)
+changed, with a maximum of 0.001802. F32 and BF16 stock summaries
+remained identical. The longer expansion probes below changed in BF16.
+
+The checkpoint runs exercise the **library** prompt settings.
+`docbert-core` explicitly clears the query prompt, which affects
+ColBERT-Zero. A stdio test independently indexes five documents
+through the application and repeats the bread query around an
+astronomy query. The packaged CPU and CUDA servers returned the
+expected documents and identical repeated responses on each backend.
+
+```bash
+python scripts/check-encoder-reference.py "$snapshot" "$work" \
+  check "$bin/encoder_reference" cuda-f32 --min-cos 0.9999
+# Diagnostic limits calibrated on the three stock ModernBERT fixtures.
+python scripts/check-encoder-reference.py "$snapshot" "$work" \
+  check "$bin/encoder_reference" cuda-bf16 --min-cos 0.99 --max-score-delta 0.025
+"$bin/attention_parity" --model "$gte" --dtype f32
+"$bin/attention_parity" --model "$gte" --dtype bf16
+DOCBERT_MODEL="$gte" cargo test --release -p docbert --features cuda \
+  --test mcp_stdio -- --include-ignored --test-threads=1
+```
+
+The default score limit is 1e-4. The driver fails on any top-1 change.
+As a negative control, using that F32 limit on GTE BF16 failed even
+with a passing 0.99 cosine threshold. To stress expansion separately,
+copy the GTE snapshot to two new directories. In each copy's
+`config_sentence_transformers.json`, set `do_query_expansion` to true,
+`attend_to_expansion_tokens` to false and `query_length` to 96 or 130.
+Generate fresh oracles. The original F32 maximum score error was 1.1063
+at 96 and the 130 case returned an error. Both now stay below 2.29e-5.
+The expanded BF16 cases reached 0.17995 and 0.24047 with the first
+window fix. With [corrected eager softmax](benchmarks/cuda/reference-expanded-bf16.jsonl),
+the errors were 0.16898 and 0.29469. Both runs fail the stock BF16
+score limit. They are stress configurations, outside the measured
+stock workload.
+
 ## CUDA arithmetic against the originals
 
 The reference for fusion is the unfused sequence in the **same** Candle
@@ -124,12 +284,60 @@ checks cover the tested launches, not every possible input or device.
 
 ```bash
 cargo test --locked --release -p docbert-pylate --features cuda --lib -- \
-  --ignored --test-threads=1 --skip measure_dual_geglu_document_batches
+  --ignored --test-threads=1 --skip measure_dual_geglu_document_batches \
+  --skip every_eligible_dual --nocapture
 # Set tests to the executable printed by cargo test --no-run.
 for tool in memcheck initcheck synccheck racecheck; do
   compute-sanitizer --tool "$tool" --error-exitcode 99 "$tests" \
     --ignored --test-threads=1 geglu_cuda:: rope_cuda:: residual_norm_cuda::
 done
+```
+
+### Dual GEMM coverage and exclusion tests
+
+[Raw counters and row lists](benchmarks/cuda/dual-comparisons.txt) come
+from the same card with cuBLASLt 120901 (CUDA 12.9), 130401 (CUDA
+13.2) and the Nix CUDA 13.2 libraries (130403). For the last check,
+load the release test binary built with 13.2 against the merged Nix
+CUDA library path first in `LD_LIBRARY_PATH`. Confirm `DUAL_DEVICE`
+before using the result. Each runtime has separate dispatch counters.
+The raw shapes, counts and differences matched across the three runs
+and appear once in the file.
+
+- Feed real GTE activations to the two projections at every layer.
+  Vary repeated texts and batch sizes, then construct exact boundaries
+  from document prefixes. Of 8,311,438,080 checked BF16 outputs
+  over 2,332 layer calls and 104 distinct row counts, all 6,987,720,960
+  outputs in 1,034 eligible calls matched. Forcing the operation on
+  smaller shapes differed in 154 layers at 25, 43, 100, 115, 363,
+  654 and 684 rows. At 684 alone, 6,781,929 values differed. Keep
+  those shapes excluded.
+- In a separate check (`78ebe24f78e3`), hold a deterministic stream of
+  BF16 weights and inputs fixed and compare **every** row count from
+  2,048 through 16,384 inclusive. All 14,337 shapes passed, totaling
+  152,213,520,384 outputs per library. This exhausts the row interval
+  for that stream. It does not exhaust possible weights or inputs.
+- With normal dispatch on 120901, two document workloads took the
+  optimized path 44 and 22 times. The short queries took it zero
+  times. The original guards on 130401 and 130403 took it zero times
+  for both documents and queries. Both batch sizes produced identical
+  document and query bits with the optimization forced off.
+
+[CUDA 12.9 timing samples](benchmarks/cuda/dual-120901.txt) compare
+Candle and the guarded path on 64 GTE documents capped at 180 tokens.
+Each run warms up three pairs then alternates 40 pairs with stream
+synchronization and checks every output. At batch 16 the median time
+reductions were 3.30% and 2.19% (38 and 31 wins). At batch 64 they
+were 2.53% and 2.42% (34 and 33 wins). These timings include encoding
+and exclude model loading, storage and PLAID. Do not infer performance
+on a different toolkit from bit agreement alone.
+
+```bash
+cargo test --locked --release -p docbert-pylate --features cuda --lib \
+  every_eligible_dual -- --ignored --test-threads=1 --nocapture
+# Only on a configuration where the dispatch guard is enabled.
+cargo test --locked --release -p docbert-pylate --features cuda --lib \
+  measure_dual_geglu_document_batches -- --ignored --test-threads=1 --nocapture
 ```
 
 ## PLAID and original implementations
@@ -170,7 +378,7 @@ cargo test --locked --release -p docbert-plaid --features cuda \
 cargo build --locked --release -p docbert-plaid --features cuda --example plaid_speed
 ```
 
-All 121 PLAID library tests including the GPU cases passed on CUDA 13.2.
+All 123 PLAID library tests including the GPU cases passed on CUDA 13.2.
 Compute Sanitizer memcheck reported zero errors on the CUDA assignment,
 tie and scalar pipeline cases.
 
@@ -202,7 +410,17 @@ python scripts/bench-cuda.py documents "$before/encode_speed" "$after/encode_spe
   12 --model "$snapshot" --docs 128 --batch-size 64 --repeats 5
 python scripts/bench-cuda.py queries "$before/encode_speed" "$after/encode_speed" \
   12 --model "$snapshot"
+cargo build --locked --release -p docbert-core --features cuda --example index_speed
+python scripts/bench-cuda.py index "$before/index_speed" "$after/index_speed" \
+  12 --model "$snapshot" --docs 128 --batch-size 64 --repeats 3
 ```
+
+The index driver uses a warm model and fresh databases. It times
+encoding through pooling and LMDB writes, then PLAID training, encoding
+and persistence. It reloads the index outside the timer and compares
+all BF16 rows, serialized index bytes and the ordered IDs and score bits
+of three queries. It excludes file discovery, parsing, chunking,
+Tantivy, process startup and MCP transport.
 
 Each PLAID process warms up five times and measures 21 synchronized
 iterations per operation. The fixture uses 65,536 unit vectors of width

@@ -1,0 +1,309 @@
+DUAL_ENCODER batch=16 queries=false outputs=1867776 dispatches=44 differences=0
+DUAL_ENCODER batch=16 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_ENCODER batch=64 queries=false outputs=1867776 dispatches=22 differences=0
+DUAL_ENCODER batch=64 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_GUARDS offsets=5 noncontiguous=2 non_bf16=2 cpu=1 row_boundaries=2 rank3=1 unsupported_width=1 reduced_precision=1 differences=0
+DUAL_DEVICE name=NVIDIA GeForce RTX 3080 Ti cublas_lt=120901 reduced_bf16=false
+
+DUAL_ENCODER batch=16 queries=false outputs=1867776 dispatches=0 differences=0
+DUAL_ENCODER batch=16 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_ENCODER batch=64 queries=false outputs=1867776 dispatches=0 differences=0
+DUAL_ENCODER batch=64 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_GUARDS offsets=5 noncontiguous=2 non_bf16=2 cpu=1 row_boundaries=2 rank3=1 unsupported_width=1 reduced_precision=1 differences=0
+DUAL_DEVICE name=NVIDIA GeForce RTX 3080 Ti cublas_lt=130401 reduced_bf16=false
+
+DUAL_ENCODER batch=16 queries=false outputs=1867776 dispatches=0 differences=0
+DUAL_ENCODER batch=16 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_ENCODER batch=64 queries=false outputs=1867776 dispatches=0 differences=0
+DUAL_ENCODER batch=64 queries=true outputs=40960 dispatches=0 differences=0
+DUAL_GUARDS offsets=5 noncontiguous=2 non_bf16=2 cpu=1 row_boundaries=2 rank3=1 unsupported_width=1 reduced_precision=1 differences=0
+DUAL_DEVICE name=NVIDIA GeForce RTX 3080 Ti cublas_lt=130403 reduced_bf16=false
+
+DUAL_WORKLOAD repeats=1 batch=1 rows=25 layers=22 differences=288
+DUAL_WORKLOAD repeats=1 batch=3 rows=100 layers=22 differences=1096
+DUAL_WORKLOAD repeats=1 batch=5 rows=169 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=8 rows=292 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=11 rows=391 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=12 rows=444 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=13 rows=469 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=16 rows=587 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=17 rows=613 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=24 rows=888 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=32 rows=1180 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=48 rows=1776 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=64 rows=2363 layers=22 differences=0
+DUAL_WORKLOAD repeats=1 batch=90 rows=3330 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=1 rows=43 layers=22 differences=519
+DUAL_WORKLOAD repeats=2 batch=3 rows=160 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=5 rows=266 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=8 rows=449 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=11 rows=608 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=12 rows=684 layers=22 differences=6781929
+DUAL_WORKLOAD repeats=2 batch=13 rows=727 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=16 rows=905 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=17 rows=950 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=24 rows=1368 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=32 rows=1817 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=48 rows=2736 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=64 rows=3641 layers=22 differences=0
+DUAL_WORKLOAD repeats=2 batch=90 rows=5130 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=1 rows=61 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=3 rows=220 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=5 rows=363 layers=22 differences=3601305
+DUAL_WORKLOAD repeats=3 batch=8 rows=606 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=11 rows=825 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=12 rows=924 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=13 rows=985 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=16 rows=1223 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=17 rows=1287 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=24 rows=1848 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=32 rows=2454 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=48 rows=3696 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=64 rows=4919 layers=22 differences=0
+DUAL_WORKLOAD repeats=3 batch=90 rows=6930 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=1 rows=79 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=3 rows=280 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=5 rows=460 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=8 rows=763 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=11 rows=1042 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=12 rows=1164 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=13 rows=1243 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=16 rows=1541 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=17 rows=1624 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=24 rows=2328 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=32 rows=3091 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=48 rows=4656 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=64 rows=6197 layers=22 differences=0
+DUAL_WORKLOAD repeats=4 batch=90 rows=8730 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=1 rows=115 layers=22 differences=1282
+DUAL_WORKLOAD repeats=6 batch=3 rows=400 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=5 rows=654 layers=22 differences=6508047
+DUAL_WORKLOAD repeats=6 batch=8 rows=1077 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=11 rows=1476 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=12 rows=1644 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=13 rows=1759 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=16 rows=2177 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=17 rows=2298 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=24 rows=3288 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=32 rows=4365 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=48 rows=6576 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=64 rows=8753 layers=22 differences=0
+DUAL_WORKLOAD repeats=6 batch=90 rows=12330 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=1 rows=169 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=3 rows=529 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=5 rows=887 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=8 rows=1416 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=11 rows=1954 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=12 rows=2134 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=13 rows=2303 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=16 rows=2843 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=17 rows=3021 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=24 rows=4268 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=32 rows=5684 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=48 rows=8536 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=64 rows=11379 layers=22 differences=0
+DUAL_WORKLOAD repeats=9 batch=90 rows=16005 layers=22 differences=0
+DUAL_BOUNDARY rows=1535 layers=22 differences=0
+DUAL_BOUNDARY rows=1536 layers=22 differences=0
+DUAL_BOUNDARY rows=1537 layers=22 differences=0
+DUAL_BOUNDARY rows=2046 layers=22 differences=0
+DUAL_BOUNDARY rows=2047 layers=22 differences=0
+DUAL_BOUNDARY rows=2048 layers=22 differences=0
+DUAL_BOUNDARY rows=2049 layers=22 differences=0
+DUAL_BOUNDARY rows=2050 layers=22 differences=0
+DUAL_BOUNDARY rows=2303 layers=22 differences=0
+DUAL_BOUNDARY rows=2304 layers=22 differences=0
+DUAL_BOUNDARY rows=2305 layers=22 differences=0
+DUAL_BOUNDARY rows=4095 layers=22 differences=0
+DUAL_BOUNDARY rows=4096 layers=22 differences=0
+DUAL_BOUNDARY rows=4097 layers=22 differences=0
+DUAL_BOUNDARY rows=8191 layers=22 differences=0
+DUAL_BOUNDARY rows=8192 layers=22 differences=0
+DUAL_BOUNDARY rows=8193 layers=22 differences=0
+DUAL_BOUNDARY rows=12287 layers=22 differences=0
+DUAL_BOUNDARY rows=12288 layers=22 differences=0
+DUAL_BOUNDARY rows=12289 layers=22 differences=0
+DUAL_BOUNDARY rows=16383 layers=22 differences=0
+DUAL_BOUNDARY rows=16384 layers=22 differences=0
+DUAL_REAL row_counts=104 layers=2332 outputs=8311438080 eligible_layers=1034 eligible_outputs=6987720960 mismatched_layers=154 failed_rows=[25, 43, 100, 115, 363, 654, 684]
+DUAL_REAL_ROWS [25, 43, 61, 79, 100, 115, 160, 169, 220, 266, 280, 292, 363, 391, 400, 444, 449, 460, 469, 529, 587, 606, 608, 613, 654, 684, 727, 763, 825, 887, 888, 905, 924, 950, 985, 1042, 1077, 1164, 1180, 1223, 1243, 1287, 1368, 1416, 1476, 1535, 1536, 1537, 1541, 1624, 1644, 1759, 1776, 1817, 1848, 1954, 2046, 2047, 2048, 2049, 2050, 2134, 2177, 2298, 2303, 2304, 2305, 2328, 2363, 2454, 2736, 2843, 3021, 3091, 3288, 3330, 3641, 3696, 4095, 4096, 4097, 4268, 4365, 4656, 4919, 5130, 5684, 6197, 6576, 6930, 8191, 8192, 8193, 8536, 8730, 8753, 11379, 12287, 12288, 12289, 12330, 16005, 16383, 16384]
+DUAL_PRODUCT weights=0 rows=1 sign=1 outputs=1152 differences=0
+DUAL_PRODUCT weights=0 rows=1 sign=-1 outputs=1152 differences=0
+DUAL_PRODUCT weights=0 rows=31 sign=1 outputs=35712 differences=19
+DUAL_PRODUCT weights=0 rows=31 sign=-1 outputs=35712 differences=22
+DUAL_PRODUCT weights=0 rows=57 sign=1 outputs=65664 differences=0
+DUAL_PRODUCT weights=0 rows=57 sign=-1 outputs=65664 differences=0
+DUAL_PRODUCT weights=0 rows=129 sign=1 outputs=148608 differences=0
+DUAL_PRODUCT weights=0 rows=129 sign=-1 outputs=148608 differences=0
+DUAL_PRODUCT weights=0 rows=256 sign=1 outputs=294912 differences=0
+DUAL_PRODUCT weights=0 rows=256 sign=-1 outputs=294912 differences=0
+DUAL_PRODUCT weights=0 rows=516 sign=1 outputs=594432 differences=0
+DUAL_PRODUCT weights=0 rows=516 sign=-1 outputs=594432 differences=0
+DUAL_PRODUCT weights=0 rows=768 sign=1 outputs=884736 differences=0
+DUAL_PRODUCT weights=0 rows=768 sign=-1 outputs=884736 differences=0
+DUAL_PRODUCT weights=0 rows=1032 sign=1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=0 rows=1032 sign=-1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=0 rows=1200 sign=1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=0 rows=1200 sign=-1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=0 rows=1536 sign=1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=0 rows=1536 sign=-1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=0 rows=2047 sign=1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=0 rows=2047 sign=-1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=0 rows=2048 sign=1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=0 rows=2048 sign=-1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=0 rows=2049 sign=1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=0 rows=2049 sign=-1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=0 rows=2304 sign=1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=0 rows=2304 sign=-1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=0 rows=3072 sign=1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=0 rows=3072 sign=-1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=0 rows=4095 sign=1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=0 rows=4095 sign=-1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=0 rows=4096 sign=1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=0 rows=4096 sign=-1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=0 rows=4097 sign=1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=0 rows=4097 sign=-1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=0 rows=5400 sign=1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=0 rows=5400 sign=-1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=0 rows=8191 sign=1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=0 rows=8191 sign=-1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=0 rows=8192 sign=1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=0 rows=8192 sign=-1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=0 rows=8193 sign=1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=0 rows=8193 sign=-1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=0 rows=12288 sign=1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=0 rows=12288 sign=-1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=0 rows=16383 sign=1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=0 rows=16383 sign=-1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=0 rows=16384 sign=1 outputs=18874368 differences=0
+DUAL_PRODUCT weights=0 rows=16384 sign=-1 outputs=18874368 differences=0
+DUAL_PRODUCT weights=1 rows=1 sign=1 outputs=1152 differences=0
+DUAL_PRODUCT weights=1 rows=1 sign=-1 outputs=1152 differences=0
+DUAL_PRODUCT weights=1 rows=31 sign=1 outputs=35712 differences=16
+DUAL_PRODUCT weights=1 rows=31 sign=-1 outputs=35712 differences=24
+DUAL_PRODUCT weights=1 rows=57 sign=1 outputs=65664 differences=0
+DUAL_PRODUCT weights=1 rows=57 sign=-1 outputs=65664 differences=0
+DUAL_PRODUCT weights=1 rows=129 sign=1 outputs=148608 differences=0
+DUAL_PRODUCT weights=1 rows=129 sign=-1 outputs=148608 differences=0
+DUAL_PRODUCT weights=1 rows=256 sign=1 outputs=294912 differences=0
+DUAL_PRODUCT weights=1 rows=256 sign=-1 outputs=294912 differences=0
+DUAL_PRODUCT weights=1 rows=516 sign=1 outputs=594432 differences=0
+DUAL_PRODUCT weights=1 rows=516 sign=-1 outputs=594432 differences=0
+DUAL_PRODUCT weights=1 rows=768 sign=1 outputs=884736 differences=0
+DUAL_PRODUCT weights=1 rows=768 sign=-1 outputs=884736 differences=0
+DUAL_PRODUCT weights=1 rows=1032 sign=1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=1 rows=1032 sign=-1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=1 rows=1200 sign=1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=1 rows=1200 sign=-1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=1 rows=1536 sign=1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=1 rows=1536 sign=-1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=1 rows=2047 sign=1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=1 rows=2047 sign=-1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=1 rows=2048 sign=1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=1 rows=2048 sign=-1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=1 rows=2049 sign=1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=1 rows=2049 sign=-1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=1 rows=2304 sign=1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=1 rows=2304 sign=-1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=1 rows=3072 sign=1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=1 rows=3072 sign=-1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=1 rows=4095 sign=1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=1 rows=4095 sign=-1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=1 rows=4096 sign=1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=1 rows=4096 sign=-1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=1 rows=4097 sign=1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=1 rows=4097 sign=-1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=1 rows=5400 sign=1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=1 rows=5400 sign=-1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=1 rows=8191 sign=1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=1 rows=8191 sign=-1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=1 rows=8192 sign=1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=1 rows=8192 sign=-1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=1 rows=8193 sign=1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=1 rows=8193 sign=-1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=1 rows=12288 sign=1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=1 rows=12288 sign=-1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=1 rows=16383 sign=1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=1 rows=16383 sign=-1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=1 rows=16384 sign=1 outputs=18874368 differences=0
+DUAL_PRODUCT weights=1 rows=16384 sign=-1 outputs=18874368 differences=0
+DUAL_PRODUCT weights=2 rows=1 sign=1 outputs=1152 differences=0
+DUAL_PRODUCT weights=2 rows=1 sign=-1 outputs=1152 differences=0
+DUAL_PRODUCT weights=2 rows=31 sign=1 outputs=35712 differences=21
+DUAL_PRODUCT weights=2 rows=31 sign=-1 outputs=35712 differences=13
+DUAL_PRODUCT weights=2 rows=57 sign=1 outputs=65664 differences=0
+DUAL_PRODUCT weights=2 rows=57 sign=-1 outputs=65664 differences=0
+DUAL_PRODUCT weights=2 rows=129 sign=1 outputs=148608 differences=0
+DUAL_PRODUCT weights=2 rows=129 sign=-1 outputs=148608 differences=0
+DUAL_PRODUCT weights=2 rows=256 sign=1 outputs=294912 differences=0
+DUAL_PRODUCT weights=2 rows=256 sign=-1 outputs=294912 differences=0
+DUAL_PRODUCT weights=2 rows=516 sign=1 outputs=594432 differences=0
+DUAL_PRODUCT weights=2 rows=516 sign=-1 outputs=594432 differences=0
+DUAL_PRODUCT weights=2 rows=768 sign=1 outputs=884736 differences=0
+DUAL_PRODUCT weights=2 rows=768 sign=-1 outputs=884736 differences=0
+DUAL_PRODUCT weights=2 rows=1032 sign=1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=2 rows=1032 sign=-1 outputs=1188864 differences=0
+DUAL_PRODUCT weights=2 rows=1200 sign=1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=2 rows=1200 sign=-1 outputs=1382400 differences=0
+DUAL_PRODUCT weights=2 rows=1536 sign=1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=2 rows=1536 sign=-1 outputs=1769472 differences=0
+DUAL_PRODUCT weights=2 rows=2047 sign=1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=2 rows=2047 sign=-1 outputs=2358144 differences=0
+DUAL_PRODUCT weights=2 rows=2048 sign=1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=2 rows=2048 sign=-1 outputs=2359296 differences=0
+DUAL_PRODUCT weights=2 rows=2049 sign=1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=2 rows=2049 sign=-1 outputs=2360448 differences=0
+DUAL_PRODUCT weights=2 rows=2304 sign=1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=2 rows=2304 sign=-1 outputs=2654208 differences=0
+DUAL_PRODUCT weights=2 rows=3072 sign=1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=2 rows=3072 sign=-1 outputs=3538944 differences=0
+DUAL_PRODUCT weights=2 rows=4095 sign=1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=2 rows=4095 sign=-1 outputs=4717440 differences=0
+DUAL_PRODUCT weights=2 rows=4096 sign=1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=2 rows=4096 sign=-1 outputs=4718592 differences=0
+DUAL_PRODUCT weights=2 rows=4097 sign=1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=2 rows=4097 sign=-1 outputs=4719744 differences=0
+DUAL_PRODUCT weights=2 rows=5400 sign=1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=2 rows=5400 sign=-1 outputs=6220800 differences=0
+DUAL_PRODUCT weights=2 rows=8191 sign=1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=2 rows=8191 sign=-1 outputs=9436032 differences=0
+DUAL_PRODUCT weights=2 rows=8192 sign=1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=2 rows=8192 sign=-1 outputs=9437184 differences=0
+DUAL_PRODUCT weights=2 rows=8193 sign=1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=2 rows=8193 sign=-1 outputs=9438336 differences=0
+DUAL_PRODUCT weights=2 rows=12288 sign=1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=2 rows=12288 sign=-1 outputs=14155776 differences=0
+DUAL_PRODUCT weights=2 rows=16383 sign=1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=2 rows=16383 sign=-1 outputs=18873216 differences=0
+DUAL_PRODUCT weights=2 rows=16384 sign=1 outputs=18874368 differences=0
+DUAL_PRODUCT weights=2 rows=16384 sign=-1 outputs=18874368 differences=0
+DUAL_SYNTHETIC row_counts=25 products=150 outputs=721370880 failures=[(0, 31, 1, 19), (0, 31, -1, 22), (1, 31, 1, 16), (1, 31, -1, 24), (2, 31, 1, 21), (2, 31, -1, 13)]
+DUAL_SWEEP rows=2048 outputs=2359296 failed_shapes=0
+DUAL_SWEEP rows=2560 outputs=1361608704 failed_shapes=0
+DUAL_SWEEP rows=3072 outputs=3022848000 failed_shapes=0
+DUAL_SWEEP rows=3584 outputs=4986077184 failed_shapes=0
+DUAL_SWEEP rows=4096 outputs=7251296256 failed_shapes=0
+DUAL_SWEEP rows=4608 outputs=9818505216 failed_shapes=0
+DUAL_SWEEP rows=5120 outputs=12687704064 failed_shapes=0
+DUAL_SWEEP rows=5632 outputs=15858892800 failed_shapes=0
+DUAL_SWEEP rows=6144 outputs=19332071424 failed_shapes=0
+DUAL_SWEEP rows=6656 outputs=23107239936 failed_shapes=0
+DUAL_SWEEP rows=7168 outputs=27184398336 failed_shapes=0
+DUAL_SWEEP rows=7680 outputs=31563546624 failed_shapes=0
+DUAL_SWEEP rows=8192 outputs=36244684800 failed_shapes=0
+DUAL_SWEEP rows=8704 outputs=41227812864 failed_shapes=0
+DUAL_SWEEP rows=9216 outputs=46512930816 failed_shapes=0
+DUAL_SWEEP rows=9728 outputs=52100038656 failed_shapes=0
+DUAL_SWEEP rows=10240 outputs=57989136384 failed_shapes=0
+DUAL_SWEEP rows=10752 outputs=64180224000 failed_shapes=0
+DUAL_SWEEP rows=11264 outputs=70673301504 failed_shapes=0
+DUAL_SWEEP rows=11776 outputs=77468368896 failed_shapes=0
+DUAL_SWEEP rows=12288 outputs=84565426176 failed_shapes=0
+DUAL_SWEEP rows=12800 outputs=91964473344 failed_shapes=0
+DUAL_SWEEP rows=13312 outputs=99665510400 failed_shapes=0
+DUAL_SWEEP rows=13824 outputs=107668537344 failed_shapes=0
+DUAL_SWEEP rows=14336 outputs=115973554176 failed_shapes=0
+DUAL_SWEEP rows=14848 outputs=124580560896 failed_shapes=0
+DUAL_SWEEP rows=15360 outputs=133489557504 failed_shapes=0
+DUAL_SWEEP rows=15872 outputs=142700544000 failed_shapes=0
+DUAL_SWEEP rows=16384 outputs=152213520384 failed_shapes=0
