@@ -842,6 +842,35 @@ fn flash_window(width: usize, local_attention: usize) -> Option<usize> {
     (width > radius + 1).then_some(radius)
 }
 
+/// Validate before constructing any packed storage. FlashAttention reads
+/// offsets as signed 32-bit integers and expects one nonempty key prefix
+/// per input row. The padded product bounds both packed K and untrimmed Q.
+fn validate_lengths(
+    (batch, width): (usize, usize),
+    max_positions: usize,
+    lengths: Option<&[usize]>,
+) -> Result<()> {
+    if batch == 0
+        || width == 0
+        || width > max_positions
+        || batch > i32::MAX as usize / width
+    {
+        candle_core::bail!(
+            "invalid ModernBERT input shape ({batch}, {width}), position limit {max_positions}"
+        )
+    }
+    if let Some(lengths) = lengths {
+        if lengths.len() != batch
+            || lengths.iter().any(|&n| n == 0 || n > width)
+        {
+            candle_core::bail!(
+                "expected {batch} valid prefix lengths in 1..={width}"
+            )
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "cuda")]
 fn cumulative_seqlens(
     valid_lens: &[usize],
@@ -858,7 +887,7 @@ fn cumulative_seqlens(
     }
     Ok((
         Tensor::from_vec(seqlens, valid_lens.len() + 1, device)?,
-        max_seq_len.max(1),
+        max_seq_len,
     ))
 }
 
@@ -879,7 +908,7 @@ fn packed_position_ids(
 fn pack_varlen_bsd(xs: &Tensor, valid_lens: &[usize]) -> Result<Tensor> {
     let mut packed = Vec::with_capacity(valid_lens.len());
     for (batch_idx, &len) in valid_lens.iter().enumerate() {
-        packed.push(xs.i(batch_idx)?.narrow(0, 0, len.max(1))?);
+        packed.push(xs.i(batch_idx)?.narrow(0, 0, len)?);
     }
     Tensor::cat(&packed, 0)
 }
@@ -891,7 +920,7 @@ fn pack_varlen_bsd(xs: &Tensor, valid_lens: &[usize]) -> Result<Tensor> {
 fn pack_varlen_thd(xs: &Tensor, valid_lens: &[usize]) -> Result<Tensor> {
     let mut packed = Vec::with_capacity(valid_lens.len());
     for (batch_idx, &len) in valid_lens.iter().enumerate() {
-        packed.push(xs.i(batch_idx)?.narrow(0, 0, len.max(1))?);
+        packed.push(xs.i(batch_idx)?.narrow(0, 0, len)?);
     }
     Tensor::cat(&packed, 0)
 }
@@ -907,7 +936,7 @@ fn unpack_varlen_bsd(
     let mut batches = Vec::with_capacity(valid_lens.len());
     let mut offset = 0usize;
     for &len in valid_lens {
-        let valid = xs.narrow(0, offset, len.max(1))?;
+        let valid = xs.narrow(0, offset, len)?;
         offset += len;
         if len < max_seq_len {
             let pad_len = max_seq_len - len;
@@ -948,6 +977,7 @@ pub struct ModernBert {
     norm: LayerNorm,
     layers: Vec<ModernBertLayer>,
     final_norm: LayerNorm,
+    max_positions: usize,
     local_attention_size: usize,
     local_attention_masks: Arc<LastUsedCache<usize, Tensor>>,
     #[cfg(feature = "cuda")]
@@ -1006,6 +1036,7 @@ impl ModernBert {
             norm,
             layers,
             final_norm,
+            max_positions: config.max_position_embeddings,
             local_attention_size: config.local_attention,
             local_attention_masks: Arc::new(LastUsedCache::new()),
             #[cfg(feature = "cuda")]
@@ -1014,7 +1045,11 @@ impl ModernBert {
     }
 
     pub fn forward(&self, xs: &Tensor, mask: &Tensor) -> Result<Tensor> {
-        let seq_len = xs.shape().dims()[1];
+        let (batch, seq_len) = xs.dims2()?;
+        validate_lengths((batch, seq_len), self.max_positions, None)?;
+        if mask.dims() != [batch, seq_len] {
+            candle_core::bail!("expected a ({batch}, {seq_len}) attention mask")
+        }
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let attention_dtype = xs.dtype();
         let global_attention_mask =
@@ -1045,6 +1080,7 @@ impl ModernBert {
 
     #[cfg(feature = "cuda")]
     pub fn forward_unmasked(&self, xs: &Tensor) -> Result<Tensor> {
+        validate_lengths(xs.dims2()?, self.max_positions, None)?;
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let window = flash_window(xs.dim(1)?, self.local_attention_size);
         for layer in self.layers.iter() {
@@ -1073,6 +1109,7 @@ impl ModernBert {
         xs: &Tensor,
         valid_lens: &[usize],
     ) -> Result<Tensor> {
+        validate_lengths(xs.dims2()?, self.max_positions, Some(valid_lens))?;
         let xs = xs.apply(&self.word_embeddings)?;
         let (seqlens, max_seq_len) =
             cumulative_seqlens(valid_lens, xs.device())?;
@@ -1141,6 +1178,11 @@ impl ModernBert {
         valid_lens: &[usize],
     ) -> Result<Tensor> {
         let (batch, seq_len) = xs.dims2()?;
+        validate_lengths(
+            (batch, seq_len),
+            self.max_positions,
+            Some(valid_lens),
+        )?;
         let window = flash_window(seq_len, self.local_attention_size);
         // Flash varlen aligns sliding windows to the bottom-right
         // diagonal when a sequence's key prefix is shorter than its
@@ -1297,6 +1339,25 @@ impl ModernBertForSequenceClassification {
 #[cfg(test)]
 mod attention_mask_tests {
     use super::*;
+
+    #[test]
+    fn validate_before_packing_flash_offsets() -> Result<()> {
+        validate_lengths((2, 128), 128, Some(&[128, 1]))?;
+        validate_lengths((2, 128), 128, Some(&[1, 64]))?;
+        for lengths in [&[][..], &[2], &[1, 2, 3], &[128, 0], &[129, 1]] {
+            assert!(validate_lengths((2, 128), 128, Some(lengths)).is_err());
+        }
+        for shape in [
+            (0, 2),
+            (1, 0),
+            (2, 129),
+            (i32::MAX as usize, 2),
+            (usize::MAX, 128),
+        ] {
+            assert!(validate_lengths(shape, 128, None).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn flash_window_covers_exactly_the_eager_band() -> Result<()> {
