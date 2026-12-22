@@ -6,11 +6,6 @@
 # defaults to `"docbert"` because `mkPackage` derives it from the
 # part of `name` before any `-` (so `docbert-cuda` still maps to the
 # right workspace member).
-#
-# `bundleUi` and `shellCompletions` default to `true` for this binary
-# via `mkPackage`'s heuristic on `cargoPackage == "docbert"`, so the
-# React UI gets bundled and the `completions` subcommand emits shell
-# completion scripts at install time.
 {
   mkPackage,
   name ? "docbert",

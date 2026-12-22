@@ -84,22 +84,6 @@ fn main() -> error::Result<()> {
         return Ok(());
     }
 
-    if let Command::Web(args) = &cli.command {
-        let model_id = {
-            let config_db = ConfigDb::open(&data_dir.config_db())?;
-            resolve_model(&config_db, cli.model.as_deref())?.model_id
-        };
-        docbert_web::run(
-            &docbert_web::WebArgs {
-                host: args.host.clone(),
-                port: args.port,
-            },
-            data_dir,
-            model_id,
-        )?;
-        return Ok(());
-    }
-
     // Clean must dispatch before any database opens: it's the
     // documented recovery path for stores still in the pre-1.0 redb
     // format, which `ConfigDb::open` below refuses.
@@ -187,7 +171,6 @@ fn main() -> error::Result<()> {
             )?;
         }
         Command::Mcp => unreachable!(), // Handled above
-        Command::Web(_) => unreachable!(), // Handled above
         Command::Model { action } => match action {
             cli::ModelAction::Show { json } => {
                 commands::model::show(&model_resolution, json)?;

@@ -7,7 +7,6 @@ description = "A powerful semantic search CLI for your documents"
 
 [dependencies]
 docbert-core = { path = "../docbert-core" }
-docbert-web = { path = "../docbert-web" }
 clap = { version = "4.6.2", features = ["derive"] }
 clap_complete = "4.6"
 globset = "0.4"
@@ -40,7 +39,3 @@ path = "../../tests/cli_smoke.rs"
 [[test]]
 name = "mcp_stdio"
 path = "../../tests/mcp_stdio.rs"
-
-[[test]]
-name = "web_smoke"
-path = "../../tests/web_smoke.rs"

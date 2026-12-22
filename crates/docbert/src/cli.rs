@@ -6,7 +6,7 @@ use clap_complete::Shell;
 #[derive(Debug, Parser)]
 #[command(
     name = "docbert",
-    about = "Local document retrieval CLI with web and MCP runtimes"
+    about = "Local document retrieval CLI and stdio MCP server"
 )]
 pub struct Cli {
     /// Override the resolved data directory
@@ -60,8 +60,6 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Start the stdio MCP server for editor and agent integrations
     Mcp,
-    /// Start the web UI server
-    Web(WebArgs),
     /// Manage the persisted default ColBERT model configuration
     Model {
         #[command(subcommand)]
@@ -307,19 +305,6 @@ pub struct DoctorArgs {
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
-}
-
-// -- Web --
-
-#[derive(Debug, Parser)]
-pub struct WebArgs {
-    /// Address to bind the local web server to
-    #[arg(long, default_value = "127.0.0.1")]
-    pub host: String,
-
-    /// Port to bind the local web server to
-    #[arg(long, default_value_t = 3030)]
-    pub port: u16,
 }
 
 // -- Completions --
@@ -795,24 +780,5 @@ mod tests {
     fn parse_mcp_command() {
         let cli = Cli::parse_from(["docbert", "mcp"]);
         assert!(matches!(cli.command, Command::Mcp));
-    }
-
-    #[test]
-    fn parse_web_host_and_port() {
-        let cli = Cli::parse_from([
-            "docbert",
-            "web",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "3030",
-        ]);
-        match cli.command {
-            Command::Web(args) => {
-                assert_eq!(args.host, "127.0.0.1");
-                assert_eq!(args.port, 3030);
-            }
-            _ => panic!("expected web command"),
-        }
     }
 }

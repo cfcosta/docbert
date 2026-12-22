@@ -2,8 +2,6 @@
 members = [
   "crates/docbert",
   "crates/docbert-core",
-  "crates/docbert-web",
-  "crates/docbert-webui",
   "crates/docbert-plaid",
   "crates/docbert-pylate",
 ]

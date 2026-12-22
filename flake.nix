@@ -12,10 +12,6 @@
       url = "github:cfcosta/rust-dev-tools.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    bun2nix = {
-      url = "github:cfcosta/bun2nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     nvidia-cutlass = {
       url = "github:NVIDIA/cutlass/7d49e6c7e2f8896c47f586706e67e1fb215529dc";
       flake = false;
@@ -24,7 +20,6 @@
 
   outputs =
     {
-      bun2nix,
       nvidia-cutlass,
       nixpkgs,
       rust-dev-tools,
@@ -46,7 +41,6 @@
             let
               pkgs = import nixpkgs {
                 inherit system;
-                overlays = [ bun2nix.overlays.default ];
                 config.allowUnfree = true;
               };
 
@@ -95,29 +89,6 @@
                   };
                 }).config.build.wrapper;
 
-              # Each crate's build logic lives in its own default.nix.
-              # `callPackage` autoloads the rest of the args from `pkgs`
-              # plus the extended scope below.
-              uiPath = pkgs.callPackage ./crates/docbert-webui/ui { };
-
-              # Build inputs for every rust derivation in the workspace.
-              # Same rationale as `uiSrc` above, on a bigger scale: the
-              # rust build is 10-30 minutes cold and the previous
-              # `src = ./.` baked the entire repo into the derivation
-              # hash — including `target/` (mutated by every local
-              # `cargo build`), `.jj/` and `.git/` (every commit /
-              # snapshot), `output/` / `pkg/` / `db/` (data dirs), and
-              # the unfiltered `crates/docbert-webui/ui/` tree. Any of those
-              # drifting between two `nix build` runs forced every
-              # crate to recompile from scratch.
-              #
-              # We deliberately exclude `crates/docbert-webui/ui/` from the
-              # rust src — `mkPackage` populates the prebuilt `dist/`
-              # via `preBuild` from the cached `uiPath` derivation when
-              # `bundleUi` is set, and Cargo never touches the rest of
-              # the UI source tree. Stray `default.nix` files inside
-              # `crates/*/` are harmless to cargo (it ignores anything
-              # not referenced from `Cargo.toml`).
               rustSrc = pkgs.lib.fileset.toSource {
                 root = ./.;
                 fileset = pkgs.lib.fileset.unions [
@@ -126,7 +97,7 @@
                   ./rust-toolchain.toml
                   ./rustfmt.toml
                   ./deny.toml
-                  (pkgs.lib.fileset.difference ./crates ./crates/docbert-webui/ui)
+                  ./crates
                   ./tests
                 ];
               };
@@ -138,22 +109,11 @@
               #   the first `-`, so `docbert`, `docbert-cuda`, and
               #   `docbert-metal` all build the same `docbert` workspace
               #   member with different feature flags.
-              # - `bundleUi` and `shellCompletions` default to `true`
-              #   for `cargoPackage == "docbert"` because that's the
-              #   binary that embeds the React UI and exposes a
-              #   `completions` subcommand. Other binaries opt in
-              #   explicitly.
-              #
-              # Override any default by passing it explicitly. Adding a
-              # second workspace binary with its own quirks (different
-              # main program, different bundling) is just another set
-              # of arguments here, no new helper required.
               mkPackage =
                 {
                   name,
                   cargoPackage ? builtins.head (pkgs.lib.splitString "-" name),
                   mainProgram ? cargoPackage,
-                  bundleUi ? cargoPackage == "docbert",
                   shellCompletions ? cargoPackage == "docbert",
                   buildFeatures ? [ ],
                   buildInputs ? [ ],
@@ -163,11 +123,6 @@
                   crateOverrides ? { },
                 }:
                 let
-                  uiPreBuild = pkgs.lib.optionalString bundleUi ''
-                    rm -rf crates/docbert-webui/ui/dist
-                    mkdir -p crates/docbert-webui/ui
-                    cp -r ${uiPath} crates/docbert-webui/ui/dist
-                  '';
                   completionsPostInstall = pkgs.lib.optionalString shellCompletions ''
                     mkdir -p $out/share/bash-completion/completions
                     mkdir -p $out/share/zsh/site-functions
@@ -194,7 +149,7 @@
                   doCheck = false;
                   env = extraEnv;
                   meta.mainProgram = mainProgram;
-                  preBuild = uiPreBuild + extraPreBuild;
+                  preBuild = extraPreBuild;
                   postInstall = completionsPostInstall;
                   inherit crateOverrides;
                   # rust-dev-tools remaps the toolchain's paths in panic
@@ -205,8 +160,7 @@
                 };
 
               # Extended `callPackage` so each crate's `default.nix`
-              # can take `mkPackage` as a function arg the same way it
-              # takes `lib`, `bun2nix`, etc.
+              # can take `mkPackage` as a function argument.
               callPackage = pkgs.lib.callPackageWith (pkgs // { inherit mkPackage; });
             in
             {
@@ -319,12 +273,10 @@
               buildInputs =
                 with pkgs;
                 [
-                  bun2nix.packages.${pkgs.stdenv.hostPlatform.system}.default
                   formatter
                   rust
 
                   bacon
-                  bun
                   cargo-deny
                   cargo-mutants
                   cargo-nextest
