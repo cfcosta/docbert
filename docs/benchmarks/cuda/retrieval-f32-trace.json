@@ -1,0 +1,41 @@
+{
+  "10": {
+    "active_centers": 256.0,
+    "probe_count": 5183.0,
+    "probe_recall": 1.0,
+    "probe_lost_winner": 0,
+    "masked_count": 256.0,
+    "masked_recall": 0.6575,
+    "masked_lost_winner": 81,
+    "refined_count": 64.0,
+    "refined_recall": 0.4797777777777778,
+    "refined_lost_winner": 139,
+    "winner_in_results": 161
+  },
+  "80": {
+    "active_centers": 256.0,
+    "probe_count": 5183.0,
+    "probe_recall": 1.0,
+    "probe_lost_winner": 0,
+    "masked_count": 1024.0,
+    "masked_recall": 0.8563333333333333,
+    "masked_lost_winner": 30,
+    "refined_count": 256.0,
+    "refined_recall": 0.6575,
+    "refined_lost_winner": 81,
+    "winner_in_results": 219
+  },
+  "800": {
+    "active_centers": 256.0,
+    "probe_count": 5183.0,
+    "probe_recall": 1.0,
+    "probe_lost_winner": 0,
+    "masked_count": 4096.0,
+    "masked_recall": 0.98,
+    "masked_lost_winner": 4,
+    "refined_count": 1024.0,
+    "refined_recall": 0.8563333333333333,
+    "refined_lost_winner": 30,
+    "winner_in_results": 270
+  }
+}

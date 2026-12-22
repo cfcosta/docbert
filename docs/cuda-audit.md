@@ -453,6 +453,87 @@ an overflowing finite dot product, NaN, both infinities, BF16 overflow
 and rollback of a valid first row when the second fails. Use F32 or BF16
 for the tested ModernBERT models. F16 remains an experimental override.
 
+### Where the shortlist loses relevant documents
+
+Use `retrieval_speed` (`cdd671e4d9ff`) on the SciFact inputs above. This
+second test applies the production model manager, document batches of 64,
+submission batches of 128, Ward pooling, BF16 storage, k-means with 256
+centers and two-bit residuals. Each of the 5,183 document texts is one
+chunk. Each of the 300 queries is encoded separately, as in interactive
+search. Replay starts with the flat F32 query embedding and persisted
+index, including all 671,228 pooled rows. Keep the [fixture hashes](benchmarks/cuda/retrieval-fixtures.json)
+when comparing builds. The row count and score bits depend on this
+particular model, corpus order, pooling and precision.
+
+The original [Stanford scorer](https://github.com/stanford-futuredata/ColBERT/blob/cc4f3dc91c0b45d2d08c251d9d95178285c65f1c/colbert/search/index_storage.py#L111-L161)
+uses a masked pass, refinement with all centroid scores, then residual
+scoring. It [scales the number of centers with the pool](https://github.com/stanford-futuredata/ColBERT/blob/cc4f3dc91c0b45d2d08c251d9d95178285c65f1c/colbert/indexing/collection_indexer.py#L103-L108)
+and [normalizes centers](https://github.com/stanford-futuredata/ColBERT/blob/cc4f3dc91c0b45d2d08c251d9d95178285c65f1c/colbert/indexing/collection_indexer.py#L300-L314).
+[fast-plaid](https://github.com/lightonai/fast-plaid/blob/df2be46ee930d066507a813208e4cfd1117eac74/rust/search/search.rs#L817-L907)
+also scores candidates in stages. DocBERT uses fixed-size coarse training,
+unnormalized cluster means and squared distance for assignment. It also
+applies the threshold at probe time. The same search parameters need
+independent evaluation on this index.
+
+Compare [BF16](benchmarks/cuda/retrieval-bf16-metrics.json) and
+[F32](benchmarks/cuda/retrieval-f32-metrics.json) encoder runs. Both
+store the same **format**. Each exhaustive reference scores every
+document on its own compressed index. This isolates the cost of
+candidate selection from the [uncompressed test](#full-corpus-test-on-scifact).
+
+| Requested PLAID hits        | Documents decoded per query | BF16 Recall@10 | F32 Recall@10 | BF16 / F32 changed winners |
+| --------------------------- | --------------------------: | -------------: | ------------: | -------------------------: |
+| All, no pruning             |                       5,183 |       0.872889 |      0.872222 |                      0 / 0 |
+| 10, direct library call     |                          64 |       0.497444 |      0.469778 |                  140 / 139 |
+| 80, MCP semantic candidates |                         256 |       0.659500 |      0.619722 |                    76 / 81 |
+| 800, MCP hybrid candidates  |                       1,024 |       0.785556 |      0.789889 |                    33 / 30 |
+
+The MCP rows describe the original shortlist for the default limit of
+ten. Semantic retrieval overfetches eightfold with a floor of 64.
+Hybrid asks for 100 per retriever before fusion and also overfetches
+semantic candidates eightfold. These measurements cover the semantic
+leg alone, before collection filtering, owner lookup, chunk collapse
+or reciprocal rank fusion. They cannot predict the final hybrid ranking.
+
+The [BF16 trace](benchmarks/cuda/retrieval-bf16-trace.json) and
+[F32 trace](benchmarks/cuda/retrieval-f32-trace.json) independently
+reconstruct both shortlists from saved bytes and check that all returned
+hits survived. With 80 requested hits, probes reached an average of
+5,182.96 and 5,183 documents respectively. All judged positives and
+exhaustive winners survived probing. All 256 centers cleared the mask
+for every query. The first pass kept 1,024 candidates and dropped the
+winner for 33 BF16 queries and 30 F32 queries. Cutting to 256 dropped
+another 43 and 51. **Every changed winner was absent before final
+scoring.** Different candidate matrices can also change GEMM rounding.
+For the 80-hit case the maximum shared score difference was 7.63e-6 in
+both precisions. Require identical scores at a fixed workload.
+
+```bash
+cargo build --release --locked --features cuda -p docbert-core --example retrieval_speed
+play="$bin/retrieval_speed"
+for precision in bf16 f32; do
+  dir="$work/fixture-pack-$precision"
+  DOCBERT_EMBEDDING_DTYPE="$precision" "$play" prepare "$snapshot" "$work/scifact/inputs.json" "$dir"
+  for k in 10 80 100 800 all; do
+    "$play" replay "$dir/$k.json" "$dir" "$k"
+  done
+  python scripts/scifact.py "$work/scifact/workload.json" "$dir/all.json" "$dir/10.json" \
+    "$dir/100.json" --semantic "$dir/80.json" --hybrid "$dir/800.json"
+  python scripts/trace-plaid.py "$work/scifact/workload.json" "$dir" "$dir/all.json" \
+    "$dir/10.json" "$dir/80.json" "$dir/800.json"
+done
+python scripts/bench-cuda.py retrieval "$before/retrieval_speed" "$after/retrieval_speed" \
+  12 "$work/fixture-pack-bf16" 80
+```
+
+Prepare requires a new output directory. Keep the v3 index, query tensors
+and input texts outside version control. Reuse exactly the same fixture
+for all paired replays. Each replay warms five queries, then measures
+300 individual searches including synchronization. The paired driver
+compares every ID and F32 score bit in order. The [unchanged executable](benchmarks/cuda/replay-control.json)
+at ten hits gave 0.998× for total time. See [measured ports](strata.md)
+for changes evaluated against these baselines.
+
 ## Timing and exact comparisons
 
 Save the release example binaries at each revision outside the target

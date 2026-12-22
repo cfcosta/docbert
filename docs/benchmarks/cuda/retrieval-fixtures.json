@@ -1,0 +1,30 @@
+{
+  "bf16": {
+    "batch_size": 64,
+    "bits": 2,
+    "centroids": 256,
+    "dim": 128,
+    "docs": 5183,
+    "dtype": "bf16",
+    "queries": 300,
+    "rows": 671228,
+    "sha256": {
+      "plaid.idx": "fc06b33aa3ddf65d3c00f3e28afac5c6fd9c4682677491b21061a60e13cb153c",
+      "queries.json": "c263871e75062feb58ddb44fac4955b38b9df1d24ef2a2a0a5932ebb6f3ce258"
+    }
+  },
+  "f32": {
+    "batch_size": 64,
+    "bits": 2,
+    "centroids": 256,
+    "dim": 128,
+    "docs": 5183,
+    "dtype": "f32",
+    "queries": 300,
+    "rows": 671228,
+    "sha256": {
+      "plaid.idx": "ade4fd6654ce9a152d4f9a82b3638bc18e070b7cf52213625efa8be6583b82e6",
+      "queries.json": "5b88fce90f52ae5ac9cc6250a07f81f23dbdad8ce349addb2699da84ea864e26"
+    }
+  }
+}
