@@ -50,10 +50,8 @@ const ENCODE_CHUNK_BYTES: usize = 128 * 1024 * 1024;
 /// Pick a chunk size for batch encoding so the heaviest per-chunk
 /// tensor stays under [`ENCODE_CHUNK_BYTES`].
 ///
-/// `dim` determines the f32 residual chunk (`chunk * dim * 4`);
-/// `packed_bytes` is only included to prevent the pack output from
-/// blowing past the budget when nbits is large.
-fn encode_chunk_rows(dim: usize, _packed_bytes: usize) -> usize {
+/// The F32 tile is at least as large as the packed output.
+fn encode_chunk_rows(dim: usize) -> usize {
     let bytes_per_row = dim * std::mem::size_of::<f32>();
     (ENCODE_CHUNK_BYTES / bytes_per_row).max(1)
 }
@@ -360,7 +358,7 @@ impl ResidualCodec {
     ///
     /// # Panics
     ///
-    /// Panics if `tokens.len() % dim != 0` or if `tokens` is empty.
+    /// Panics if `tokens.len() % dim != 0`.
     ///
     /// [`PlaidError::InvalidCodec`]: crate::PlaidError::InvalidCodec
     /// [`PlaidError::Tensor`]: crate::PlaidError::Tensor
@@ -368,7 +366,10 @@ impl ResidualCodec {
         &self,
         tokens: &[f32],
     ) -> Result<(Vec<u32>, Vec<u8>)> {
-        let chunk_rows = encode_chunk_rows(self.dim, self.packed_bytes());
+        // Validate before sizing the tile. A zero dimension or invalid
+        // bit width must produce InvalidCodec even for an empty batch.
+        self.validate_layout()?;
+        let chunk_rows = encode_chunk_rows(self.dim);
         self.batch_encode_tokens_with_chunk_rows(tokens, chunk_rows)
     }
 
@@ -606,8 +607,7 @@ impl ResidualCodec {
         // Chunk over `narrow` views of the pre-uploaded tensor so the
         // transient residual / buckets / packed tensors stay within
         // the chunk budget regardless of the full tensor's size.
-        let chunk_rows =
-            encode_chunk_rows(self.dim, packed_per_token).min(n).max(1);
+        let chunk_rows = encode_chunk_rows(self.dim).min(n).max(1);
         let mut start = 0usize;
         while start < n {
             let len = chunk_rows.min(n - start);
@@ -1065,6 +1065,20 @@ mod tests {
         let mut codec = two_bit_1d_codec_with_centroids(vec![0.0]);
         codec.bucket_cutoffs.push(1.0); // now 4 cutoffs, expected 3
         assert!(codec.validate().is_err());
+    }
+
+    #[test]
+    fn batch_validates_layout_before_sizing_a_tile() {
+        let mut codec = two_bit_1d_codec_with_centroids(vec![0.]);
+        assert_eq!(codec.batch_encode_tokens(&[]).unwrap(), (vec![], vec![]));
+        for (dim, nbits) in [(0, 2), (1, 0), (1, 3), (usize::MAX, 8)] {
+            codec.dim = dim;
+            codec.nbits = nbits;
+            assert!(matches!(
+                codec.batch_encode_tokens(&[]),
+                Err(PlaidError::InvalidCodec(_))
+            ));
+        }
     }
 
     #[test]
