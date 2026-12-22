@@ -1490,18 +1490,19 @@ mod tests {
         assert!(r.doc_num_id > 0);
     }
 
-    /// Helper to set up index + embeddings for end-to-end tests.
-    ///
-    /// Creates documents, indexes them in tantivy, computes ColBERT
-    /// embeddings, stores metadata in the config db (so the RRF semantic
-    /// leg can find them), and returns everything needed for search.
-    fn setup_e2e() -> (
+    type E2eFixture = (
         SearchIndex,
         DataDir,
         ConfigDb,
         ModelManager,
         tempfile::TempDir,
-    ) {
+    );
+
+    fn setup_e2e() -> E2eFixture {
+        setup_search_fixture(5, 4)
+    }
+
+    fn setup_search_fixture(count: usize, k_centroids: usize) -> E2eFixture {
         use crate::embedding::embed_and_store;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -1514,7 +1515,7 @@ mod tests {
 
         let mut writer = idx.writer(15_000_000).unwrap();
 
-        let docs: Vec<(&str, &str, &str, &str)> = vec![
+        let docs = [
             (
                 "notes",
                 "rust-guide.md",
@@ -1564,7 +1565,9 @@ mod tests {
         let mut registered_collections: std::collections::HashSet<&str> =
             std::collections::HashSet::new();
 
-        for (collection, path, title, body) in &docs {
+        let chunks = crate::chunking::resolve_config(model.model_id());
+        let docs = &docs[..count];
+        for (collection, path, title, body) in docs {
             let collection_dir = tmp.path().join(collection);
             if registered_collections.insert(collection) {
                 std::fs::create_dir_all(&collection_dir).unwrap();
@@ -1575,13 +1578,15 @@ mod tests {
                     )
                     .unwrap();
             }
-            std::fs::write(
-                collection_dir.join(path),
-                format!("# {title}\n\n{body}"),
-            )
-            .unwrap();
-
-            let doc_id = DocumentId::new(collection, path);
+            let source = format!("# {title}\n\n{body}");
+            std::fs::write(collection_dir.join(path), &source).unwrap();
+            let doc = crate::preparation::filesystem(
+                collection,
+                std::path::Path::new(path),
+                &source,
+                1000,
+            );
+            let doc_id = &doc.did;
             idx.add_document(
                 &writer,
                 &doc_id.full_hex(),
@@ -1603,8 +1608,15 @@ mod tests {
                     },
                 )
                 .unwrap();
-            // Include both title and body in the embedding text
-            embed_docs.push((doc_id.numeric, format!("{title}\n{body}")));
+            // PLAID returns content-derived chunk IDs. A document ID
+            // here would be silently discarded during owner lookup.
+            let plans = crate::preparation::chunk_plan(&doc, &chunks);
+            assert_eq!(plans.len(), 1, "expected one chunk per short document");
+            config_db
+                .set_doc_chunks(doc_id.numeric, &[plans[0].manifest_entry])
+                .unwrap();
+            embed_docs
+                .extend(plans.into_iter().map(|p| (p.chunk_doc_id, p.text)));
         }
 
         writer.commit().unwrap();
@@ -1618,7 +1630,7 @@ mod tests {
         let plaid_index = crate::plaid::build_index_from_embedding_db(
             &embedding_db,
             crate::plaid::PlaidBuildParams {
-                k_centroids: 4,
+                k_centroids,
                 nbits: 2,
                 max_kmeans_iters: 20,
             },
@@ -1627,80 +1639,6 @@ mod tests {
         crate::plaid::save_index(&plaid_index, &data_dir).unwrap();
 
         (idx, data_dir, config_db, model, tmp)
-    }
-
-    fn setup_semantic_e2e()
-    -> (ConfigDb, DataDir, ModelManager, tempfile::TempDir) {
-        use crate::embedding::embed_and_store;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let data_dir = DataDir::new(tmp.path());
-        let config_db = ConfigDb::open(&data_dir.config_db()).unwrap();
-        let embedding_db =
-            EmbeddingDb::open(&data_dir.embeddings_db()).unwrap();
-        let mut model = ModelManager::new();
-
-        let docs: Vec<(&str, &str, &str, &str)> = vec![
-            (
-                "notes",
-                "rust-guide.md",
-                "The Rust Programming Language",
-                "Rust is a systems programming language focused on safety, \
-                 concurrency, and performance. It achieves memory safety \
-                 without garbage collection through its ownership system \
-                 and borrow checker.",
-            ),
-            (
-                "notes",
-                "python-intro.md",
-                "Introduction to Python",
-                "Python is a high-level interpreted programming language \
-                 known for its readability and simplicity. It supports \
-                 multiple programming paradigms including object-oriented \
-                 and functional programming.",
-            ),
-            (
-                "docs",
-                "cooking-pasta.md",
-                "How to Cook Pasta",
-                "Boil water in a large pot. Add salt generously. Cook the \
-                 pasta according to package directions until al dente. \
-                 Drain and serve with your favorite sauce.",
-            ),
-        ];
-
-        let mut embed_docs: Vec<(u64, String)> = Vec::new();
-
-        for (collection, path, title, body) in &docs {
-            let doc_id = DocumentId::new(collection, path);
-            let meta = DocumentMetadata {
-                collection: (*collection).to_string(),
-                relative_path: (*path).to_string(),
-                mtime: 1,
-            };
-            config_db
-                .set_document_metadata_typed(doc_id.numeric, &meta)
-                .unwrap();
-            embed_docs.push((doc_id.numeric, format!("{title}\n{body}")));
-        }
-
-        let count =
-            embed_and_store(&mut model, &embedding_db, embed_docs).unwrap();
-        assert_eq!(count, docs.len(), "all docs should be embedded");
-
-        // Build and persist the PLAID index so the semantic leg can find it.
-        let plaid_index = crate::plaid::build_index_from_embedding_db(
-            &embedding_db,
-            crate::plaid::PlaidBuildParams {
-                k_centroids: 2,
-                nbits: 2,
-                max_kmeans_iters: 20,
-            },
-        )
-        .expect("failed to build PLAID index for semantic e2e fixture");
-        crate::plaid::save_index(&plaid_index, &data_dir).unwrap();
-
-        (config_db, data_dir, model, tmp)
     }
 
     #[test]
@@ -1743,7 +1681,8 @@ mod tests {
     #[test]
     #[ignore = "requires ColBERT model download"]
     fn e2e_semantic_only_search_returns_results() {
-        let (config_db, data_dir, mut model, _tmp) = setup_semantic_e2e();
+        let (_idx, data_dir, config_db, mut model, _tmp) =
+            setup_search_fixture(3, 2);
         let args = make_semantic_args("rust programming language");
 
         let results =
@@ -1800,25 +1739,14 @@ mod tests {
     #[test]
     #[ignore = "requires ColBERT model download"]
     fn e2e_semantic_search_understands_meaning() {
-        let (idx, data_dir, config_db, mut model, _tmp) = setup_e2e();
-
-        // "memory management" doesn't appear verbatim, but is
-        // semantically related to Rust's ownership/borrow checker
-        let mut args = make_search_args("memory management");
-        args.bm25_only = false;
-
+        let (_idx, data_dir, config_db, mut model, _tmp) = setup_e2e();
+        let args = make_semantic_args("memory management");
         let results =
-            run(&args, &idx, &config_db, &data_dir, &mut model).unwrap();
-
-        assert!(
-            !results.is_empty(),
-            "semantic search should find related docs"
-        );
-        // The Rust doc discusses memory safety - should rank high
-        let rust_pos = results.iter().position(|r| r.path == "rust-guide.md");
-        assert!(
-            rust_pos.is_some(),
-            "Rust guide should appear in semantic search for 'memory management'"
+            semantic(&args, &config_db, &data_dir, &mut model).unwrap();
+        assert_eq!(
+            results.first().map(|r| r.path.as_str()),
+            Some("rust-guide.md"),
+            "the semantic leg should rank Rust ownership first"
         );
     }
 
