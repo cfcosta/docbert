@@ -51,6 +51,15 @@ impl Config {
                 )
             }
         }
+        if let Some(scaling) = json.get("rope_scaling").filter(|v| !v.is_null())
+        {
+            let kind = scaling.get("rope_type").or_else(|| scaling.get("type"));
+            if kind.and_then(|v| v.as_str()) != Some("default") {
+                candle_core::bail!(
+                    "unsupported ModernBERT rope_scaling={scaling}"
+                )
+            }
+        }
         if json.get("hidden_activation").is_some_and(|v| v != "gelu") {
             candle_core::bail!(
                 "expected ModernBERT gelu, got {}",
@@ -1399,6 +1408,13 @@ mod attention_mask_tests {
         for key in ["attention_bias", "mlp_bias", "norm_bias"] {
             let mut variant = json.clone();
             variant[key] = true.into();
+            assert!(Config::from_checkpoint(variant).is_err());
+        }
+        for key in ["type", "rope_type"] {
+            let mut variant = json.clone();
+            variant["rope_scaling"] = serde_json::json!({(key): "default"});
+            Config::from_checkpoint(variant.clone())?;
+            variant["rope_scaling"][key] = "linear".into();
             assert!(Config::from_checkpoint(variant).is_err());
         }
         json["hidden_activation"] = "silu".into();
