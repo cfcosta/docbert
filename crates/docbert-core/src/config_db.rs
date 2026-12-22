@@ -527,30 +527,24 @@ impl ConfigDb {
         &self,
         did: &crate::doc_id::DocumentId,
     ) -> Result<String> {
-        let target_hex = did.full_hex();
-        let all = self.list_all_document_metadata_typed()?;
-        let mut min_len = 6usize;
+        let width = self.display_prefix_len(did.numeric)?;
+        Ok(did.extend_short(width).to_string())
+    }
 
-        for (_doc_id, meta) in &all {
-            let other = crate::doc_id::DocumentId::new(
-                &meta.collection,
-                &meta.relative_path,
-            );
-            if other.numeric == did.numeric {
-                continue;
-            }
-            let other_hex = other.full_hex();
-            let shared = target_hex
-                .chars()
-                .zip(other_hex.chars())
-                .take_while(|(a, b)| a == b)
-                .count();
-            if shared >= min_len {
-                min_len = (shared + 1).min(64);
-            }
+    fn display_prefix_len(&self, id: u64) -> Result<usize> {
+        // The metadata key is the first 16 hex digits in big-endian
+        // order. Every shared prefix is a contiguous range in LMDB.
+        // One of the two strict neighbors must therefore have the
+        // longest common prefix, whether or not the target is present.
+        let txn = self.env.read_txn()?;
+        let lower = self.document_metadata.get_lower_than(&txn, &id)?;
+        let upper = self.document_metadata.get_greater_than(&txn, &id)?;
+        let mut width = 6;
+        for (other, _) in [lower, upper].into_iter().flatten() {
+            let shared = (id ^ other).leading_zeros() as usize / 4;
+            width = width.max(shared + 1);
         }
-
-        Ok(crate::doc_id::format_document_ref(&target_hex[..min_len]))
+        Ok(width)
     }
 
     /// Look up a document by a hex prefix of its ID (git-style).
@@ -1230,6 +1224,91 @@ mod tests {
             retired.get(&read, "record").unwrap(),
             Some(b"opaque".as_slice())
         );
+    }
+
+    #[test]
+    fn display_width_matches_scanning_every_key() {
+        let (_tmp, db) = test_db();
+        let keys = [
+            0,
+            1,
+            0xabcdef0000000000,
+            0xabcdef0fffffff11,
+            0xabcdef0fffffff81,
+            0xabcdef1000000000,
+            0xabcdefffffffffff,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        let metadata = DocumentMetadata {
+            collection: "notes".into(),
+            relative_path: "note.md".into(),
+            mtime: 1,
+        };
+        // Synthetic ordered keys exercise exact prefix widths independently
+        // of the paths in the value. Probe present and absent keys.
+        assert_eq!(db.display_prefix_len(0).unwrap(), 6);
+        for i in 0..keys.len() {
+            db.set_document_metadata_typed(keys[i], &metadata).unwrap();
+            for target in
+                keys.into_iter()
+                    .chain([2, 0xabcdef0fffffff80, u64::MAX - 2])
+            {
+                let text = format!("{target:016x}");
+                let width = keys[..=i]
+                    .iter()
+                    .filter(|&&key| key != target)
+                    .map(|key| {
+                        text.bytes()
+                            .zip(format!("{key:016x}").bytes())
+                            .take_while(|(a, b)| a == b)
+                            .count()
+                            + 1
+                    })
+                    .fold(6, usize::max);
+                assert_eq!(
+                    db.display_prefix_len(target).unwrap(),
+                    width,
+                    "target={text}, i={i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn displayed_ids_match_document_paths_and_round_trip() {
+        let (_tmp, db) = test_db();
+        let docs: Vec<_> = (0..64)
+            .map(|i| {
+                let meta = DocumentMetadata {
+                    collection: format!("group-{}", i % 3),
+                    relative_path: format!("n/{i}.md"),
+                    mtime: 1,
+                };
+                let id = crate::DocumentId::new(
+                    &meta.collection,
+                    &meta.relative_path,
+                );
+                db.set_document_metadata_typed(id.numeric, &meta).unwrap();
+                id
+            })
+            .collect();
+        for did in &docs {
+            let hex = did.full_hex();
+            let width = (6..=16)
+                .find(|&n| {
+                    !docs.iter().any(|other| {
+                        other.numeric != did.numeric
+                            && other.full_hex().starts_with(&hex[..n])
+                    })
+                })
+                .unwrap();
+            let short = db.disambiguated_short_id(did).unwrap();
+            assert_eq!(short, format!("#{}", &hex[..width]));
+            let (key, _) =
+                db.find_document_by_short_id(&short[1..]).unwrap().unwrap();
+            assert_eq!(key, did.numeric);
+        }
     }
 
     #[test]

@@ -1967,14 +1967,10 @@ mod tests {
     }
 
     #[test]
-    fn disambiguate_doc_ids_extends_colliding_prefixes() {
+    fn disambiguate_doc_ids_preserves_distinct_short_prefixes() {
         let tmp = tempfile::tempdir().unwrap();
         let config_db = ConfigDb::open(&tmp.path().join("config.db")).unwrap();
 
-        // Seed two documents that share a 6-char hex prefix by searching for
-        // a collision. We can't engineer one cheaply, so instead we verify that
-        // disambiguation at least works for non-colliding docs (returns the
-        // same 6-char prefix) and that the function doesn't panic.
         let did_a = DocumentId::new("notes", "a.md");
         let did_b = DocumentId::new("notes", "b.md");
         let meta_a = DocumentMetadata {
@@ -2024,9 +2020,8 @@ mod tests {
         let hex_b = &results[1].doc_id[1..];
         assert!(did_a.full_hex().starts_with(hex_a));
         assert!(did_b.full_hex().starts_with(hex_b));
-        // Must be at least 6 chars
-        assert!(hex_a.len() >= 6);
-        assert!(hex_b.len() >= 6);
+        assert_eq!(hex_a.len(), 6);
+        assert_eq!(hex_b.len(), 6);
         // The two doc_ids must be different
         assert_ne!(results[0].doc_id, results[1].doc_id);
     }
