@@ -263,6 +263,17 @@ mod tests {
         Ok(())
     }
 
+    // Independent of the production cache and shape checks. In particular,
+    // the default Nix toolkit must take the ordinary Candle path here.
+    fn expect_dispatch(device: &Device) -> Result<bool> {
+        let context = device.as_cuda_device()?.cuda_stream().context().clone();
+        // This query takes no pointers and does not change the context.
+        let version = unsafe { cublasLtGetVersion() };
+        Ok(context.name().w()? == "NVIDIA GeForce RTX 3080 Ti"
+            && version == 120901
+            && !candle_core::cuda_backend::gemm_reduced_precision_bf16())
+    }
+
     fn assert_projection_matches(
         input: &Tensor,
         weight: &Tensor,
@@ -293,10 +304,11 @@ mod tests {
         };
         let input = build_tensor(2048, 768, 0)?;
         let weight = build_tensor(2304, 768, 0)?;
-        assert!(can_apply_dual_geglu(&input, &weight));
-        assert_projection_matches(&input, &weight, 1)?;
+        let enabled = expect_dispatch(&device)?;
+        assert_eq!(can_apply_dual_geglu(&input, &weight), enabled);
+        assert_projection_matches(&input, &weight, usize::from(enabled))?;
         for offset in [1, 7, 8, 16] {
-            let dispatches = usize::from(offset % 8 == 0);
+            let dispatches = usize::from(enabled && offset % 8 == 0);
             assert_projection_matches(
                 &build_tensor(2048, 768, offset)?,
                 &weight,
@@ -324,16 +336,15 @@ mod tests {
             0,
         )?;
         let cpu_input = small.to_device(&Device::Cpu)?;
-        let cpu_projection =
-            candle_nn::Linear::new(weight.to_device(&Device::Cpu)?, None);
+        let cpu_weight = weight.to_device(&Device::Cpu)?;
+        assert_projection_matches(&cpu_input, &cpu_weight, 0)?;
+        let bias = Tensor::ones(2304, DType::BF16, &device)?;
+        let biased = candle_nn::Linear::new(weight.clone(), Some(bias));
+        let expected = crate::geglu_cuda::apply_geglu(&input.apply(&biased)?)?;
         let before = DISPATCH_COUNT.get();
-        assert_eq!(
-            project_geglu(&cpu_input, &cpu_projection)
-                .unwrap_err()
-                .to_string(),
-            cpu_input.apply(&cpu_projection).unwrap_err().to_string()
-        );
+        let actual = project_geglu(&input, &biased)?;
         assert_eq!(DISPATCH_COUNT.get(), before);
+        assert_eq!(count_differences(&actual, &expected)?, 0);
         assert_projection_matches(&input.narrow(0, 0, 2047)?, &weight, 0)?;
         assert_projection_matches(&build_tensor(16385, 768, 0)?, &weight, 0)?;
         assert_projection_matches(&input.reshape((2, 1024, 768))?, &weight, 0)?;
@@ -382,7 +393,7 @@ mod tests {
                 let before = DISPATCH_COUNT.get();
                 let actual = model.encode(texts, is_query)?;
                 let dispatches = DISPATCH_COUNT.get() - before;
-                if is_query {
+                if is_query || !expect_dispatch(&model.device)? {
                     assert_eq!(dispatches, 0);
                 } else {
                     assert!(dispatches > 0);
@@ -399,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires CUDA and cached GTE-ModernColBERT-v1; run alone"]
+    #[ignore = "requires RTX 3080 Ti, cuBLASLt 120901 and cached GTE-ModernColBERT-v1; run alone"]
     fn measure_dual_geglu_document_batches() -> anyhow::Result<()> {
         let mut model: crate::ColBERT =
             crate::ColBERT::from("lightonai/GTE-ModernColBERT-v1")
@@ -498,7 +509,10 @@ mod tests {
             let projection = candle_nn::Linear::new(weight.clone(), None);
             for rows in row_counts {
                 let input = build_tensor(rows, 768)?;
-                assert_eq!(can_apply_dual_geglu(&input, &weight), rows >= 2048);
+                assert_eq!(
+                    can_apply_dual_geglu(&input, &weight),
+                    rows >= 2048 && expect_dispatch(&device)?
+                );
                 for (sign, input) in [(1, input.clone()), (-1, input.neg()?)] {
                     let expected = crate::geglu_cuda::apply_geglu(
                         &input.apply(&projection)?,
