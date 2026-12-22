@@ -5,7 +5,9 @@ The audit starts at `fd262fc43ead` on 2026-12-22. The MCP cleanup through
 leaves the CLI, indexing pipeline and stdio server. The first encoder
 measurements use that model code with the test drivers added below. The
 [previous experiment log](speed-up-v1.0.md) describes older versions and
-fixtures. Do not multiply gains from different experiments.
+fixtures. See the [Strata review](strata.md) for experiments against
+the corrected encoder and codec. Do not multiply gains from different
+experiments.
 
 ## Test environment
 

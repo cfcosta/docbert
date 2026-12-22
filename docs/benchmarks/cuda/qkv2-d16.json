@@ -1,0 +1,135 @@
+{
+  "mode": "documents",
+  "args": [
+    "--model",
+    "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+    "--docs",
+    "128",
+    "--batch-size",
+    "16",
+    "--repeats",
+    "5"
+  ],
+  "binaries": {
+    "a": "8aed77c769988588fdef0ceceb4780ae44f5819a927cfbbc4dae36e4827e1180",
+    "b": "90990653afe397bee78294bbd321c30ecb416906e5cfc5c7819e9510e5a4080f"
+  },
+  "pairs": [
+    {
+      "a": {
+        "wall_ms": 145.890446
+      },
+      "b": {
+        "wall_ms": 124.02825100000001
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 131.61946999999998
+      },
+      "a": {
+        "wall_ms": 147.482322
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 147.122449
+      },
+      "b": {
+        "wall_ms": 124.286684
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 135.398474
+      },
+      "a": {
+        "wall_ms": 150.577628
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 148.334575
+      },
+      "b": {
+        "wall_ms": 130.356189
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 128.937988
+      },
+      "a": {
+        "wall_ms": 142.881482
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 150.26531300000002
+      },
+      "b": {
+        "wall_ms": 123.59934799999999
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 132.086132
+      },
+      "a": {
+        "wall_ms": 151.49369
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 148.10974499999998
+      },
+      "b": {
+        "wall_ms": 129.562625
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 128.417154
+      },
+      "a": {
+        "wall_ms": 150.800835
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 152.257358
+      },
+      "b": {
+        "wall_ms": 129.295075
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 144.87077000000002
+      },
+      "a": {
+        "wall_ms": 158.708025
+      }
+    }
+  ],
+  "runtime": {
+    "device": "Cuda { gpu_id: 0 }",
+    "dtype": "bf16",
+    "batch_size": 16,
+    "parallel_batches": false,
+    "uniform": false,
+    "checked_samples": 5,
+    "docs": 128,
+    "total_valid_tokens": 17205,
+    "repeats": 5
+  },
+  "dump_sha256": "4a7e7cc903d299d9771216f7c1f394fe1bb05dd26f6c80de63783e7a53cecf7e",
+  "summary": {
+    "wall_ms": {
+      "a": 149.299944,
+      "b": 129.42885,
+      "median_speedup": 1.1450414283889092,
+      "wins": 12
+    }
+  }
+}

@@ -288,6 +288,7 @@ Refer to:
 - [Library usage (`docbert-core`)](./docs/library-usage.md)
 - [Dependency reference](./docs/dependencies.md)
 - [CUDA audit and reproducible baselines](./docs/cuda-audit.md)
+- [Strata model review and measured CUDA changes](./docs/strata.md)
 - [MCP reference](./docs/mcp.md)
 
 ## License
