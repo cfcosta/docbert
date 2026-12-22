@@ -26,7 +26,7 @@
 //! embedding at 2 bits, this is 32 bytes per token (vs. 128 bytes
 //! unpacked), matching the paper's §4.5 packed-index layout.
 
-use candle_core::Tensor;
+use candle_core::{Device, Tensor};
 
 use crate::{
     PlaidError,
@@ -336,19 +336,10 @@ impl ResidualCodec {
         })
     }
 
-    /// Encode every token in a flat `n × dim` buffer in one batched
-    /// pass, returning the per-token centroid id and a flat `n × dim`
-    /// code buffer.
-    ///
-    /// The expensive step — the nearest-centroid lookup — runs as a
-    /// single matmul through [`crate::kmeans::assign_points`], which
-    /// uses candle's GEMM (CPU or CUDA depending on build). The
-    /// residual + bucket loop stays scalar because per-element
-    /// `searchsorted` would otherwise require either a 3-D broadcast
-    /// against the cutoffs table or a per-cutoff kernel launch — both
-    /// less efficient than a tight Rust loop over the small cutoffs
-    /// vector. Returning the codes flat avoids `n` `Vec<u8>`
-    /// allocations; callers split into per-token slices as needed.
+    /// Encode flat rows, returning one centroid ID and
+    /// [`Self::packed_bytes`] bytes per token in input order.
+    /// Each tile uses the same tensor assignment and residual
+    /// quantization as [`Self::batch_encode_tokens_on_tensor`].
     ///
     /// # Errors
     ///
@@ -420,120 +411,10 @@ impl ResidualCodec {
 
         crate::error::check_finite(tokens, "tokens")?;
         let device = default_device();
-        let k = self.num_centroids();
-        let packed_per_token = self.packed_bytes();
-        let codes_per_byte = 8 / self.nbits as usize;
-
-        // Codec state uploads hoisted above the tile loop — every tile
-        // reuses the same `[k, dim]` centroids, cutoffs, and shift
-        // weights, so re-uploading per tile would dominate the runtime
-        // when chunk_rows is small (e.g. at LateOn scale with dim=1536
-        // and a 128 MiB tile budget, we touch ~310 tiles per pool).
-        let centroids_dev =
-            Tensor::from_slice(&self.centroids, (k, self.dim), device)?;
-        let cutoffs_dev = Tensor::from_slice(
-            &self.bucket_cutoffs,
-            (self.bucket_cutoffs.len(),),
-            device,
-        )?;
-        let shift_weights: Vec<u32> = (0..codes_per_byte)
-            .map(|slot| 1u32 << (slot as u32 * self.nbits))
-            .collect();
-        let shifts_dev =
-            Tensor::from_slice(&shift_weights, (1, 1, codes_per_byte), device)?;
-
-        let mut centroid_ids: Vec<u32> = Vec::with_capacity(n);
-        let mut packed_codes: Vec<u8> =
-            Vec::with_capacity(n * packed_per_token);
-
-        // Walk the host slice in `chunk_rows`-sized tiles. Each tile
-        // uploads only its own `[len, dim] f32` block, passes through
-        // the full GPU pipeline (assign → residual → bucketize →
-        // pack), drains centroid ids and packed bytes back to the
-        // host accumulators, and drops. Device peak is `centroids +
-        // cutoffs + shifts + one live tile` — bounded in `chunk_rows`,
-        // independent of corpus size or dim.
-        let mut start = 0usize;
-        while start < n {
-            let len = chunk_rows.min(n - start);
+        self.encode_tiles(n, chunk_rows, device, |start, len| {
             let slice = &tokens[start * self.dim..(start + len) * self.dim];
-            let tile_tensor =
-                Tensor::from_slice(slice, (len, self.dim), device)?;
-            let (tile_cids, tile_codes) = self
-                .encode_chunk_on_tensor_with_state(
-                    &tile_tensor,
-                    len,
-                    &centroids_dev,
-                    &cutoffs_dev,
-                    &shifts_dev,
-                    codes_per_byte,
-                    packed_per_token,
-                )?;
-            centroid_ids.extend(tile_cids);
-            packed_codes.extend(tile_codes);
-            start += len;
-        }
-        Ok((centroid_ids, packed_codes))
-    }
-
-    /// Private per-tile pipeline used by
-    /// [`batch_encode_tokens_with_chunk_rows`] and
-    /// [`batch_encode_tokens_on_tensor`]. Takes pre-uploaded codec
-    /// state (centroids, cutoffs, shift weights) so repeated calls in
-    /// the outer tile loop don't re-upload them.
-    #[allow(clippy::too_many_arguments)]
-    fn encode_chunk_on_tensor_with_state(
-        &self,
-        tile: &Tensor,
-        len: usize,
-        centroids_dev: &Tensor,
-        cutoffs_dev: &Tensor,
-        shifts_dev: &Tensor,
-        codes_per_byte: usize,
-        packed_per_token: usize,
-    ) -> Result<(Vec<u32>, Vec<u8>)> {
-        let device = tile.device();
-
-        // Assign → gather per-token centroids → residuals.
-        let assign_chunk = assign_as_tensor(tile, centroids_dev)?;
-        let retrieved = centroids_dev.index_select(&assign_chunk, 0)?;
-        let residuals = tile.sub(&retrieved)?;
-
-        // DocBERT chooses the first sample of the upper slice as the
-        // cutoff. Match bucket_for_value, including equality. fast-plaid
-        // uses a different quantizer and torch.bucketize(right=False).
-        let mut buckets =
-            Tensor::zeros((len, self.dim), candle_core::DType::U32, device)?;
-        for i in 0..self.bucket_cutoffs.len() {
-            let cutoff = cutoffs_dev.narrow(0, i, 1)?;
-            let hit = residuals
-                .broadcast_ge(&cutoff)?
-                .to_dtype(candle_core::DType::U32)?;
-            buckets = buckets.add(&hit)?;
-        }
-
-        // Pack `codes_per_byte` consecutive bucket indices per byte.
-        // Pad to `packed_per_token * codes_per_byte` when dim isn't a
-        // clean multiple — zero-padded slots contribute nothing.
-        let padded_dim = packed_per_token * codes_per_byte;
-        let buckets_padded = if padded_dim == self.dim {
-            buckets
-        } else {
-            let pad_len = padded_dim - self.dim;
-            let pad =
-                Tensor::zeros((len, pad_len), candle_core::DType::U32, device)?;
-            Tensor::cat(&[&buckets, &pad], 1)?
-        };
-        let packed_u32 = buckets_padded
-            .reshape((len, packed_per_token, codes_per_byte))?
-            .broadcast_mul(shifts_dev)?
-            .sum(2)?;
-        let packed_u8 = packed_u32.to_dtype(candle_core::DType::U8)?;
-
-        Ok((
-            assign_chunk.to_vec1::<u32>()?,
-            packed_u8.flatten_all()?.to_vec1::<u8>()?,
-        ))
+            Tensor::from_slice(slice, (len, self.dim), device)
+        })
     }
 
     /// Same as [`batch_encode_tokens`] but reuses a pre-uploaded tokens
@@ -580,13 +461,32 @@ impl ResidualCodec {
             )));
         }
         crate::error::check_finite(tokens, "tokens")?;
-        let device = tokens_tensor.device();
+        self.encode_tiles(
+            n,
+            encode_chunk_rows(self.dim),
+            tokens_tensor.device(),
+            |start, len| tokens_tensor.narrow(0, start, len),
+        )
+    }
+
+    /// Upload the trained state once. Both entry points use the same
+    /// tile loop, including the last partial tile and host transfers.
+    fn encode_tiles(
+        &self,
+        n: usize,
+        chunk_rows: usize,
+        device: &Device,
+        mut load: impl FnMut(usize, usize) -> candle_core::Result<Tensor>,
+    ) -> Result<(Vec<u32>, Vec<u8>)> {
         let k = self.num_centroids();
         let packed_per_token = self.packed_bytes();
         let codes_per_byte = 8 / self.nbits as usize;
 
-        // Codec state uploads hoisted above the tile loop, same as the
-        // host-side [`batch_encode_tokens_with_chunk_rows`] path.
+        // Codec state uploads hoisted above the tile loop — every tile
+        // reuses the same `[k, dim]` centroids, cutoffs, and shift
+        // weights, so re-uploading per tile would dominate the runtime
+        // when chunk_rows is small (e.g. at LateOn scale with dim=1536
+        // and a 128 MiB tile budget, we touch ~310 tiles per pool).
         let centroids_dev =
             Tensor::from_slice(&self.centroids, (k, self.dim), device)?;
         let cutoffs_dev = Tensor::from_slice(
@@ -604,30 +504,68 @@ impl ResidualCodec {
         let mut packed_codes: Vec<u8> =
             Vec::with_capacity(n * packed_per_token);
 
-        // Chunk over `narrow` views of the pre-uploaded tensor so the
-        // transient residual / buckets / packed tensors stay within
-        // the chunk budget regardless of the full tensor's size.
-        let chunk_rows = encode_chunk_rows(self.dim).min(n).max(1);
-        let mut start = 0usize;
-        while start < n {
+        for start in (0..n).step_by(chunk_rows) {
             let len = chunk_rows.min(n - start);
-            let tile = tokens_tensor.narrow(0, start, len)?;
-            let (tile_cids, tile_codes) = self
-                .encode_chunk_on_tensor_with_state(
-                    &tile,
-                    len,
-                    &centroids_dev,
-                    &cutoffs_dev,
-                    &shifts_dev,
-                    codes_per_byte,
-                    packed_per_token,
-                )?;
-            centroid_ids.extend(tile_cids);
-            packed_codes.extend(tile_codes);
-            start += len;
+            let tile = load(start, len)?;
+            let assignments = assign_as_tensor(&tile, &centroids_dev)?;
+            let packed = self.pack_with_candle(
+                &tile,
+                &assignments,
+                &centroids_dev,
+                &cutoffs_dev,
+                &shifts_dev,
+            )?;
+            centroid_ids.extend(assignments.to_vec1::<u32>()?);
+            packed_codes.extend(packed.flatten_all()?.to_vec1::<u8>()?);
+        }
+        Ok((centroid_ids, packed_codes))
+    }
+
+    fn pack_with_candle(
+        &self,
+        tile: &Tensor,
+        assignments: &Tensor,
+        centroids: &Tensor,
+        cutoffs: &Tensor,
+        shifts: &Tensor,
+    ) -> Result<Tensor> {
+        let device = tile.device();
+        let len = tile.dim(0)?;
+        let packed_per_token = self.packed_bytes();
+        let codes_per_byte = 8 / self.nbits as usize;
+        let retrieved = centroids.index_select(assignments, 0)?;
+        let residuals = tile.sub(&retrieved)?;
+
+        // DocBERT chooses the first sample of the upper slice as the
+        // cutoff. Match bucket_for_value, including equality. fast-plaid
+        // uses a different quantizer and torch.bucketize(right=False).
+        let mut buckets =
+            Tensor::zeros((len, self.dim), candle_core::DType::U32, device)?;
+        for i in 0..self.bucket_cutoffs.len() {
+            let cutoff = cutoffs.narrow(0, i, 1)?;
+            let hit = residuals
+                .broadcast_ge(&cutoff)?
+                .to_dtype(candle_core::DType::U32)?;
+            buckets = buckets.add(&hit)?;
         }
 
-        Ok((centroid_ids, packed_codes))
+        // Pack `codes_per_byte` consecutive bucket indices per byte.
+        // Pad to `packed_per_token * codes_per_byte` when dim isn't a
+        // clean multiple — zero-padded slots contribute nothing.
+        let padded_dim = packed_per_token * codes_per_byte;
+        let buckets_padded = if padded_dim == self.dim {
+            buckets
+        } else {
+            let pad_len = padded_dim - self.dim;
+            let pad =
+                Tensor::zeros((len, pad_len), candle_core::DType::U32, device)?;
+            Tensor::cat(&[&buckets, &pad], 1)?
+        };
+        let packed_u32 = buckets_padded
+            .reshape((len, packed_per_token, codes_per_byte))?
+            .broadcast_mul(shifts)?
+            .sum(2)?;
+        Ok(packed_u32.to_dtype(candle_core::DType::U8)?)
     }
 
     /// Reconstruct an approximate token embedding from its codes.
