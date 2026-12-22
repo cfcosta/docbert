@@ -106,11 +106,14 @@ impl CustomOp1 for GeGlu {
 
 pub(crate) fn apply_geglu(input: &Tensor) -> Result<Tensor> {
     let width = input.dim(D::Minus1)?;
+    if width == 0 || !width.is_multiple_of(2) {
+        candle_core::bail!(
+            "GeGLU needs two equal nonempty halves, got width {width}"
+        )
+    }
     if input.device().is_cuda()
         && input.dtype() == DType::BF16
         && input.is_contiguous()
-        && width > 0
-        && width.is_multiple_of(2)
         && input.elem_count() > 0
         && input.elem_count() <= u32::MAX as usize
     {
@@ -126,6 +129,15 @@ mod tests {
     use candle_core::{Device, Storage};
 
     use super::*;
+
+    #[test]
+    fn rejects_missing_or_unequal_halves_before_chunking() -> Result<()> {
+        for width in [0, 1, 3, 7] {
+            let input = Tensor::zeros((2, width), DType::F32, &Device::Cpu)?;
+            assert!(apply_geglu(&input).is_err(), "width {width}");
+        }
+        Ok(())
+    }
 
     fn build_input(
         activations: &[u16],
