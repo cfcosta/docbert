@@ -11,8 +11,8 @@ from zipfile import ZipFile
 SHA256 = "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165"
 
 
-def cases(archive, tokenizer, config):
-    """Pair each BEIR test query with every document, without candidate pruning."""
+def read_archive(archive):
+    """Read the pinned corpus, original query strings and positive test judgments."""
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
             raise ValueError("unexpected BEIR SciFact archive")
@@ -32,6 +32,13 @@ def cases(archive, tokenizer, config):
             }
     if len(judgments) != 300 or len(corpus) != 5183:
         raise ValueError("incomplete SciFact test set")
+
+    return corpus, queries, judgments
+
+
+def cases(archive, tokenizer, config):
+    """Pair each BEIR test query with every document, without candidate pruning."""
+    corpus, queries, judgments = read_archive(archive)
 
     # Sorting puts short examples together. A long companion document
     # would hide attention errors that depend on the width of the batch.
