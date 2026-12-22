@@ -802,6 +802,17 @@ impl Module for ModernBertDecoder {
     }
 }
 
+// A fully masked row can occur for a padded query outside the last
+// key's local window. Match the eager model's finite masked_fill value
+// so the row still has a well-defined softmax.
+fn mask_value(dtype: DType) -> f32 {
+    match dtype {
+        DType::F16 => -65504.0,
+        DType::BF16 => f32::from_bits(0xff7f_0000),
+        _ => f32::MIN,
+    }
+}
+
 // Global attention mask calculated from padded token inputs
 fn prepare_4d_attention_mask(
     mask: &Tensor,
@@ -820,21 +831,15 @@ fn prepare_4d_attention_mask(
 
     let inverted_mask = (1.0 - expanded_mask)?;
 
-    // The additive mask must stay FINITE in the target dtype. Padding
-    // rows in sliding-window layers can have every in-window column
-    // masked, and an all–minus-infinity row softmaxes to NaN, which then
-    // contaminates the whole batch through K/V in the next layer. With a
-    // large-but-finite value those rows degrade to uniform attention over
-    // masked columns instead — harmless, their outputs are discarded —
-    // while exp(min - rowmax) still underflows to exactly 0 in valid
-    // rows. f32::MIN overflows to -inf when cast to F16/BF16, so those
-    // dtypes need their own constants.
-    let min_value = match dtype {
-        DType::F16 => -65504.0,
-        DType::BF16 => -1e38,
-        _ => f32::MIN as f64,
-    };
-    (inverted_mask * min_value)?.to_dtype(dtype)
+    (inverted_mask * f64::from(mask_value(dtype)))?.to_dtype(dtype)
+}
+
+/// The greatest distance between any two positions is width - 1.
+/// A radius of 64 covers a whole sequence only through width 65.
+#[cfg(any(feature = "cuda", test))]
+fn flash_window(width: usize, local_attention: usize) -> Option<usize> {
+    let radius = local_attention / 2;
+    (width > radius + 1).then_some(radius)
 }
 
 #[cfg(feature = "cuda")]
@@ -919,20 +924,21 @@ fn unpack_varlen_bsd(
 fn get_local_attention_mask(
     seq_len: usize,
     max_distance: usize,
+    dtype: DType,
     device: &Device,
 ) -> Result<Tensor> {
     let mask: Vec<_> = (0..seq_len)
         .flat_map(|i| {
             (0..seq_len).map(move |j| {
-                if (j as i32 - i as i32).abs() > max_distance as i32 {
-                    f32::NEG_INFINITY
+                if j.abs_diff(i) > max_distance {
+                    mask_value(dtype)
                 } else {
                     0.
                 }
             })
         })
         .collect();
-    Tensor::from_slice(&mask, (seq_len, seq_len), device)
+    Tensor::from_slice(&mask, (seq_len, seq_len), device)?.to_dtype(dtype)
 }
 
 // ModernBERT backbone
@@ -1018,12 +1024,13 @@ impl ModernBert {
                 get_local_attention_mask(
                     seq_len,
                     self.local_attention_size / 2,
+                    attention_dtype,
                     xs.device(),
-                )?
-                .to_dtype(attention_dtype)
+                )
             })?;
+        // Combining two finite minima by addition can overflow to -inf.
         let combined_local_attention_mask =
-            global_attention_mask.broadcast_add(&local_attention_mask)?;
+            global_attention_mask.broadcast_minimum(&local_attention_mask)?;
         for layer in self.layers.iter() {
             let attention_mask = if layer.uses_local_attention {
                 &combined_local_attention_mask
@@ -1039,16 +1046,10 @@ impl ModernBert {
     #[cfg(feature = "cuda")]
     pub fn forward_unmasked(&self, xs: &Tensor) -> Result<Tensor> {
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
-        let local_window = self.local_attention_size / 2;
-        let full_attention_threshold = local_window * 2 + 1;
+        let window = flash_window(xs.dim(1)?, self.local_attention_size);
         for layer in self.layers.iter() {
-            let effective_window = if layer.uses_local_attention
-                && xs.dim(1)? > full_attention_threshold
-            {
-                Some(local_window)
-            } else {
-                None
-            };
+            let effective_window =
+                window.filter(|_| layer.uses_local_attention);
             xs = layer.forward_unmasked(&xs, effective_window)?;
         }
         let xs = xs.apply(&self.final_norm)?;
@@ -1077,19 +1078,13 @@ impl ModernBert {
             cumulative_seqlens(valid_lens, xs.device())?;
         let positions =
             self.cached_packed_positions(valid_lens, xs.device())?;
-        let local_window = self.local_attention_size / 2;
-        let full_attention_threshold = local_window * 2 + 1;
+        let window = flash_window(max_seq_len, self.local_attention_size);
         let mut packed_xs =
             pack_varlen_bsd(&xs, valid_lens)?.apply(&self.norm)?;
         let mut pending = None;
         for layer in self.layers.iter() {
-            let effective_window = if layer.uses_local_attention
-                && max_seq_len > full_attention_threshold
-            {
-                Some(local_window)
-            } else {
-                None
-            };
+            let effective_window =
+                window.filter(|_| layer.uses_local_attention);
             let (residual, mlp_out) = layer.forward_varlen_packed_input(
                 &packed_xs,
                 pending.as_ref(),
@@ -1146,20 +1141,20 @@ impl ModernBert {
         valid_lens: &[usize],
     ) -> Result<Tensor> {
         let (batch, seq_len) = xs.dims2()?;
-        let local_window = self.local_attention_size / 2;
-        let full_attention_threshold = local_window * 2 + 1;
+        let window = flash_window(seq_len, self.local_attention_size);
         // Flash varlen aligns sliding windows to the bottom-right
         // diagonal when a sequence's key prefix is shorter than its
         // query rows, which diverges from ModernBERT's centered band.
-        // No known ColBERT config pads queries past the threshold, so
-        // refuse rather than silently mis-attend.
-        if seq_len > full_attention_threshold
-            && valid_lens.iter().any(|&len| len < seq_len)
-        {
-            candle_core::bail!(
-                "queries longer than {full_attention_threshold} tokens \
-                 with expansion padding must use the masked path"
-            );
+        // Use the eager key mask to preserve all expansion outputs.
+        if window.is_some() && valid_lens.iter().any(|&len| len < seq_len) {
+            let mask: Vec<_> = valid_lens
+                .iter()
+                .flat_map(|&len| {
+                    (0..seq_len).map(move |col| u32::from(col < len))
+                })
+                .collect();
+            let mask = Tensor::from_vec(mask, (batch, seq_len), xs.device())?;
+            return self.forward(xs, &mask);
         }
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let uniform_q = vec![seq_len; batch];
@@ -1168,13 +1163,8 @@ impl ModernBert {
             cumulative_seqlens(valid_lens, xs.device())?;
         let mut pending = None;
         for layer in self.layers.iter() {
-            let effective_window = if layer.uses_local_attention
-                && seq_len > full_attention_threshold
-            {
-                Some(local_window)
-            } else {
-                None
-            };
+            let effective_window =
+                window.filter(|_| layer.uses_local_attention);
             let (residual, mlp_out) = layer.forward_query_varlen(
                 &xs,
                 pending.as_ref(),
@@ -1304,6 +1294,60 @@ impl ModernBertForSequenceClassification {
     }
 }
 
+#[cfg(test)]
+mod attention_mask_tests {
+    use super::*;
+
+    #[test]
+    fn flash_window_covers_exactly_the_eager_band() -> Result<()> {
+        for size in [0, 1, 2, 16, 127, 128, 129] {
+            let radius = size / 2;
+            for width in [1, radius + 1, radius + 2, size + 1, size + 2] {
+                let eager = get_local_attention_mask(
+                    width,
+                    radius,
+                    DType::F32,
+                    &Device::Cpu,
+                )?
+                .to_vec2::<f32>()?;
+                let window = flash_window(width, size).unwrap_or(usize::MAX);
+                for (i, row) in eager.iter().enumerate() {
+                    for (j, value) in row.iter().enumerate() {
+                        assert_eq!(*value == 0., i.abs_diff(j) <= window);
+                    }
+                }
+            }
+        }
+        assert_eq!(flash_window(65, 128), None);
+        assert_eq!(flash_window(66, 128), Some(64));
+        Ok(())
+    }
+
+    #[test]
+    fn fully_masked_query_rows_use_one_finite_minimum() -> Result<()> {
+        let device = &Device::Cpu;
+        let mask = Tensor::new(&[[1u32, 0, 0, 0]], device)?;
+        for dtype in [DType::F32, DType::BF16, DType::F16] {
+            let keys = prepare_4d_attention_mask(&mask, dtype, None)?;
+            let local = get_local_attention_mask(4, 1, dtype, device)?;
+            let combined =
+                keys.broadcast_minimum(&local)?.to_dtype(DType::F32)?;
+            let rows = combined.i((0, 0))?.to_vec2::<f32>()?;
+            let min = mask_value(dtype);
+            assert!(min.is_finite());
+            assert_eq!(rows[0], [0., min, min, min]);
+            assert_eq!(rows[1], [0., min, min, min]);
+            assert_eq!(rows[2], [min; 4]);
+            assert_eq!(rows[3], [min; 4]);
+            let probabilities =
+                softmax_last_dim(&combined)?.i((0, 0))?.to_vec2::<f32>()?;
+            assert_eq!(probabilities[0], [1., 0., 0., 0.]);
+            assert_eq!(probabilities[3], [0.25; 4]);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(all(test, feature = "cuda"))]
 mod residual_norm_tests {
     use super::*;
@@ -1345,7 +1389,7 @@ mod residual_norm_tests {
                 None => xs.clone(),
             };
             let window = (layer.uses_local_attention
-                && max_seq_len > model.local_attention_size + 1)
+                && max_seq_len - 1 > model.local_attention_size / 2)
                 .then_some(model.local_attention_size / 2);
             let attention = layer.attn.forward_varlen_fully_packed(
                 &normalized,
@@ -1380,7 +1424,7 @@ mod residual_norm_tests {
                 None => xs.clone(),
             };
             let window = (layer.uses_local_attention
-                && seq_len > model.local_attention_size + 1)
+                && seq_len - 1 > model.local_attention_size / 2)
                 .then_some(model.local_attention_size / 2);
             let attention = layer.attn.forward_query_varlen(
                 &normalized,
@@ -1413,6 +1457,7 @@ mod residual_norm_tests {
         assert!(model.layers[0].attn_norm.is_none());
         for (seq_len, valid_lens, is_query) in [
             (145, vec![145, 37, 1], false),
+            (96, vec![96, 66, 65], false),
             (7, vec![1, 7, 3], false),
             (32, vec![5, 17, 31], true),
             (32, vec![7], true),
