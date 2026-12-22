@@ -7,7 +7,7 @@ use crate::{
     config_db::ConfigDb,
     data_dir::DataDir,
     doc_id::{format_document_ref, strip_document_ref_prefix},
-    error::{Error, Result},
+    error::Result,
     incremental::DocumentMetadata,
     ingestion,
     model_manager::ModelManager,
@@ -168,7 +168,7 @@ pub struct FinalResult {
 /// 2. **Semantic leg** — the prebuilt PLAID index at
 ///    [`DataDir::plaid_index`] is queried with the encoded query tokens
 ///    to produce up to [`RRF_CANDIDATE_LIMIT`] candidates. If no PLAID
-///    index is present, the call fails with [`Error::PlaidIndexMissing`]
+///    index is present, the call fails with [`crate::error::Error::PlaidIndexMissing`]
 ///    so the caller can surface a clear "run `docbert sync`" message.
 /// 3. **RRF fusion** — ranks from both lists are combined as
 ///    `sum(1 / (k + rank))` with `k = `[`RRF_K`].
@@ -380,16 +380,14 @@ fn run_semantic_leg(
 ) -> Result<(HashMap<u64, DocumentMetadata>, Vec<RankedDocument>)> {
     // Require a prebuilt PLAID index. The caller surfaces the error as
     // an actionable "run `docbert sync`" message.
-    let plaid_index =
-        plaid::load_index_cached(data_dir)?.ok_or(Error::PlaidIndexMissing)?;
+    let plaid_index = plaid::for_search(data_dir)?;
 
     let query_embedding = model.encode_query(query)?;
 
     // Oversample PLAID so a collection filter + chunk-family collapse
     // don't starve the fused result set of candidates.
     let oversample = limit.saturating_mul(8).max(limit).max(64);
-    let raw_results =
-        plaid::search(&plaid_index, &query_embedding, oversample)?;
+    let raw_results = plaid_index.search(&query_embedding, oversample)?;
 
     let (metadata, mut ranked) = collapse_chunks_to_documents(
         config_db,
@@ -558,7 +556,7 @@ fn semantic_final_results_from_ranked(
 ///
 /// Unlike [`run`], this skips BM25 entirely and returns
 /// results purely from the PLAID index. If the index has not been built
-/// yet, the call fails with [`Error::PlaidIndexMissing`]; the caller
+/// yet, the call fails with [`crate::error::Error::PlaidIndexMissing`]; the caller
 /// should surface this as a clear "run `docbert sync`" message.
 ///
 /// The ColBERT model is loaded on first use.
@@ -568,14 +566,12 @@ pub fn semantic(
     data_dir: &DataDir,
     model: &mut ModelManager,
 ) -> Result<Vec<FinalResult>> {
-    let plaid_index =
-        plaid::load_index_cached(data_dir)?.ok_or(Error::PlaidIndexMissing)?;
+    let plaid_index = plaid::for_search(data_dir)?;
 
     let query_embedding = model.encode_query(&args.query)?;
 
     let oversample = args.count.saturating_mul(8).max(args.count).max(64);
-    let raw_results =
-        plaid::search(&plaid_index, &query_embedding, oversample)?;
+    let raw_results = plaid_index.search(&query_embedding, oversample)?;
 
     let (metadata, mut ranked) = collapse_chunks_to_documents(
         config_db,
@@ -1655,7 +1651,7 @@ mod tests {
         let err =
             semantic(&args, &config_db, &data_dir, &mut model).unwrap_err();
 
-        assert!(matches!(err, Error::PlaidIndexMissing));
+        assert!(matches!(err, crate::error::Error::PlaidIndexMissing));
         assert!(err.to_string().contains("docbert sync"));
     }
 

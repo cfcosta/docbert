@@ -5,7 +5,7 @@
 //! types (`EmbeddingDb`, `DataDir`, candle tensors) and `docbert-plaid`'s
 //! algorithm-facing types (`DocumentTokens`, `Index`, flat `&[f32]`).
 //! The actual PLAID machinery (k-means, residual codec, IVF, search) all
-//! lives in `docbert-plaid`; nothing in this file is clever.
+//! lives in `docbert-plaid`. This module manages the search snapshot.
 //!
 //! Lifecycle:
 //!
@@ -19,6 +19,8 @@
 //!
 //! MCP semantic and hybrid search share the last deserialized index.
 //! Publishing a new file invalidates the snapshot on the next load.
+
+mod policy;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -34,6 +36,7 @@ use docbert_plaid::{
     search::{self as plaid_search, SearchParams},
     update::{self as plaid_update, IndexUpdate},
 };
+use policy::SearchPolicy;
 
 use crate::{
     data_dir::DataDir,
@@ -337,9 +340,11 @@ impl IndexVersion {
     }
 }
 
-struct CachedIndex {
+pub(crate) struct CachedIndex {
     version: IndexVersion,
     index: Arc<PlaidIndex>,
+    #[cfg(feature = "cuda")]
+    resident: Mutex<Option<Arc<plaid_search::ResidentIndex>>>,
 }
 
 type IndexCache = Mutex<Option<Arc<CachedIndex>>>;
@@ -394,12 +399,100 @@ fn cached_index(
     let entry = Arc::new(CachedIndex {
         version,
         index: Arc::new(persistence::load_from_file(file)?),
+        #[cfg(feature = "cuda")]
+        resident: Mutex::new(None),
     });
     *guard = Some(Arc::clone(&entry));
     Ok(Some(entry))
 }
 
-/// Release CUDA's async memory pool back to the driver.
+/// Obtain a single version for the lifetime of a semantic or hybrid query.
+pub(crate) fn for_search(data_dir: &DataDir) -> Result<Arc<CachedIndex>> {
+    cached_index(data_dir, plaid_index_cache())?.ok_or(Error::PlaidIndexMissing)
+}
+
+impl CachedIndex {
+    pub(crate) fn search(
+        &self,
+        query: &Tensor,
+        top_k: usize,
+    ) -> Result<Vec<PlaidResult>> {
+        self.search_with(query, top_k, SearchPolicy::from_env()?)
+    }
+
+    fn search_with(
+        &self,
+        query: &Tensor,
+        top_k: usize,
+        policy: SearchPolicy,
+    ) -> Result<Vec<PlaidResult>> {
+        let flat = flatten_query(&self.index, query)?;
+        let plan = policy.plan(
+            self.index.num_tokens(),
+            self.index.params.dim,
+            self.index.num_documents(),
+            docbert_plaid::device::default_device().is_cuda(),
+        );
+        #[cfg(feature = "cuda")]
+        if let Some(bytes) = plan.cache_bytes
+            && let Some(snapshot) = self.snapshot(bytes, policy.budget)?
+        {
+            tracing::debug!("PLAID exhaustive search with resident rows");
+            return Ok(convert_results(snapshot.search(&flat, top_k)?));
+        }
+        let params = if plan.exhaustive {
+            tracing::debug!("PLAID exhaustive search with streamed rows");
+            SearchParams::exhaustive(top_k)
+        } else {
+            tracing::debug!("PLAID shortlist search");
+            SearchParams::paper_defaults(top_k)
+        };
+        Ok(convert_results(plaid_search::search(
+            &self.index,
+            &flat,
+            params,
+        )?))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn snapshot(
+        &self,
+        bytes: usize,
+        budget: usize,
+    ) -> Result<Option<Arc<plaid_search::ResidentIndex>>> {
+        // Serialize preparation only. Once built, all callers share the
+        // immutable snapshot without holding either cache lock.
+        let mut entry =
+            self.resident.lock().expect("plaid snapshot cache poisoned");
+        if let Some(cached) = &*entry {
+            return Ok(Some(Arc::clone(cached)));
+        }
+        // Allow scratch for a 64 MiB decode chunk, GEMM and query
+        // encoding. Low headroom must never change which rows we score.
+        const HEADROOM: usize = 256 << 20;
+        if !docbert_plaid::device::device_memory_info()
+            .is_some_and(|(free, _)| free.saturating_sub(bytes) >= HEADROOM)
+        {
+            tracing::debug!(bytes, "PLAID streaming rows on a busy device");
+            return Ok(None);
+        }
+        let Some(resident) =
+            plaid_search::ResidentIndex::try_new(&self.index, budget)?
+        else {
+            return Ok(None);
+        };
+        tracing::debug!(
+            bytes = resident.storage_bytes(),
+            "PLAID prepared CUDA snapshot"
+        );
+        let resident = Arc::new(resident);
+        *entry = Some(Arc::clone(&resident));
+        Ok(Some(resident))
+    }
+}
+
+/// Evict the cached CUDA search snapshot and release CUDA's async
+/// memory pool back to the driver.
 ///
 /// Thin re-export of [`docbert_plaid::device::release_cached_device_memory`]
 /// so downstream callers (notably the CLI's `rebuild`/`sync` commands)
@@ -412,6 +505,12 @@ fn cached_index(
 /// Returns the underlying candle error as [`Error::Config`] so callers
 /// don't have to know about candle.
 pub fn release_cached_device_memory() -> Result<()> {
+    #[cfg(feature = "cuda")]
+    {
+        *plaid_index_cache()
+            .lock()
+            .expect("plaid index cache poisoned") = None;
+    }
     docbert_plaid::device::release_cached_device_memory().map_err(|e| {
         Error::Config(format!("failed to release CUDA memory pool: {e}"))
     })
@@ -430,6 +529,17 @@ pub fn search(
     query_embedding: &Tensor,
     top_k: usize,
 ) -> Result<Vec<PlaidResult>> {
+    let query = flatten_query(index, query_embedding)?;
+    let params = SearchParams::paper_defaults(top_k);
+    Ok(convert_results(plaid_search::search(
+        index, &query, params,
+    )?))
+}
+
+fn flatten_query(
+    index: &PlaidIndex,
+    query_embedding: &Tensor,
+) -> Result<Vec<f32>> {
     let (query_tokens, query_dim) = query_embedding.dims2()?;
     if query_dim != index.params.dim {
         return Err(Error::Config(format!(
@@ -444,15 +554,16 @@ pub fn search(
         .to_vec1::<f32>()?;
     debug_assert_eq!(query_flat.len(), query_tokens * query_dim);
 
-    let params = SearchParams::paper_defaults(top_k);
-    let out = plaid_search::search(index, &query_flat, params)?;
-    Ok(out
-        .into_iter()
+    Ok(query_flat)
+}
+
+fn convert_results(out: Vec<plaid_search::SearchResult>) -> Vec<PlaidResult> {
+    out.into_iter()
         .map(|r| PlaidResult {
             doc_id: r.doc_id,
             score: r.score,
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -628,6 +739,106 @@ mod tests {
         assert!(cached_index(&data_dir, &cache).unwrap().is_none());
         assert!(cache.lock().unwrap().is_none());
         assert_eq!(second.index.doc_ids[0], 404);
+    }
+
+    #[test]
+    fn explicit_modes_choose_the_requested_candidate_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let db = EmbeddingDb::open(&dir.embeddings_db()).unwrap();
+        seed_small_db(&db);
+        let index =
+            build_index_from_embedding_db(&db, small_build_params()).unwrap();
+        persistence::save(&index, &dir.plaid_index()).unwrap();
+        let entry =
+            cached_index(&dir, &IndexCache::new(None)).unwrap().unwrap();
+        // The zero query misses the paper threshold. Exhaustive search
+        // must return every document with tied zero scores.
+        let query =
+            Tensor::from_slice(&[0f32, 0.], (1, 2), &candle_core::Device::Cpu)
+                .unwrap();
+        let run = |mode, budget| {
+            entry
+                .search_with(
+                    &query,
+                    10,
+                    SearchPolicy::parse(mode, budget).unwrap(),
+                )
+                .unwrap()
+        };
+        let all = run("exhaustive", "0");
+        assert_eq!(
+            all.iter()
+                .map(|r| (r.doc_id, r.score.to_bits()))
+                .collect::<Vec<_>>(),
+            [(1, 0), (2, 0), (3, 0)]
+        );
+        assert!(run("shortlist", "512").is_empty());
+        assert!(run("auto", "0").is_empty());
+        assert_eq!(run("exhaustive", "512"), all);
+        if docbert_plaid::device::default_device().is_cuda() {
+            assert_eq!(run("auto", "512"), all);
+        } else {
+            assert!(run("auto", "512").is_empty());
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    #[test]
+    #[ignore = "requires CUDA with space for a snapshot"]
+    fn cuda_snapshot_is_shared_across_workers_and_invalidated_on_replace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        let db = EmbeddingDb::open(&dir.embeddings_db()).unwrap();
+        seed_small_db(&db);
+        let mut index =
+            build_index_from_embedding_db(&db, small_build_params()).unwrap();
+        let cache = IndexCache::new(None);
+        persistence::save(&index, &dir.plaid_index()).unwrap();
+        let first = cached_index(&dir, &cache).unwrap().unwrap();
+        // Simulate insufficient headroom without exhausting the device.
+        assert!(first.snapshot(usize::MAX, 512 << 20).unwrap().is_none());
+        let q = Tensor::from_slice(
+            &[0.4f32, 0.2],
+            (1, 2),
+            &candle_core::Device::Cpu,
+        )
+        .unwrap();
+        let policy = SearchPolicy::parse("auto", "512").unwrap();
+        let run =
+            |entry: &CachedIndex| entry.search_with(&q, 3, policy).unwrap();
+        let expected = first
+            .search_with(&q, 3, SearchPolicy::parse("exhaustive", "0").unwrap())
+            .unwrap();
+        std::thread::scope(|scope| {
+            let workers = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let entry =
+                            cached_index(&dir, &cache).unwrap().unwrap();
+                        assert_eq!(run(&entry), expected);
+                        entry.resident.lock().unwrap().as_ref().unwrap().clone()
+                    })
+                })
+                .collect::<Vec<_>>();
+            let snapshots = workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>();
+            for next in &snapshots[1..] {
+                assert!(Arc::ptr_eq(&snapshots[0], next));
+            }
+        });
+        index.doc_ids[0] = 404;
+        persistence::save(&index, &dir.plaid_index()).unwrap();
+        let second = cached_index(&dir, &cache).unwrap().unwrap();
+        assert!(second.resident.lock().unwrap().is_none());
+        assert!(run(&second).iter().any(|r| r.doc_id == 404));
+        assert_eq!(run(&first), expected);
+        let weak =
+            Arc::downgrade(first.resident.lock().unwrap().as_ref().unwrap());
+        drop(first);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

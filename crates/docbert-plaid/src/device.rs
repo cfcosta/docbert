@@ -45,8 +45,11 @@ fn select_device() -> Device {
 pub fn device_memory_info() -> Option<(usize, usize)> {
     #[cfg(feature = "cuda")]
     {
-        if let Device::Cuda(_) = default_device() {
+        if let Device::Cuda(device) = default_device() {
             use candle_core::cuda_backend::cudarc::driver::result;
+            // An MCP request can run on a different worker from the one
+            // that initialized the device. Query the correct context.
+            device.cuda_stream().context().bind_to_thread().ok()?;
             if let Ok((free, total)) = result::mem_get_info() {
                 return Some((free, total));
             }
