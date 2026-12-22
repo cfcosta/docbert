@@ -179,26 +179,30 @@ pub fn search(
             _ => None,
         };
 
-    // 1-2. Gather the union of candidate doc indices reachable via the
-    //      probed centroids. IVF postings are already deduplicated per
-    //      doc, so each centroid contributes at most one write per doc.
-    //      Centroid pruning drops probed centroids whose best per-query
-    //      score sits below the caller's threshold — skipping them
-    //      both shrinks the candidate set and saves work later in
-    //      centroid interaction.
-    let mut candidate_docs: Vec<bool> = vec![false; index.num_documents()];
-    for query_token in query_tokens.chunks_exact(dim) {
-        for centroid_id in
-            top_n_centroids(query_token, &index.codec.centroids, dim, n_probe)
-        {
-            if let Some(mask) = pruned_mask.as_ref()
-                && mask[centroid_id]
-            {
-                continue;
+    // Selecting every center needs no scoring or sorting for probes.
+    // Otherwise reuse the same rounded F32 dots as the shortlist. Mark
+    // each center once even if multiple query tokens select its list.
+    let mut selected = vec![n_probe == n_centroids; n_centroids];
+    if n_probe < n_centroids {
+        for (qi, token) in query_tokens.chunks_exact(dim).enumerate() {
+            let ids = if let Some(scores) = &qc_scores {
+                let row = &scores[qi * n_centroids..(qi + 1) * n_centroids];
+                top_indices(row.iter().copied().enumerate().collect(), n_probe)
+            } else {
+                top_n_centroids(token, &index.codec.centroids, dim, n_probe)
+            };
+            for id in ids {
+                selected[id] = true;
             }
-            for &doc_idx in index.ivf.docs_for_centroid(centroid_id) {
-                candidate_docs[doc_idx as usize] = true;
-            }
+        }
+    }
+    let mut candidate_docs = vec![false; index.num_documents()];
+    for (id, take) in selected.into_iter().enumerate() {
+        if !take || pruned_mask.as_ref().is_some_and(|mask| mask[id]) {
+            continue;
+        }
+        for &doc_idx in index.ivf.docs_for_centroid(id) {
+            candidate_docs[doc_idx as usize] = true;
         }
     }
 
@@ -224,17 +228,23 @@ pub fn search(
         let n_q = query_tokens.len() / dim;
         let n_c = index.codec.num_centroids();
 
-        // Stage 2 — cheap pruned centroid interaction. Keep top
-        // `n_stage2` candidates (the paper's `ndocs`).
-        candidate_idxs = shortlist_by_approx_score(
-            candidate_idxs,
-            index,
-            qc_scores,
-            n_q,
-            n_c,
-            pruned_mask.as_deref(),
-            n_stage2,
-        );
+        // With an empty mask the two rankings and their tie-breaks
+        // coincide. The smaller prefix can be selected directly.
+        if n_stage2 == 0
+            || pruned_mask
+                .as_ref()
+                .is_some_and(|mask| mask.contains(&true))
+        {
+            candidate_idxs = shortlist_by_approx_score(
+                candidate_idxs,
+                index,
+                qc_scores,
+                n_q,
+                n_c,
+                pruned_mask.as_deref(),
+                n_stage2,
+            );
+        }
 
         // Stage 3 — unpruned centroid interaction. Refines the Stage 2
         // survivors down to `ndocs/4`, matching the paper's empirical
@@ -319,18 +329,28 @@ pub fn top_n_centroids(
         dim,
     );
 
-    let k = centroids.len() / dim;
-    let mut scored: Vec<(usize, f32)> = centroids
+    let scores = centroids
         .chunks_exact(dim)
         .enumerate()
         .map(|(i, c)| (i, dot(point, c)))
         .collect();
-    scored.sort_by(|a, b| {
+    top_indices(scores, n)
+}
+
+// The original index is part of the comparison, including at the
+// partition boundary. Sorting just the winners retains their order.
+fn top_indices(mut scored: Vec<(usize, f32)>, n: usize) -> Vec<usize> {
+    let rank = |a: &(usize, f32), b: &(usize, f32)| {
         b.1.partial_cmp(&a.1)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
-    });
-    scored.into_iter().take(n.min(k)).map(|(i, _)| i).collect()
+    };
+    if n < scored.len() {
+        scored.select_nth_unstable_by(n, rank);
+        scored.truncate(n);
+    }
+    scored.sort_unstable_by(rank);
+    scored.into_iter().map(|(i, _)| i).collect()
 }
 
 /// Compute the row-major `[n_q, n_centroids]` matrix of query-to-centroid
@@ -374,7 +394,7 @@ fn shortlist_by_approx_score(
     if candidate_idxs.len() <= limit {
         return candidate_idxs;
     }
-    let mut approx: Vec<(usize, f32)> = candidate_idxs
+    let approx: Vec<(usize, f32)> = candidate_idxs
         .into_iter()
         .map(|doc_idx| {
             let score = approx_centroid_interaction_score(
@@ -387,13 +407,7 @@ fn shortlist_by_approx_score(
             (doc_idx, score)
         })
         .collect();
-    approx.sort_by(|a, b| {
-        b.1.partial_cmp(&a.1)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.0.cmp(&b.0))
-    });
-    approx.truncate(limit);
-    approx.into_iter().map(|(idx, _)| idx).collect()
+    top_indices(approx, limit)
 }
 
 /// For every centroid, return the max dot-product score achieved by
@@ -880,6 +894,35 @@ mod tests {
     fn normalize(v: [f32; 2]) -> [f32; 2] {
         let norm = (v[0] * v[0] + v[1] * v[1]).sqrt();
         [v[0] / norm, v[1] / norm]
+    }
+
+    #[test]
+    fn selecting_a_prefix_matches_full_sort_with_boundary_ties() {
+        for k in [1, 2, 3, 31, 32, 128, 257, 4097] {
+            let mut pairs: Vec<_> = (0..k)
+                .rev()
+                .map(|i| {
+                    (
+                        i,
+                        match i % 7 {
+                            0 => f32::NEG_INFINITY,
+                            1 => -0.,
+                            2 => 0.,
+                            _ => (i % 5) as f32 - 3.,
+                        },
+                    )
+                })
+                .collect();
+            let original = pairs.clone();
+            pairs.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0))
+            });
+            for n in [0, 1, 2, 4, k / 2, k - 1, k, k + 1] {
+                let expected: Vec<_> =
+                    pairs.iter().take(n).map(|v| v.0).collect();
+                assert_eq!(top_indices(original.clone(), n), expected);
+            }
+        }
     }
 
     #[test]
