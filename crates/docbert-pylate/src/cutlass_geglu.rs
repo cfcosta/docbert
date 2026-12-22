@@ -479,13 +479,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "requires RTX 3080 Ti CUDA; run alone"]
-    fn dual_products_match_candle() -> anyhow::Result<()> {
-        let device = Device::new_cuda(0)?;
-        print_device(&device)?;
+    fn synthetic_matrix(
+        device: &Device,
+    ) -> impl FnMut(usize, usize) -> Result<Tensor> + '_ {
         let mut seed = 917u32;
-        let mut build_tensor = |rows, columns| -> Result<Tensor> {
+        move |rows, columns| -> Result<Tensor> {
             let values: Vec<f32> = (0..rows * columns)
                 .map(|index| {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -493,9 +491,77 @@ mod tests {
                         * [0.001, 0.1, 1.0, 8.0, 60.0][index % 5]
                 })
                 .collect();
-            Tensor::from_vec(values, (rows, columns), &device)?
+            Tensor::from_vec(values, (rows, columns), device)?
                 .to_dtype(DType::BF16)
-        };
+        }
+    }
+
+    /// Check every allowed M, including the odd and unaligned tails
+    /// between the activation fixtures. Avoid expanding ~600 GB of BF16
+    /// data to F32 in this sweep. Preserve signed-zero differences.
+    #[test]
+    #[ignore = "long audit on RTX 3080 Ti, run alone"]
+    fn every_eligible_dual_gemm_row_count_matches_candle() -> Result<()> {
+        use candle_core::Storage;
+        let device = Device::new_cuda(0)?;
+        print_device(&device)?;
+        let enabled = expect_dispatch(&device)?;
+        let mut generate = synthetic_matrix(&device);
+        let weight = generate(2304, 768)?;
+        let input = generate(16384, 768)?;
+        let projection = candle_nn::Linear::new(weight.clone(), None);
+        let mut outputs = 0u64;
+        let mut failures = Vec::new();
+        let before = DISPATCH_COUNT.get();
+        for rows in 2048..=16384 {
+            let x = input.narrow(0, 0, rows)?;
+            assert_eq!(can_apply_dual_geglu(&x, &weight), enabled);
+            let expected =
+                crate::geglu_cuda::apply_geglu(&x.apply(&projection)?)?;
+            let actual = apply_dual_geglu(&x, &weight)?;
+            assert_eq!(actual.dims(), [rows, 1152]);
+            assert_eq!(expected.dims(), actual.dims());
+            let actual = actual.to_device(&Device::Cpu)?;
+            let expected = expected.to_device(&Device::Cpu)?;
+            let (a, al) = actual.storage_and_layout();
+            let (b, bl) = expected.storage_and_layout();
+            let (
+                Storage::Cpu(CpuStorage::BF16(a)),
+                Storage::Cpu(CpuStorage::BF16(b)),
+            ) = (&*a, &*b)
+            else {
+                panic!("expected BF16")
+            };
+            let len = actual.elem_count();
+            let a = &a[al.start_offset()..al.start_offset() + len];
+            let b = &b[bl.start_offset()..bl.start_offset() + len];
+            let differences = a
+                .iter()
+                .zip(b)
+                .filter(|(x, y)| x.to_bits() != y.to_bits())
+                .count();
+            if differences != 0 {
+                failures.push((rows, differences));
+            }
+            outputs += len as u64;
+            if rows % 512 == 0 {
+                eprintln!(
+                    "DUAL_SWEEP rows={rows} outputs={outputs} failed_shapes={}",
+                    failures.len()
+                );
+            }
+        }
+        assert_eq!(DISPATCH_COUNT.get() - before, 16384 - 2048 + 1);
+        assert!(failures.is_empty(), "divergent shapes {failures:?}");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires RTX 3080 Ti CUDA; run alone"]
+    fn dual_products_match_candle() -> anyhow::Result<()> {
+        let device = Device::new_cuda(0)?;
+        print_device(&device)?;
+        let mut build_tensor = synthetic_matrix(&device);
         let row_counts = [
             1, 31, 57, 129, 256, 516, 768, 1032, 1200, 1536, 2047, 2048, 2049,
             2304, 3072, 4095, 4096, 4097, 5400, 8191, 8192, 8193, 12288, 16383,
