@@ -26,6 +26,9 @@
 //! embedding at 2 bits, this is 32 bytes per token (vs. 128 bytes
 //! unpacked), matching the paper's §4.5 packed-index layout.
 
+#[cfg(feature = "cuda")]
+mod cuda;
+
 use candle_core::{Device, Tensor};
 
 use crate::{
@@ -36,15 +39,9 @@ use crate::{
     kmeans::{assign_as_tensor, nearest_centroid},
 };
 
-/// Memory budget for the per-chunk residual + bucket tensors during
-/// GPU-batched encoding.
-///
-/// Mirrors [`crate::kmeans::ASSIGN_CHUNK_BYTES`]. A chunk produces a
-/// `[chunk, dim] f32` retrieved-centroids tensor plus a `[chunk, dim]
-/// f32` residuals tensor plus a `[chunk, dim] u32` buckets tensor;
-/// at 128 MiB per block that keeps the working set comfortably under
-/// 512 MiB on top of the resident tokens tensor, leaving headroom for
-/// cuBLAS workspace and the caller's encoder model.
+/// Bound each dense F32 tile, including the reference implementation's
+/// centroid, residual and bucket matrices. CUDA gathers and packs in
+/// one pass, writing only the packed bytes after assignment.
 const ENCODE_CHUNK_BYTES: usize = 128 * 1024 * 1024;
 
 /// Pick a chunk size for batch encoding so the heaviest per-chunk
@@ -480,13 +477,6 @@ impl ResidualCodec {
     ) -> Result<(Vec<u32>, Vec<u8>)> {
         let k = self.num_centroids();
         let packed_per_token = self.packed_bytes();
-        let codes_per_byte = 8 / self.nbits as usize;
-
-        // Codec state uploads hoisted above the tile loop — every tile
-        // reuses the same `[k, dim]` centroids, cutoffs, and shift
-        // weights, so re-uploading per tile would dominate the runtime
-        // when chunk_rows is small (e.g. at LateOn scale with dim=1536
-        // and a 128 MiB tile budget, we touch ~310 tiles per pool).
         let centroids_dev =
             Tensor::from_slice(&self.centroids, (k, self.dim), device)?;
         let cutoffs_dev = Tensor::from_slice(
@@ -494,11 +484,28 @@ impl ResidualCodec {
             (self.bucket_cutoffs.len(),),
             device,
         )?;
-        let shift_weights: Vec<u32> = (0..codes_per_byte)
-            .map(|slot| 1u32 << (slot as u32 * self.nbits))
-            .collect();
-        let shifts_dev =
-            Tensor::from_slice(&shift_weights, (1, 1, codes_per_byte), device)?;
+        enum Packer {
+            #[cfg(feature = "cuda")]
+            Cuda(cuda::Pack),
+            Candle(Tensor),
+        }
+        let packer = match device {
+            #[cfg(feature = "cuda")]
+            Device::Cuda(_) => Packer::Cuda(cuda::Pack {
+                cutoffs: cutoffs_dev.clone(),
+                bits: self.nbits,
+            }),
+            _ => {
+                let slots = 8 / self.nbits as usize;
+                let shifts: Vec<u32> =
+                    (0..slots).map(|i| 1 << (i as u32 * self.nbits)).collect();
+                Packer::Candle(Tensor::from_slice(
+                    &shifts,
+                    (1, 1, slots),
+                    device,
+                )?)
+            }
+        };
 
         let mut centroid_ids: Vec<u32> = Vec::with_capacity(n);
         let mut packed_codes: Vec<u8> =
@@ -508,14 +515,28 @@ impl ResidualCodec {
             let len = chunk_rows.min(n - start);
             let tile = load(start, len)?;
             let assignments = assign_as_tensor(&tile, &centroids_dev)?;
-            let packed = self.pack_with_candle(
-                &tile,
-                &assignments,
-                &centroids_dev,
-                &cutoffs_dev,
-                &shifts_dev,
-            )?;
-            centroid_ids.extend(assignments.to_vec1::<u32>()?);
+            let packed = match &packer {
+                #[cfg(feature = "cuda")]
+                Packer::Cuda(pack) => tile.contiguous()?.apply_op3_no_bwd(
+                    &centroids_dev,
+                    &assignments,
+                    pack,
+                )?,
+                Packer::Candle(shifts) => self.pack_with_candle(
+                    &tile,
+                    &assignments,
+                    &centroids_dev,
+                    &cutoffs_dev,
+                    shifts,
+                )?,
+            };
+            let ids = assignments.to_vec1::<u32>()?;
+            if ids.iter().any(|&id| id as usize >= k) {
+                return Err(PlaidError::InvalidCodec(
+                    "assignment outside centroid table".into(),
+                ));
+            }
+            centroid_ids.extend(ids);
             packed_codes.extend(packed.flatten_all()?.to_vec1::<u8>()?);
         }
         Ok((centroid_ids, packed_codes))

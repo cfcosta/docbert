@@ -2,7 +2,10 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=src/kmeans/assign.cu");
+    let sources = ["src/kmeans/assign.cu", "src/codec/pack.cu"];
+    for source in sources {
+        println!("cargo::rerun-if-changed={source}");
+    }
     println!("cargo::rerun-if-env-changed=CUDA_PATH");
     println!("cargo::rerun-if-env-changed=NVCC");
     println!("cargo::rerun-if-env-changed=NVCC_CCBIN");
@@ -15,22 +18,23 @@ fn main() {
             env::var_os("CUDA_PATH").map(|p| PathBuf::from(p).join("bin/nvcc"))
         })
         .unwrap_or_else(|| PathBuf::from("nvcc"));
-    let target =
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("assign.ptx");
-    let status = Command::new(nvcc)
-        .args([
-            "--ptx",
-            "--gpu-architecture=compute_80",
-            "-O3",
-            "--std=c++17",
-            "src/kmeans/assign.cu",
-            "-o",
-        ])
-        .arg(target)
-        .status()
-        .expect("CUDA builds require nvcc (set NVCC or CUDA_PATH)");
-    assert!(
-        status.success(),
-        "compiling PLAID centroid assignment failed"
-    );
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    for source in sources {
+        let target = out
+            .join(PathBuf::from(source).file_name().unwrap())
+            .with_extension("ptx");
+        let status = Command::new(&nvcc)
+            .args([
+                "--ptx",
+                "--gpu-architecture=compute_80",
+                "-O3",
+                "--std=c++17",
+                source,
+                "-o",
+            ])
+            .arg(target)
+            .status()
+            .expect("CUDA builds require nvcc (set NVCC or CUDA_PATH)");
+        assert!(status.success(), "compiling {source} failed");
+    }
 }
