@@ -112,6 +112,11 @@ pub mod walker;
 #[cfg(test)]
 pub(crate) mod test_util;
 
+// Compile the external examples with the exact crate Cargo built.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/library-usage.md")]
+mod library_usage {}
+
 pub use config_db::{ChunkByteOffset, ConfigDb, DocChunkEntry};
 pub use data_dir::DataDir;
 pub use doc_id::DocumentId;
