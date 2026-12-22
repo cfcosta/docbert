@@ -109,7 +109,7 @@ fn check_pipeline(device: &Device) -> Result<()> {
             let mut actual_offsets = vec![0];
             let rows =
                 decode_on_cpu(&ctx, &mut scalar_offsets)?.to_vec2::<f32>()?;
-            let actual = decode_on_device(&ctx, &mut actual_offsets)?
+            let actual = decode_with_candle(&ctx, &mut actual_offsets)?
                 .to_vec2::<f32>()?;
             assert_eq!(scalar_offsets, [0, 3, 6, 7]);
             assert_eq!(actual_offsets, scalar_offsets);

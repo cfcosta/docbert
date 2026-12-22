@@ -33,6 +33,9 @@
 
 use candle_core::{Device, Tensor};
 
+#[cfg(feature = "cuda")]
+mod cuda;
+
 use crate::{
     Result,
     codec::DecodeTable,
@@ -477,12 +480,9 @@ fn approx_centroid_interaction_score(
 /// - On CPU the fastest path is the hand-rolled LUT walk — a byte
 ///   lookup per packed slot beats candle's generic `index_select`
 ///   because there's no kernel-launch overhead to amortise.
-/// - On CUDA the right move is to keep the whole flow on-device:
-///   upload the centroid bank and weights LUT once, gather token
-///   residuals via two `index_select` ops, add, and feed straight
-///   into the MaxSim GEMM. This mirrors PLAID's §4.5 CUDA kernel
-///   (one thread per packed byte, centroid-add, matmul) without
-///   re-implementing it by hand.
+/// - On CUDA the centroid bank and byte table stay on device across
+///   chunks. A kernel reconstructs centroids and packed residuals in
+///   one pass, followed by row normalization and the MaxSim GEMM.
 ///
 /// The per-doc max-then-sum reduction still runs on the host because
 /// candle doesn't expose a native segmented-max primitive and we want
@@ -572,6 +572,18 @@ fn batch_maxsim_with_cap(
     }
 
     let device = default_device();
+    enum Backend {
+        Cpu,
+        #[cfg(feature = "cuda")]
+        Cuda(cuda::Decoder),
+    }
+    let backend = match device {
+        #[cfg(feature = "cuda")]
+        Device::Cuda(_) => {
+            Backend::Cuda(cuda::Decoder::new(index, &decode_table, device)?)
+        }
+        _ => Backend::Cpu,
+    };
     let q_t = Tensor::from_slice(query_tokens, (n_q, dim), device)?;
     let q_transposed = q_t.t()?.contiguous()?;
 
@@ -606,10 +618,18 @@ fn batch_maxsim_with_cap(
             decode_table: &decode_table,
             device,
         };
-        let decoded = if matches!(device, Device::Cpu) {
-            decode_on_cpu(&chunk_ctx, &mut chunk_offsets)?
-        } else {
-            decode_on_device(&chunk_ctx, &mut chunk_offsets)?
+        // A chunk of empty documents can precede an oversized document.
+        if chunk_tokens == 0 {
+            out.extend(chunk_candidates.iter().map(|&idx| (idx, 0.)));
+            start = end;
+            continue;
+        }
+        let decoded = match &backend {
+            Backend::Cpu => decode_on_cpu(&chunk_ctx, &mut chunk_offsets)?,
+            #[cfg(feature = "cuda")]
+            Backend::Cuda(decoder) => {
+                decoder.decode(&chunk_ctx, &mut chunk_offsets)?
+            }
         };
 
         // `[chunk_tokens, dim] × [dim, n_q]` GEMM, same shape rule as
@@ -694,7 +714,7 @@ fn decode_on_cpu(
             );
             let decoded =
                 codec.decode_vector_with_table(&ev, ctx.decode_table)?;
-            // Row-wise L2 normalise, mirroring decode_on_device's tail
+            // Row-wise L2 normalise, mirroring decode_with_candle's tail
             // so CPU and GPU paths return comparable scores. See
             // `l2_normalize_rows` for why this matters.
             let norm = decoded
@@ -714,17 +734,10 @@ fn decode_on_cpu(
     )?)
 }
 
-/// GPU decode path: upload the centroid bank and the 256-entry LUT,
-/// then recover every candidate token via two `index_select` gathers
-/// and an add — all on-device. This keeps the decode inside the same
-/// kernel stream as the MaxSim matmul, which is the win PLAID §4.5
-/// describes for its CUDA implementation.
-///
-/// When `dim` isn't a multiple of `codes_per_byte`, the packed
-/// residual buffer has `packed_bytes * codes_per_byte - dim` trailing
-/// slack slots. We decode the padded row width and `narrow` back to
-/// `dim` so the output tensor has exactly the expected shape.
-fn decode_on_device(
+/// Original Candle reference. U8 index_select on CUDA interprets 255
+/// as a padding sentinel. Widen bytes to U32 here so all slots survive.
+#[cfg(test)]
+fn decode_with_candle(
     ctx: &DecodeCtx<'_>,
     offsets: &mut Vec<usize>,
 ) -> Result<Tensor> {
@@ -787,10 +800,11 @@ fn decode_on_device(
 /// downstream. Quantise → centroid+residual reconstruction drifts
 /// norms a little away from 1; this pulls them back so the matmul
 /// that follows stays a proper cosine similarity.
+#[cfg(any(test, feature = "cuda"))]
 fn l2_normalize_rows(decoded: &Tensor) -> Result<Tensor> {
     let squared = decoded.sqr()?;
     let norm_sq = squared.sum_keepdim(1)?; // [n, 1]
-    // Clamp away from zero before sqrt — a stray all-zero row (possible
+    // Clamp away from zero after sqrt — a stray all-zero row (possible
     // with pathological residuals in tests) would otherwise produce a
     // division by zero below.
     let norm = norm_sq.sqrt()?.clamp(1e-12f32, f32::INFINITY)?;
@@ -1527,7 +1541,7 @@ mod tests {
 
     // -- GPU decode parity --
 
-    /// When run on CPU-backed candle, `decode_on_device` still lives on
+    /// When run on CPU-backed candle, `decode_with_candle` still lives on
     /// the code path the CUDA build takes. This test forces that path
     /// and compares every decoded row to the byte-walking CPU decoder
     /// at f32 precision. Any drift in the gather/reshape/narrow chain
@@ -1553,7 +1567,7 @@ mod tests {
         };
 
         let mut offsets_gpu = vec![0usize];
-        let decoded_gpu = decode_on_device(&ctx, &mut offsets_gpu).unwrap();
+        let decoded_gpu = decode_with_candle(&ctx, &mut offsets_gpu).unwrap();
         let gpu_rows: Vec<f32> = decoded_gpu
             .to_vec2::<f32>()
             .unwrap()

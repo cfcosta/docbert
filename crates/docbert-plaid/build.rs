@@ -2,7 +2,11 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    let sources = ["src/kmeans/assign.cu", "src/codec/pack.cu"];
+    let sources = [
+        "src/kmeans/assign.cu",
+        "src/codec/pack.cu",
+        "src/search/decode.cu",
+    ];
     for source in sources {
         println!("cargo::rerun-if-changed={source}");
     }
