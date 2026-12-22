@@ -30,6 +30,9 @@
 //! through candle, so the whole Lloyd loop dispatches to whichever
 //! backend `p_tensor.device()` lives on.
 
+#[cfg(feature = "cuda")]
+mod cuda;
+
 use candle_core::{DType, Tensor};
 use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
 
@@ -513,7 +516,7 @@ pub fn assign_as_tensor(
     let chunk_rows = (ASSIGN_CHUNK_BYTES / bytes_per_row).max(1).min(n);
 
     let c_t = centroids_tensor.t()?;
-    let c_sq = centroids_tensor.sqr()?.sum_keepdim(1)?.t()?; // [1, k]
+    let c_sq = centroids_tensor.sqr()?.sum(1)?; // [k], broadcast over rows
 
     let mut chunks: Vec<Tensor> = Vec::new();
     let mut start = 0usize;
@@ -521,8 +524,7 @@ pub fn assign_as_tensor(
         let len = chunk_rows.min(n - start);
         let p_chunk = p_tensor.narrow(0, start, len)?;
         let dot = p_chunk.matmul(&c_t)?;
-        let scores = dot.affine(-2.0, 0.0)?.broadcast_add(&c_sq)?;
-        chunks.push(scores.argmin(1)?); // [len] u32
+        chunks.push(closest_centroids(&dot, &c_sq)?);
         start += len;
     }
     if chunks.len() == 1 {
@@ -532,12 +534,23 @@ pub fn assign_as_tensor(
     }
 }
 
+// Candle's CUDA argmin resolves ties by reduction lane. Keep the first
+// centroid on equality, as in nearest_centroid, even across lane strides.
+fn closest_centroids(dot: &Tensor, squared_norms: &Tensor) -> Result<Tensor> {
+    #[cfg(feature = "cuda")]
+    if dot.device().is_cuda() && dot.dtype() == DType::F32 {
+        return Ok(dot.apply_op2_no_bwd(squared_norms, &cuda::Assign)?);
+    }
+    let scores = dot.affine(-2.0, 0.0)?.broadcast_add(squared_norms)?;
+    Ok(scores.argmin(1)?)
+}
+
 /// Cap on the transient bytes materialised by a single assignment
 /// matmul.
 ///
-/// Each chunk produces three tensors of shape `[chunk_rows, k]`: the
-/// matmul output, its affine-scaled twin, and the broadcast-added
-/// score matrix. Sizing each of those to ~128 MiB keeps the working
+/// The unfused path uses three tensors of shape `[chunk_rows, k]`. The
+/// CUDA F32 kernel only materializes the dot products and the final
+/// IDs. Sizing each full matrix to ~128 MiB keeps the working
 /// set near ~384 MiB beside the resident points tensor — small enough
 /// to fit on a 6 GiB GPU after the 3 GB pool upload, big enough that
 /// cuBLAS kernels still amortise their launch overhead.
@@ -587,7 +600,7 @@ fn assign_tensor_chunked(
         return Ok(Vec::new());
     }
     let c_t = c.t()?;
-    let c_sq = c.sqr()?.sum_keepdim(1)?.t()?; // [1, k]
+    let c_sq = c.sqr()?.sum(1)?; // [k], broadcast over rows
 
     let mut out = Vec::with_capacity(n);
     let mut start = 0usize;
@@ -596,8 +609,7 @@ fn assign_tensor_chunked(
         let p_chunk = p.narrow(0, start, len)?;
         let dot = p_chunk.matmul(&c_t)?; // [len, k]
         // scores[i, j] = ||c[j]||² - 2·p[i]·c[j], argmin gives nearest.
-        let scores = dot.affine(-2.0, 0.0)?.broadcast_add(&c_sq)?;
-        let argmin_u32: Vec<u32> = scores.argmin(1)?.to_vec1::<u32>()?;
+        let argmin_u32 = closest_centroids(&dot, &c_sq)?.to_vec1::<u32>()?;
         out.extend(argmin_u32.into_iter().map(|x| x as usize));
         start += len;
     }
@@ -607,6 +619,28 @@ fn assign_tensor_chunked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assignment_prefers_first_centroid_across_reduction_lanes() -> Result<()>
+    {
+        // Lane 0 sees index 2 before the final reduction with lane 1. An
+        // argmin which resolves ties by lane order returns the wrong index.
+        let device = default_device();
+        let points = [0f32, 0., 2., 1.];
+        let centroids = [10f32, 10., -1., 0., 1., 0., -10., 10.];
+        let expected: Vec<_> = points
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| nearest_centroid(p, &centroids, 2))
+            .collect();
+        assert_eq!(expected, [1, 2]);
+        let p = Tensor::from_slice(&points, (2, 2), device)?;
+        let c = Tensor::from_slice(&centroids, (4, 2), device)?;
+        assert_eq!(assign_tensor_chunked(&p, &c, 1)?, expected);
+        assert_eq!(assign_as_tensor(&p, &c)?.to_vec1::<u32>()?, [1, 2]);
+        Ok(())
+    }
 
     #[test]
     fn nearest_centroid_returns_zero_for_single_centroid() {
