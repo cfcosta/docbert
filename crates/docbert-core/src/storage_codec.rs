@@ -33,7 +33,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::{decode_bytes, encode_bytes};
-    use crate::stored_json::StoredJsonValue;
 
     #[test]
     fn storage_codec_roundtrips_string() {
@@ -41,19 +40,6 @@ mod tests {
 
         let bytes = encode_bytes(&value).unwrap();
         let decoded: String = decode_bytes(&bytes).unwrap();
-
-        assert_eq!(decoded, value);
-    }
-
-    #[test]
-    fn storage_codec_roundtrips_stored_json_value() {
-        let value = StoredJsonValue::from(serde_json::json!({
-            "message": "hello",
-            "items": [1, true, null, { "nested": 4.5 }]
-        }));
-
-        let bytes = encode_bytes(&value).unwrap();
-        let decoded: StoredJsonValue = decode_bytes(&bytes).unwrap();
 
         assert_eq!(decoded, value);
     }

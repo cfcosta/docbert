@@ -341,8 +341,6 @@ mod tests {
             relative_path: "note.md".to_string(),
             title: "note".to_string(),
             searchable_body: String::new(),
-            raw_content: None,
-            metadata: None,
             mtime: 1,
         }];
 
@@ -380,7 +378,6 @@ mod tests {
         assert_eq!(batch.documents[0].relative_path, "note.md");
         assert_eq!(batch.documents[0].title, "Note");
         assert_eq!(batch.documents[0].searchable_body, "# Note\n\nBody");
-        assert!(batch.documents[0].raw_content.is_none());
     }
 
     #[test]
@@ -395,7 +392,6 @@ mod tests {
         assert_eq!(batch.documents[0].relative_path, "note.md");
         assert_eq!(batch.documents[0].title, "Note");
         assert_eq!(batch.documents[0].searchable_body, "# Note\n\nBody");
-        assert!(batch.documents[0].raw_content.is_none());
     }
 
     #[test]

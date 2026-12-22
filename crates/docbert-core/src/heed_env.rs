@@ -25,8 +25,7 @@ use crate::error::Result;
 /// First nine bytes of every redb file. Matches `redb::MAGICNUMBER`.
 pub(crate) const REDB_MAGIC: &[u8] = b"redb\x1A\x0A\xA9\x0D\x0A";
 
-/// Number of named heed databases the config env can hold. Keep in
-/// sync with the named databases opened by [`crate::config_db`].
+/// Leave room for the eighth named database in existing config files.
 pub(crate) const CONFIG_MAX_DBS: u32 = 8;
 
 /// Number of named heed databases the embeddings env can hold.
@@ -73,8 +72,8 @@ pub(crate) fn ensure_not_redb(path: &Path) -> Result<()> {
 /// LMDB only allows one [`Env`] per path per process. Heed enforces
 /// this with an internal registry that returns
 /// [`heed::Error::EnvAlreadyOpened`] on the second open. docbert calls
-/// `ConfigDb::open` / `EmbeddingDb::open` from many places (every web
-/// handler, the MCP runtime, the CLI commands), so this helper layers
+/// `ConfigDb::open` / `EmbeddingDb::open` from the MCP runtime
+/// and the CLI commands, so this helper layers
 /// a process-wide cache on top of heed's API: the first call opens
 /// the env and inserts it, subsequent calls clone the cached handle.
 /// `Env` is internally reference-counted, so cloning is cheap.

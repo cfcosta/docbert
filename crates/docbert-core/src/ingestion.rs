@@ -275,7 +275,6 @@ mod tests {
         assert!(doc.did.to_string().starts_with('#'));
         assert!(doc.did.numeric > 0);
         assert!(doc.searchable_body.contains("Body content"));
-        assert!(doc.raw_content.is_none());
     }
 
     #[test]
@@ -470,8 +469,6 @@ mod tests {
             relative_path: "x.md".to_string(),
             title: "Rust Guide".to_string(),
             searchable_body: "Rust ownership and borrowing.".to_string(),
-            raw_content: None,
-            metadata: None,
             mtime: 1000,
         }];
 

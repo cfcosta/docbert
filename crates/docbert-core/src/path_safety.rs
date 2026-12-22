@@ -69,7 +69,7 @@ pub fn sanitize_relative_path(relative_path: &str) -> Result<PathBuf> {
 /// 2. Joins it with the root
 /// 3. If the result exists, canonicalizes it and verifies it's still under root
 ///
-/// **Note:** if the file doesn't exist yet (e.g. pre-upload), we verify the
+/// **Note:** if the file doesn't exist, we verify the
 /// nearest existing ancestor stays under root.
 pub fn resolve_document_path(
     collection_root: &Path,

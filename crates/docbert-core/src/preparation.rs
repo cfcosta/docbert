@@ -22,8 +22,6 @@ pub struct SearchDocument {
     pub relative_path: String,
     pub title: String,
     pub searchable_body: String,
-    pub raw_content: Option<String>,
-    pub metadata: Option<serde_json::Value>,
     pub mtime: u64,
 }
 
@@ -35,27 +33,6 @@ pub fn markdown(relative_path: &Path, raw_markdown: &str) -> MarkdownBody {
     MarkdownBody {
         title,
         searchable_body,
-    }
-}
-
-pub fn uploaded(
-    collection: &str,
-    relative_path: &str,
-    raw_markdown: &str,
-    metadata: Option<serde_json::Value>,
-    mtime: u64,
-) -> SearchDocument {
-    let prepared = markdown(Path::new(relative_path), raw_markdown);
-    let did = DocumentId::new(collection, relative_path);
-
-    SearchDocument {
-        did,
-        relative_path: relative_path.to_string(),
-        title: prepared.title,
-        searchable_body: prepared.searchable_body,
-        raw_content: Some(raw_markdown.to_string()),
-        metadata,
-        mtime,
     }
 }
 
@@ -74,8 +51,6 @@ pub fn filesystem(
         relative_path,
         title: prepared.title,
         searchable_body: prepared.searchable_body,
-        raw_content: None,
-        metadata: None,
         mtime,
     }
 }
@@ -288,50 +263,17 @@ mod tests {
     }
 
     #[test]
-    fn uploaded_preserves_raw_content() {
-        let prepared = uploaded(
-            "notes",
-            "note.md",
-            "# Hello\n\nBody",
-            Some(serde_json::json!({ "topic": "rust" })),
-            0,
-        );
-
-        assert_eq!(prepared.raw_content, Some("# Hello\n\nBody".to_string()));
-        assert_eq!(
-            prepared.metadata,
-            Some(serde_json::json!({ "topic": "rust" }))
-        );
-    }
-
-    #[test]
-    fn filesystem_omits_raw_content() {
-        let prepared =
-            filesystem("notes", Path::new("note.md"), "# Hello\n\nBody", 42);
-
-        assert_eq!(prepared.raw_content, None);
-        assert_eq!(prepared.mtime, 42);
-    }
-
-    #[test]
-    fn uploaded_and_filesystem_documents_share_title_and_searchable_body() {
-        let uploaded = uploaded(
-            "notes",
-            "note.md",
-            "---\ntitle: ignored\n---\n# Hello\n\nBody",
-            None,
-            0,
-        );
-        let filesystem = filesystem(
+    fn filesystem_preserves_identity_and_mtime() {
+        let doc = filesystem(
             "notes",
             Path::new("note.md"),
             "---\ntitle: ignored\n---\n# Hello\n\nBody",
-            10,
+            42,
         );
-
-        assert_eq!(uploaded.did.numeric, filesystem.did.numeric);
-        assert_eq!(uploaded.title, filesystem.title);
-        assert_eq!(uploaded.searchable_body, filesystem.searchable_body);
+        assert_eq!(doc.did, DocumentId::new("notes", "note.md"));
+        assert_eq!(doc.mtime, 42);
+        assert_eq!(doc.title, "Hello");
+        assert_eq!(doc.searchable_body, "# Hello\n\nBody");
     }
 
     #[test]

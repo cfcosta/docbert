@@ -61,10 +61,7 @@ mod tests {
             .set_document_metadata_typed(doc_id.numeric, &metadata)
             .unwrap();
         config_db
-            .set_document_user_metadata(
-                doc_id.numeric,
-                &serde_json::json!({ "topic": "rust" }),
-            )
+            .set_setting(&format!("doc_meta:{}", doc_id.numeric), "legacy")
             .unwrap();
         doc_id
     }
@@ -190,7 +187,7 @@ mod tests {
         );
         assert!(
             config_db
-                .get_document_user_metadata(doc_id.numeric)
+                .get_setting(&format!("doc_meta:{}", doc_id.numeric))
                 .unwrap()
                 .is_none()
         );
@@ -235,7 +232,7 @@ mod tests {
         );
         assert!(
             config_db
-                .get_document_user_metadata(deleted.numeric)
+                .get_setting(&format!("doc_meta:{}", deleted.numeric))
                 .unwrap()
                 .is_none()
         );
@@ -290,7 +287,7 @@ mod tests {
             );
             assert!(
                 config_db
-                    .get_document_user_metadata(doc_id)
+                    .get_setting(&format!("doc_meta:{}", doc_id))
                     .unwrap()
                     .is_none()
             );

@@ -135,7 +135,7 @@ fn serialize_embedding_matrix(
 /// Backed by an [LMDB](https://www.symas.com/lmdb) environment via the
 /// [`heed`](https://docs.rs/heed) crate, which gives us multi-process
 /// readers and writers on the same data dir — useful when several
-/// `docbert mcp` / `docbert web` processes share a data dir. The
+/// `docbert mcp` and CLI processes share a data dir. The
 /// open path refuses files still in the redb format used before 1.0
 /// with [`Error::LegacyDatabase`].
 pub struct EmbeddingDb {

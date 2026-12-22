@@ -720,14 +720,14 @@ mod tests {
     use super::*;
 
     /// Simulate the metadata deletion logic from rebuild for a given mode.
-    /// Returns whether document metadata and user metadata survived.
+    /// Returns whether document metadata and legacy metadata survived.
     fn simulate_rebuild_metadata_lifecycle(
         embeddings_only: bool,
     ) -> (bool, bool) {
         let tmp = tempfile::tempdir().unwrap();
         let config_db = ConfigDb::open(&tmp.path().join("config.db")).unwrap();
 
-        // Pre-seed document metadata and user metadata
+        // Pre-seed document metadata and legacy metadata
         let did = DocumentId::new("notes", "hello.md");
         let meta = incremental::DocumentMetadata {
             collection: "notes".to_string(),
@@ -738,10 +738,7 @@ mod tests {
             .set_document_metadata_typed(did.numeric, &meta)
             .unwrap();
         config_db
-            .set_document_user_metadata(
-                did.numeric,
-                &serde_json::json!({"topic": "rust"}),
-            )
+            .set_setting(&format!("doc_meta:{}", did.numeric), "legacy")
             .unwrap();
 
         let old_doc_ids = vec![did.numeric];
@@ -757,7 +754,7 @@ mod tests {
             .unwrap()
             .is_some();
         let user_metadata_survives = config_db
-            .get_document_user_metadata(did.numeric)
+            .get_setting(&format!("doc_meta:{}", did.numeric))
             .unwrap()
             .is_some();
 
@@ -773,7 +770,7 @@ mod tests {
         );
         assert!(
             user_meta,
-            "embeddings-only rebuild must not delete user metadata"
+            "embeddings-only rebuild must not delete legacy metadata"
         );
     }
 
@@ -781,7 +778,7 @@ mod tests {
     fn full_rebuild_deletes_document_metadata() {
         let (doc_meta, user_meta) = simulate_rebuild_metadata_lifecycle(false);
         assert!(!doc_meta, "full rebuild must delete document metadata");
-        assert!(!user_meta, "full rebuild must delete user metadata");
+        assert!(!user_meta, "full rebuild must delete legacy metadata");
     }
 
     #[hegel::test(test_cases = 50)]
@@ -808,10 +805,7 @@ mod tests {
                 .set_document_metadata_typed(did.numeric, &meta)
                 .unwrap();
             config_db
-                .set_document_user_metadata(
-                    did.numeric,
-                    &serde_json::json!({"index": i}),
-                )
+                .set_setting(&format!("doc_meta:{}", did.numeric), "legacy")
                 .unwrap();
             doc_ids.push(did.numeric);
         }
@@ -830,10 +824,10 @@ mod tests {
             );
             assert!(
                 config_db
-                    .get_document_user_metadata(doc_id)
+                    .get_setting(&format!("doc_meta:{}", doc_id))
                     .unwrap()
                     .is_some(),
-                "user metadata was deleted during embeddings-only rebuild"
+                "legacy metadata was deleted during embeddings-only rebuild"
             );
         }
     }

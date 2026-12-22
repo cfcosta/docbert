@@ -87,7 +87,6 @@
 
 pub mod chunking;
 pub mod config_db;
-pub mod conversation;
 pub mod data_dir;
 pub mod doc_id;
 pub mod embedding;
@@ -105,7 +104,6 @@ pub mod reranker;
 pub mod results;
 pub mod search;
 pub mod storage_codec;
-pub mod stored_json;
 pub mod tantivy_index;
 pub mod text;
 pub mod token_pool;
@@ -114,13 +112,7 @@ pub mod walker;
 #[cfg(test)]
 pub(crate) mod test_util;
 
-pub use config_db::{
-    ChunkByteOffset,
-    ConfigDb,
-    DocChunkEntry,
-    PersistedLlmSettings,
-};
-pub use conversation::{ChatMessage, Conversation};
+pub use config_db::{ChunkByteOffset, ConfigDb, DocChunkEntry};
 pub use data_dir::DataDir;
 pub use doc_id::DocumentId;
 pub use embedding_db::EmbeddingDb;

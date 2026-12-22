@@ -9,19 +9,16 @@ use heed::{
 };
 
 use crate::{
-    Conversation,
     error::Result,
     heed_env::{self, CONFIG_MAX_DBS},
     incremental::DocumentMetadata,
     merkle::Snapshot,
     storage_codec::{decode_bytes, encode_bytes},
-    stored_json::StoredJsonValue,
 };
 
 const COLLECTIONS_DB: &str = "collections";
 const CONTEXTS_DB: &str = "contexts";
 const DOCUMENT_METADATA_DB: &str = "document_metadata";
-const CONVERSATIONS_DB: &str = "conversations";
 const COLLECTION_MERKLE_SNAPSHOTS_DB: &str = "collection_merkle_snapshots";
 const SETTINGS_DB: &str = "settings";
 /// Per-document chunk manifest.
@@ -47,19 +44,14 @@ const CHUNK_OWNERS_DB: &str = "chunk_owners";
 
 const MAP_SIZE: usize = 1024 * 1024 * 1024; // 1 GiB
 
-const KEY_LLM_PROVIDER: &str = "llm_provider";
-const KEY_LLM_MODEL: &str = "llm_model";
-const KEY_LLM_API_KEY: &str = "llm_api_key";
-
 /// Local store for collections, settings, and document metadata.
 ///
-/// It keeps eight named LMDB databases inside one
+/// It keeps seven named LMDB databases inside one
 /// [`heed::Env`](https://docs.rs/heed):
 ///
 /// - **collections**: collection names to filesystem paths
 /// - **contexts**: URIs to human-readable descriptions
 /// - **document_metadata**: numeric document IDs to serialized metadata
-/// - **conversations**: conversation IDs to serialized chat history
 /// - **collection_merkle_snapshots**: collection name to last snapshot
 /// - **settings**: general key-value settings such as `model_name`
 /// - **doc_chunks**: numeric document ID to its ordered chunk manifest
@@ -68,7 +60,7 @@ const KEY_LLM_API_KEY: &str = "llm_api_key";
 ///   it — populated atomically alongside `doc_chunks`
 ///
 /// LMDB gives us proper cross-process readers and writers, so several
-/// `docbert mcp` / `docbert web` / CLI processes can share the same
+/// `docbert mcp` and CLI processes can share the same
 /// data dir. Files still in the redb format used before 1.0 are
 /// refused with [`crate::Error::LegacyDatabase`].
 ///
@@ -93,18 +85,10 @@ pub struct ConfigDb {
     collections: Database<'static, Str, Bytes>,
     contexts: Database<'static, Str, Bytes>,
     document_metadata: Database<'static, U64<BigEndian>, Bytes>,
-    conversations: Database<'static, Str, Bytes>,
     collection_merkle_snapshots: Database<'static, Str, Bytes>,
     settings: Database<'static, Str, Bytes>,
     doc_chunks: Database<'static, U64<BigEndian>, Bytes>,
     chunk_owners: Database<'static, U64<BigEndian>, Bytes>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PersistedLlmSettings {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub api_key: Option<String>,
 }
 
 fn encode_string(value: &str) -> Result<Vec<u8>> {
@@ -161,7 +145,6 @@ impl ConfigDb {
             collections,
             contexts,
             document_metadata,
-            conversations,
             collection_merkle_snapshots,
             settings,
             doc_chunks,
@@ -182,10 +165,6 @@ impl ConfigDb {
                         dbo.create_database::<U64<BigEndian>, Bytes>(
                             wtxn,
                             Some(DOCUMENT_METADATA_DB),
-                        )?,
-                        dbo.create_database::<Str, Bytes>(
-                            wtxn,
-                            Some(CONVERSATIONS_DB),
                         )?,
                         dbo.create_database::<Str, Bytes>(
                             wtxn,
@@ -212,7 +191,6 @@ impl ConfigDb {
             collections,
             contexts,
             document_metadata,
-            conversations,
             collection_merkle_snapshots,
             settings,
             doc_chunks,
@@ -380,80 +358,6 @@ impl ConfigDb {
         for entry in self.contexts.iter(&rtxn)? {
             let (k, v) = entry?;
             result.push((k.to_string(), decode_string(v)?));
-        }
-        Ok(result)
-    }
-
-    // -- Conversations --
-
-    /// Store a typed conversation keyed by its ID.
-    pub fn set_conversation_typed(
-        &self,
-        conversation: &Conversation,
-    ) -> Result<()> {
-        let data = conversation.serialize()?;
-        let mut wtxn = self.env.write_txn()?;
-        self.conversations.put(
-            &mut wtxn,
-            conversation.id.as_str(),
-            data.as_slice(),
-        )?;
-        wtxn.commit()?;
-        Ok(())
-    }
-
-    /// Retrieve a typed conversation by ID.
-    ///
-    /// Returns `None` if the ID is unknown or if the stored bytes do
-    /// not decode as a current-format conversation record.
-    pub fn get_conversation_typed(
-        &self,
-        id: &str,
-    ) -> Result<Option<Conversation>> {
-        let rtxn = self.env.read_txn()?;
-        let Some(bytes) = self.conversations.get(&rtxn, id)? else {
-            return Ok(None);
-        };
-        let mut aligned = rkyv::util::AlignedVec::<16>::new();
-        aligned.extend_from_slice(bytes);
-        let conversation = Conversation::deserialize(&aligned).ok();
-        if conversation.is_none() {
-            tracing::warn!(
-                id,
-                "ignoring conversation record that does not decode as the \
-                 current format"
-            );
-        }
-        Ok(conversation)
-    }
-
-    /// Remove a conversation by ID. Returns `true` if it existed.
-    pub fn remove_conversation(&self, id: &str) -> Result<bool> {
-        let mut wtxn = self.env.write_txn()?;
-        let removed = self.conversations.delete(&mut wtxn, id)?;
-        wtxn.commit()?;
-        Ok(removed)
-    }
-
-    /// List all conversations as typed records.
-    ///
-    /// Records that do not decode as current-format conversations are
-    /// skipped.
-    pub fn list_conversations_typed(&self) -> Result<Vec<Conversation>> {
-        let rtxn = self.env.read_txn()?;
-        let mut result = Vec::new();
-        for entry in self.conversations.iter(&rtxn)? {
-            let (id, bytes) = entry?;
-            let mut aligned = rkyv::util::AlignedVec::<16>::new();
-            aligned.extend_from_slice(bytes);
-            match Conversation::deserialize(&aligned) {
-                Ok(conversation) => result.push(conversation),
-                Err(_) => tracing::warn!(
-                    id,
-                    "ignoring conversation record that does not decode as \
-                     the current format"
-                ),
-            }
         }
         Ok(result)
     }
@@ -814,90 +718,8 @@ impl ConfigDb {
             .unwrap_or_else(|| default.to_string()))
     }
 
-    /// Load the persisted LLM settings stored in config.db.
-    pub fn get_persisted_llm_settings(&self) -> Result<PersistedLlmSettings> {
-        Ok(PersistedLlmSettings {
-            provider: self.get_setting(KEY_LLM_PROVIDER)?,
-            model: self.get_setting(KEY_LLM_MODEL)?,
-            api_key: self.get_setting(KEY_LLM_API_KEY)?,
-        })
-    }
-
-    /// Replace the persisted LLM settings in a single write transaction.
-    pub fn set_persisted_llm_settings(
-        &self,
-        settings: &PersistedLlmSettings,
-    ) -> Result<()> {
-        let provider = settings
-            .provider
-            .as_deref()
-            .map(encode_string)
-            .transpose()?;
-        let model = settings.model.as_deref().map(encode_string).transpose()?;
-        let api_key =
-            settings.api_key.as_deref().map(encode_string).transpose()?;
-
-        let mut wtxn = self.env.write_txn()?;
-        match provider.as_deref() {
-            Some(bytes) => {
-                self.settings.put(&mut wtxn, KEY_LLM_PROVIDER, bytes)?;
-            }
-            None => {
-                self.settings.delete(&mut wtxn, KEY_LLM_PROVIDER)?;
-            }
-        }
-        match model.as_deref() {
-            Some(bytes) => {
-                self.settings.put(&mut wtxn, KEY_LLM_MODEL, bytes)?;
-            }
-            None => {
-                self.settings.delete(&mut wtxn, KEY_LLM_MODEL)?;
-            }
-        }
-        match api_key.as_deref() {
-            Some(bytes) => {
-                self.settings.put(&mut wtxn, KEY_LLM_API_KEY, bytes)?;
-            }
-            None => {
-                self.settings.delete(&mut wtxn, KEY_LLM_API_KEY)?;
-            }
-        }
-        wtxn.commit()?;
-        Ok(())
-    }
-
-    /// Store a structured JSON value under a settings key.
-    pub fn set_json_setting(
-        &self,
-        key: &str,
-        value: &serde_json::Value,
-    ) -> Result<()> {
-        let encoded = encode_bytes(&StoredJsonValue::from(value.clone()))?;
-        let mut wtxn = self.env.write_txn()?;
-        self.settings.put(&mut wtxn, key, encoded.as_slice())?;
-        wtxn.commit()?;
-        Ok(())
-    }
-
-    /// Load a structured JSON value from a settings key.
-    pub fn get_json_setting(
-        &self,
-        key: &str,
-    ) -> Result<Option<serde_json::Value>> {
-        let rtxn = self.env.read_txn()?;
-        self.settings
-            .get(&rtxn, key)?
-            .map(|v| decode_aligned::<StoredJsonValue>(v).map(Into::into))
-            .transpose()
-    }
-
-    /// Remove a structured JSON setting by key. Returns `true` if it existed.
-    pub fn remove_json_setting(&self, key: &str) -> Result<bool> {
-        self.remove_setting(key)
-    }
-
-    /// Remove multiple documents' metadata, stored content, and optional user
-    /// metadata in a single write transaction.
+    /// Remove document metadata and any legacy per-document settings
+    /// in one transaction. Old content and metadata keys are opaque.
     pub fn batch_remove_document_state(&self, doc_ids: &[u64]) -> Result<()> {
         if doc_ids.is_empty() {
             return Ok(());
@@ -906,8 +728,6 @@ impl ConfigDb {
         let mut wtxn = self.env.write_txn()?;
         for &doc_id in doc_ids {
             self.document_metadata.delete(&mut wtxn, &doc_id)?;
-        }
-        for &doc_id in doc_ids {
             let content_key = document_content_key(doc_id);
             let user_metadata_key = document_user_metadata_key(doc_id);
             self.settings.delete(&mut wtxn, content_key.as_str())?;
@@ -916,31 +736,6 @@ impl ConfigDb {
         }
         wtxn.commit()?;
         Ok(())
-    }
-
-    /// Store user-provided document metadata in the shared settings table.
-    pub fn set_document_user_metadata(
-        &self,
-        doc_id: u64,
-        value: &serde_json::Value,
-    ) -> Result<()> {
-        let key = document_user_metadata_key(doc_id);
-        self.set_json_setting(&key, value)
-    }
-
-    /// Load user-provided document metadata from the shared settings table.
-    pub fn get_document_user_metadata(
-        &self,
-        doc_id: u64,
-    ) -> Result<Option<serde_json::Value>> {
-        let key = document_user_metadata_key(doc_id);
-        self.get_json_setting(&key)
-    }
-
-    /// Remove user-provided document metadata from the shared settings table.
-    pub fn remove_document_user_metadata(&self, doc_id: u64) -> Result<bool> {
-        let key = document_user_metadata_key(doc_id);
-        self.remove_json_setting(&key)
     }
 
     // -- Per-document chunk manifest --
@@ -1384,73 +1179,57 @@ mod tests {
     }
 
     #[test]
-    fn json_setting_roundtrips() {
-        let (_tmp, db) = test_db();
-        let value = serde_json::json!({
-            "enabled": true,
-            "score": 0.75,
-            "tags": ["rust", "storage"],
-            "limits": { "top_k": u64::MAX },
-            "note": null,
-        });
+    fn new_store_omits_retired_table_and_reopen_preserves_old_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.db");
+        let db = ConfigDb::open(&path).unwrap();
+        let txn = db.env.write_txn().unwrap();
+        let retired = db
+            .env
+            .create_databases_and_commit(
+                txn,
+                |opener, txn| -> heed::Result<_> {
+                    assert!(
+                        opener
+                            .open_database::<Str, Bytes>(
+                                txn,
+                                Some("conversations")
+                            )?
+                            .is_none()
+                    );
+                    let old = opener.create_database::<Str, Bytes>(
+                        txn,
+                        Some("conversations"),
+                    )?;
+                    old.put(txn, "record", b"opaque")?;
+                    Ok(CommitOrAbort::<_, ()>::Commit(old))
+                },
+            )
+            .unwrap()
+            .unwrap_commit();
+        db.set_setting("model_name", "test-model").unwrap();
+        db.set_setting("doc_meta:1", "old").unwrap();
+        db.set_setting("doc_content:1", "old").unwrap();
+        db.set_setting("doc_meta:2", "keep").unwrap();
+        drop(db);
 
-        db.set_json_setting("search_config", &value).unwrap();
-        assert_eq!(db.get_json_setting("search_config").unwrap(), Some(value));
-        assert!(db.remove_json_setting("search_config").unwrap());
-        assert!(db.get_json_setting("search_config").unwrap().is_none());
-    }
-
-    #[test]
-    fn persisted_llm_settings_roundtrip_all_fields() {
-        let (_tmp, db) = test_db();
-        let settings = PersistedLlmSettings {
-            provider: Some("openai".to_string()),
-            model: Some("gpt-4.1".to_string()),
-            api_key: Some("secret-key".to_string()),
-        };
-
-        db.set_persisted_llm_settings(&settings).unwrap();
-
-        assert_eq!(db.get_persisted_llm_settings().unwrap(), settings);
-    }
-
-    #[test]
-    fn persisted_llm_settings_clears_absent_fields() {
-        let (_tmp, db) = test_db();
-
-        db.set_persisted_llm_settings(&PersistedLlmSettings {
-            provider: Some("openai".to_string()),
-            model: Some("gpt-4.1".to_string()),
-            api_key: Some("secret-key".to_string()),
-        })
-        .unwrap();
-        db.set_persisted_llm_settings(&PersistedLlmSettings {
-            provider: None,
-            model: None,
-            api_key: None,
-        })
-        .unwrap();
-
+        let reopened = ConfigDb::open(&path).unwrap();
+        reopened.batch_remove_document_state(&[1]).unwrap();
         assert_eq!(
-            db.get_persisted_llm_settings().unwrap(),
-            PersistedLlmSettings::default()
+            reopened.get_setting("model_name").unwrap().as_deref(),
+            Some("test-model")
         );
-    }
-
-    #[test]
-    fn document_user_metadata_roundtrips() {
-        let (_tmp, db) = test_db();
-        let value = serde_json::json!({
-            "title": "Hello",
-            "priority": 3,
-            "archived": false,
-            "attrs": { "lang": "en" },
-        });
-
-        db.set_document_user_metadata(7, &value).unwrap();
-        assert_eq!(db.get_document_user_metadata(7).unwrap(), Some(value));
-        assert!(db.remove_document_user_metadata(7).unwrap());
-        assert!(db.get_document_user_metadata(7).unwrap().is_none());
+        assert_eq!(
+            reopened.get_setting("doc_meta:2").unwrap().as_deref(),
+            Some("keep")
+        );
+        assert_eq!(reopened.get_setting("doc_meta:1").unwrap(), None);
+        assert_eq!(reopened.get_setting("doc_content:1").unwrap(), None);
+        let read = reopened.env.read_txn().unwrap();
+        assert_eq!(
+            retired.get(&read, "record").unwrap(),
+            Some(b"opaque".as_slice())
+        );
     }
 
     #[test]
@@ -1569,104 +1348,6 @@ mod tests {
             reopened.get_collection_merkle_snapshot("notes").unwrap(),
             Some(test_snapshot("notes", 5))
         );
-    }
-
-    #[test]
-    fn typed_conversation_crud() {
-        let (_tmp, db) = test_db();
-        let conversation = Conversation {
-            id: "conv-1".to_string(),
-            title: "Chat".to_string(),
-            created_at: 1,
-            updated_at: 2,
-            messages: vec![crate::conversation::ChatMessage {
-                id: "msg-1".to_string(),
-                role: crate::conversation::ChatRole::Assistant,
-                actor: Some(crate::conversation::ChatActor::Parent),
-                parts: vec![crate::conversation::ChatPart::ToolCall {
-                    name: "search".to_string(),
-                    args: serde_json::json!({
-                        "query": "rust",
-                        "top_k": 5,
-                        "filters": { "collection": "notes" }
-                    }),
-                    result: Some("[]".to_string()),
-                    is_error: false,
-                }],
-                sources: Some(vec![crate::conversation::ChatSource {
-                    collection: "notes".to_string(),
-                    path: "rust.md".to_string(),
-                    title: "Rust".to_string(),
-                }]),
-            }],
-        };
-
-        db.set_conversation_typed(&conversation).unwrap();
-
-        let loaded = db
-            .get_conversation_typed("conv-1")
-            .unwrap()
-            .expect("conversation should exist");
-        assert_eq!(loaded.id, conversation.id);
-        assert_eq!(loaded.title, conversation.title);
-        assert_eq!(loaded.messages.len(), conversation.messages.len());
-        assert_eq!(loaded.messages[0].id, conversation.messages[0].id);
-        assert_eq!(loaded.messages[0].role, conversation.messages[0].role);
-        assert_eq!(loaded.messages[0].actor, conversation.messages[0].actor);
-        assert_eq!(loaded.messages[0].parts, conversation.messages[0].parts);
-        assert_eq!(
-            loaded.messages[0].sources,
-            conversation.messages[0].sources
-        );
-
-        let listed = db.list_conversations_typed().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, conversation.id);
-        assert_eq!(listed[0].messages.len(), conversation.messages.len());
-        assert_eq!(listed[0].messages[0].parts, conversation.messages[0].parts);
-
-        assert!(db.remove_conversation("conv-1").unwrap());
-        assert!(db.get_conversation_typed("conv-1").unwrap().is_none());
-    }
-
-    #[test]
-    fn undecodable_conversation_records_read_as_absent() {
-        let (_tmp, db) = test_db();
-        let conversation = Conversation {
-            id: "conv-1".to_string(),
-            title: "Chat".to_string(),
-            created_at: 1,
-            updated_at: 2,
-            messages: vec![],
-        };
-        db.set_conversation_typed(&conversation).unwrap();
-
-        // A pre-1.0 JSON record is not rkyv and must not decode.
-        let legacy = serde_json::json!({
-            "id": "conv-legacy",
-            "title": "Old",
-            "created_at": 1,
-            "updated_at": 2,
-            "messages": [{ "id": "m", "role": "user", "content": "hi" }]
-        });
-        let mut wtxn = db.env.write_txn().unwrap();
-        db.conversations
-            .put(
-                &mut wtxn,
-                "conv-legacy",
-                &serde_json::to_vec(&legacy).unwrap(),
-            )
-            .unwrap();
-        wtxn.commit().unwrap();
-
-        assert!(db.get_conversation_typed("conv-legacy").unwrap().is_none());
-
-        let listed = db.list_conversations_typed().unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "conv-1");
-
-        // The dead record is still deletable so users can clear it.
-        assert!(db.remove_conversation("conv-legacy").unwrap());
     }
 
     #[test]
