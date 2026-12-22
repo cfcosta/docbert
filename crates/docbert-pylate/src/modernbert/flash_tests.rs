@@ -192,3 +192,145 @@ fn masked_attention_rounds_only_after_softmax() -> Result<()> {
     }
     Ok(())
 }
+
+// Rebuild the rectangular reference from the same projected BF16 values.
+// Use the original, unpaired rotary op and form QK, softmax and PV in F32.
+fn reference_context(
+    attn: &ModernBertAttention,
+    normalized: &Tensor,
+    lengths: &[usize],
+    mask: &Tensor,
+) -> Result<Tensor> {
+    let (b, t, _) = mask.dims3()?;
+    let heads = attn.num_attention_heads;
+    let d = attn.attention_head_size;
+    let packed = normalized.apply(&attn.qkv)?;
+    let qkv = unpack_varlen_bsd(&packed, lengths, t, normalized.device())?
+        .reshape((b, t, 3, heads, d))?
+        .permute((2, 0, 3, 1, 4))?;
+    let (q, k) = attn
+        .rotary_emb
+        .apply_rotary_emb_qkv(&qkv.get(0)?, &qkv.get(1)?)?;
+    let k = k.to_dtype(DType::F32)?.transpose(2, 3)?;
+    let scores = (q.to_dtype(DType::F32)?.matmul(&k)? / (d as f64).sqrt())?;
+    let weights =
+        softmax_last_dim(&scores.broadcast_add(&mask.unsqueeze(1)?)?)?;
+    let v = qkv.get(2)?.contiguous()?.to_dtype(DType::F32)?;
+    let value =
+        weights
+            .matmul(&v)?
+            .transpose(1, 2)?
+            .reshape((b, t, heads * d))?;
+    pack_varlen_bsd(&value, lengths)
+}
+
+#[test]
+#[ignore = "requires CUDA and cached GTE-ModernColBERT-v1"]
+fn isolate_flash_error_on_each_real_attention_input() -> anyhow::Result<()> {
+    let device = &Device::new_cuda(0)?;
+    let colbert: crate::ColBERT =
+        crate::ColBERT::from("lightonai/GTE-ModernColBERT-v1")
+            .with_device(device.clone())
+            .with_dtype(DType::BF16)
+            .try_into()?;
+    let crate::BaseModel::ModernBert(model) = &colbert.model else {
+        panic!("expected ModernBERT");
+    };
+    // attention_parity's ragged_cross_window, after 5127 xorshift draws.
+    let lengths = [299, 250, 170, 129, 96, 64, 40, 24];
+    let (offsets, width) = cumulative_seqlens(&lengths, device)?;
+    let positions = packed_position_ids(&lengths, device)?;
+    let mut rng = 0x1267_5375_31e8_4b0fu64;
+    let ids = (0..lengths.iter().sum::<usize>())
+        .map(|_| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            1000 + (rng % 19000) as u32
+        })
+        .collect::<Vec<_>>();
+    let mut hidden =
+        Tensor::from_vec(ids, lengths.iter().sum::<usize>(), device)?
+            .apply(&model.word_embeddings)?
+            .apply(&model.norm)?;
+    let dim = hidden.dim(1)?;
+    let eye = Tensor::eye(dim, DType::F32, device)?.to_dtype(DType::BF16)?;
+    let make_mask = |radius: usize| {
+        let mut mask = vec![f32::MIN; lengths.len() * width * width];
+        for (b, &len) in lengths.iter().enumerate() {
+            for q in 0..len {
+                for k in 0..len {
+                    if q.abs_diff(k) <= radius {
+                        mask[(b * width + q) * width + k] = 0.;
+                    }
+                }
+            }
+        }
+        Tensor::from_vec(mask, (lengths.len(), width, width), device)
+    };
+    let global = make_mask(width)?;
+    let local = make_mask(64)?;
+    let mut worst_cos = 1.0f64;
+    let mut worst_error = 0.0f64;
+    for (i, layer) in model.layers.iter().enumerate() {
+        let xs = match &layer.attn_norm {
+            Some(norm) => hidden.apply(norm)?,
+            None => hidden.clone(),
+        };
+        let mask = if layer.uses_local_attention {
+            &local
+        } else {
+            &global
+        };
+        let expected = reference_context(&layer.attn, &xs, &lengths, mask)?;
+        let mut probe = layer.attn.clone();
+        // Isolate the attention context before the learned output projection.
+        probe.proj = Linear::new(eye.clone(), None);
+        let actual = probe.forward_varlen_fully_packed(
+            &xs,
+            &positions,
+            &lengths,
+            &offsets,
+            width,
+            layer.uses_local_attention.then_some(64),
+        )?;
+        let a = actual.to_dtype(DType::F32)?.to_vec2::<f32>()?;
+        let b = expected.to_vec2::<f32>()?;
+        assert_eq!(a.len(), b.len());
+        let mut min_cos = 1.0f64;
+        let (mut energy, mut error) = (0., 0.);
+        for (got, want) in a.iter().zip(&b) {
+            let (mut dot, mut aa, mut bb) = (0., 0., 0.);
+            for (&x, &y) in got.iter().zip(want) {
+                let (x, y) = (f64::from(x), f64::from(y));
+                dot += x * y;
+                aa += x * x;
+                bb += y * y;
+                error += (x - y) * (x - y);
+            }
+            let cos = dot / (aa * bb).sqrt();
+            assert!(cos.is_finite(), "invalid cosine in layer {i}");
+            min_cos = min_cos.min(cos);
+            energy += bb;
+        }
+        let relative = (error / energy).sqrt();
+        eprintln!(
+            "FLASH_CONTEXT layer={i} tokens={} local={} min_cos={min_cos:.10} relative_l2={relative:.10}",
+            a.len(),
+            layer.uses_local_attention
+        );
+        worst_cos = worst_cos.min(min_cos);
+        worst_error = worst_error.max(relative);
+        // Advance only one state so this layer's error cannot contaminate
+        // the next comparison.
+        hidden = (hidden + actual.apply(&layer.attn.proj)?)?;
+        let mlp = hidden.apply(&layer.mlp_norm)?.apply(&layer.mlp)?;
+        hidden = (hidden + mlp)?;
+    }
+    assert_eq!(model.layers.len(), 22);
+    assert!(
+        worst_cos >= 0.999 && worst_error < 0.01,
+        "min cosine {worst_cos}, relative L2 {worst_error}"
+    );
+    Ok(())
+}
