@@ -5,9 +5,9 @@
 docbert's pipeline has two related parts:
 
 - **indexing** finds the files, prepares the searchable body, updates Tantivy, writes the embeddings, and records the metadata.
-- **retrieval** changes a query into a sequence of results. Then it adds the titles and the excerpts, and reads the documents from disk.
+- **retrieval** changes a query into a sequence of results. Then it adds the titles and the snippets, and reads the documents from disk.
 
-The CLI, the web runtime, and the MCP runtime use the same pipeline. But each interface has small differences in the request format and the output format.
+The CLI and MCP server share the retrieval pipeline. The CLI manages indexing.
 
 ## Source files and indexed data
 
@@ -34,11 +34,10 @@ Indexing occurs through these operations:
 - `docbert sync`
 - `docbert rebuild`
 - `docbert reindex`
-- Document add and delete operations through `docbert web`.
 
 `docbert reindex` is PLAID-only. It rebuilds the semantic index from the embeddings and does not encode again.
 
-The CLI and web runtime use the same operations to find files, prepare documents, write metadata, and write snapshots.
+Both `sync` and `rebuild` use the same operations to find files, prepare documents, write metadata, and write snapshots.
 
 ## Stage 1: collection discovery
 
@@ -69,7 +68,7 @@ docbert obeys these rules in all indexing operations.
 
 ## Stage 2: which work to do
 
-The step to select the work is different for `sync`, `rebuild`, and web document changes.
+The step to select the work is different for `sync` and `rebuild`.
 
 ### `docbert sync`
 
@@ -101,30 +100,6 @@ The rebuild modes are:
 - `--embeddings-only` removes and rebuilds the embeddings and the document metadata. It does not write the Tantivy entries again.
 
 If you set `--index-only` and `--embeddings-only` together, docbert does not read the documents. It updates only the metadata and the snapshots for these files.
-
-### Web document add and delete
-
-The web runtime changes one document at a time. It does not examine the full collection for each change.
-
-For `POST /v1/documents`, docbert does these steps:
-
-1. It makes sure that the collection is available.
-2. It writes the uploaded source file into the collection root.
-3. It reads and prepares that one document from disk.
-4. It calculates its embeddings.
-5. It updates Tantivy, the embeddings, the metadata, and the user metadata.
-6. It updates the collection snapshot.
-
-For `DELETE /v1/documents/{collection}/{path}`, docbert does these steps:
-
-1. It makes sure that the document is in the `config.db` metadata.
-2. It removes the source file from disk.
-3. It removes the Tantivy data.
-4. It removes all embeddings for the document.
-5. It removes the document metadata and the user metadata.
-6. It updates the collection snapshot.
-
-The snapshot update occurs only after docbert completes the change work.
 
 ## Stage 3: how docbert reads and prepares documents
 
@@ -180,10 +155,6 @@ During `sync` and `rebuild`:
 - docbert removes the deleted documents from Tantivy before it commits new work.
 - `rebuild` can remove a full collection from Tantivy before it adds documents again.
 
-During a web add operation:
-
-- One document write updates the index in the same change operation as the metadata and the embeddings.
-
 ## Stage 5: chunking and embedding
 
 docbert embeds ColBERT-style document chunks. docbert makes these chunks from the prepared searchable body.
@@ -223,10 +194,6 @@ CLI indexing writes the embeddings in batches. CLI indexing does these steps:
 3. It writes the chunk embeddings to `embeddings.db`.
 4. It updates the `config.db` metadata for each file that it indexes correctly.
 
-Web add operations use the same steps, but for one document at a time.
-
-When docbert replaces a document through the web runtime, it also removes the remaining chunk embeddings from the previous chunks.
-
 ## Stage 6: metadata and snapshot storage
 
 After docbert indexes and embeds the files correctly, docbert writes the metadata and the collection data.
@@ -239,8 +206,6 @@ After docbert indexes and embeds the files correctly, docbert writes the metadat
 - The relative path
 - The `mtime`.
 
-For web uploads, docbert also keeps optional user metadata isolated from `DocumentMetadata`.
-
 ### Collection snapshots
 
 Collection Merkle snapshots record the files in each collection. docbert uses them to select files in a subsequent `sync`.
@@ -249,7 +214,6 @@ The snapshots have these properties:
 
 - `sync` calculates the new snapshot first, but keeps it only after docbert completes all the work.
 - `rebuild` calculates and keeps a new snapshot only after docbert completes the rebuild.
-- Web add and delete operations update the snapshot only after docbert completes the full change.
 
 If docbert does not complete the indexing or the change step, docbert keeps the previous snapshot.
 
@@ -262,13 +226,11 @@ docbert has two primary search modes:
 - **hybrid**: a BM25 part on Tantivy and a ColBERT/PLAID part, with Reciprocal Rank Fusion
 - **semantic**: only ColBERT/PLAID retrieval through all the documents.
 
-The two search modes must have a PLAID index. If the index is missing, the search gives `Error::PlaidIndexMissing`. The web runtime shows this as `503 Service Unavailable`. The commands `docbert sync`, `docbert rebuild`, and `docbert reindex` make the index.
+The two search modes must have a PLAID index. If the index is missing, the search gives `Error::PlaidIndexMissing`. The commands `docbert sync`, `docbert rebuild`, and `docbert reindex` make the index.
 
-The interfaces select different defaults:
-
-- CLI `search` uses hybrid search.
-- CLI `ssearch` uses semantic-only search.
-- The web `/v1/search` API uses `semantic` as the default. It uses hybrid only when the caller sends `"mode": "hybrid"`.
+CLI `search` and MCP `search` use hybrid search by default. CLI `ssearch`
+and MCP `semantic_search` select semantic-only retrieval. CLI `search --bm25-only`
+and MCP `bm25_search` need only the lexical index.
 
 ## Hybrid search sequence
 
@@ -339,24 +301,13 @@ docbert reads the search result titles again from the on-disk data when possible
 
 As a result, the titles can show the on-disk file. docbert uses the on-disk title, not the previous fallback title from the first-stage index result.
 
-### Excerpts
+### Snippets and document reads
 
-The web search API adds excerpts after it puts the results in sequence.
-
-For each result, the route handler does these steps:
-
-1. It finds the source file from the collection-relative path.
-2. It reads the data from disk.
-3. It gets the title again from the disk data.
-4. It gets a maximum of three excerpts, with line ranges, from the query text.
-
-If the document does not contain the query text, docbert can use the first lines of the document.
-
-### Document reads
-
-`GET /v1/documents/{collection}/{path}` also reads directly from the source file on disk. It gets the title from the disk data.
-
-Thus the filesystem is part of the retrieval path and the indexing path.
+MCP search tools read the current file to compute line and byte counts.
+By default, the result includes a line-numbered snippet around the first
+match. When the literal query is absent, it starts at the top of the file.
+Use `includeSnippet: false` to omit the snippet. The `get` and `multi_get`
+tools and `bert://` resources also read from the collection root.
 
 ## End-to-end steps for each interface
 
@@ -373,30 +324,9 @@ For the CLI collection pipeline, docbert does these steps:
 7. It writes the metadata.
 8. It writes the collection snapshot.
 
-## Web search and document reads
-
-For the web retrieval pipeline, docbert does these steps:
-
-1. It parses the JSON request.
-2. It selects `semantic` or `hybrid`.
-3. It opens `config.db` and `embeddings.db`.
-4. It uses the same search pipeline.
-5. It reads the files on disk and adds titles, metadata, and excerpts to the results.
-6. It gives JSON.
-
-## Web add/delete
-
-For the web change pipeline, docbert does these steps:
-
-1. It changes the source file on disk.
-2. It updates the indexed data and the embeddings.
-3. It updates the metadata.
-4. It updates the collection snapshot.
-5. It gives JSON or a status.
-
 ## MCP tools
 
-The MCP runtime uses the same search and retrieval operations. But it gives them as MCP tools and resources, not as HTTP or terminal output.
+The MCP server exposes search and retrieval through tools and resources.
 
 Refer to [`mcp.md`](./mcp.md) for the MCP response formats.
 
@@ -409,12 +339,11 @@ These pipeline properties are important when you operate docbert:
 - docbert finds and prepares PDFs in the pipeline.
 - `sync` uses collection snapshots to find new, changed, and deleted files.
 - Hybrid search and semantic search must have a PLAID index. On a new data directory, the search gives `PlaidIndexMissing` until you use `docbert sync` (or `docbert rebuild` or `docbert reindex`).
-- Search results and document reads can show the on-disk data after indexing. docbert reads the titles and excerpts again from disk at retrieval time.
+- Search results and document reads can show the on-disk data after indexing. docbert reads the titles and snippets again from disk at retrieval time.
 - After you change the embedding model, you must do a rebuild before `sync` can continue safely.
 
 ## Related documents
 
 - [`architecture.md`](./architecture.md)
 - [`storage.md`](./storage.md)
-- [`web-api.md`](./web-api.md)
 - [`mcp.md`](./mcp.md)

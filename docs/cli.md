@@ -1,6 +1,6 @@
 # CLI reference
 
-`docbert` is the command-line entrypoint. It registers collections, indexes them, and queries them. It also shows the runtime configuration and starts the local web or MCP servers.
+`docbert` is the command-line entrypoint. It registers collections, indexes them, and queries them. It also shows the runtime configuration and starts the stdio MCP server.
 
 This page is a command reference. For information about docbert and how to install it, refer to the top-level `README.md`.
 
@@ -69,7 +69,7 @@ This command removes these items for that collection:
 
 - The collection registration and its Merkle snapshot
 - The Tantivy index entries
-- The chunk manifests, document metadata, and user metadata.
+- The chunk manifests, document metadata and any legacy document settings.
 
 The embedding rows stay. docbert keeps them in a content-addressed cache. Thus, when docbert re-indexes the same content, it gets cache hits and does not use the encoder again. Use `docbert clean` to remove the rows that nothing refers to.
 
@@ -460,30 +460,6 @@ docbert model show
 docbert model show --json
 docbert model set answerdotai/answerai-colbert-small-v1
 docbert model clear
-```
-
-### `docbert web`
-
-This command starts the web UI server.
-
-Options:
-
-| Option          | Description                             |
-| --------------- | --------------------------------------- |
-| `--host <addr>` | The bind address. Default: `127.0.0.1`. |
-| `--port <port>` | The bind port. Default: `3030`.         |
-
-Behavior notes:
-
-- `web` resolves the model before it starts the server.
-- The command opens `config.db` only to resolve the model. Then, it starts the web runtime.
-- It gives the local web UI and the API from one process.
-
-Example:
-
-```bash
-docbert web
-docbert web --host 127.0.0.1 --port 3030
 ```
 
 ### `docbert mcp`

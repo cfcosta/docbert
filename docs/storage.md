@@ -18,13 +18,13 @@ docbert finds the location in this sequence:
 
 In that root, docbert uses five storage layers:
 
-| Path / system                    | Role                                                                                                                             |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `config.db` (+ `config.db-lock`) | collections, contexts, document metadata, chunk manifests and chunk ownership, conversations, collection snapshots, and settings |
-| `embeddings.db` (+ `…-lock`)     | ColBERT embedding matrices, keyed by content-derived chunk ID                                                                    |
-| `tantivy/`                       | lexical search index                                                                                                             |
-| `plaid.idx`                      | PLAID semantic index — compressed centroid assignments over the embeddings for fast MaxSim                                       |
-| collection roots on disk         | source document contents for indexing, document reads, titles, and excerpts                                                      |
+| Path / system                    | Role                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `config.db` (+ `config.db-lock`) | collections, contexts, document metadata, chunk manifests and chunk ownership, collection snapshots, and settings |
+| `embeddings.db` (+ `…-lock`)     | ColBERT embedding matrices, keyed by content-derived chunk ID                                                     |
+| `tantivy/`                       | lexical search index                                                                                              |
+| `plaid.idx`                      | PLAID semantic index — compressed centroid assignments over the embeddings for fast MaxSim                        |
+| collection roots on disk         | source document contents for indexing, document reads, titles, and snippets                                       |
 
 The `*.db` files are LMDB single-file environments (`NO_SUB_DIR`). The `*-lock` files are LMDB's inter-process lock files. docbert rejects files that use the redb format from before 1.0 when it opens them (see [Legacy formats from releases before 1.0](#legacy-formats-from-releases-before-10)).
 
@@ -52,7 +52,7 @@ docbert does **not** keep the collection roots in the data directory, unless you
 
 `config.db` is the primary metadata and configuration database.
 
-`ConfigDb` opens a local [LMDB](https://www.symas.com/lmdb) environment through the [`heed`](https://docs.rs/heed) crate. LMDB gives docbert correct cross-process readers and writers. Thus you can safely run `docbert mcp`, `docbert web`, and CLI commands at the same time on one data directory. Next to the data file, LMDB writes a `<path>-lock` file (`config.db-lock` next to `config.db`) for its inter-process lock. The lock file is small, and docbert makes it again when necessary.
+`ConfigDb` opens a local [LMDB](https://www.symas.com/lmdb) environment through the [`heed`](https://docs.rs/heed) crate. LMDB gives docbert correct cross-process readers and writers. Thus you can safely run `docbert mcp` and CLI commands at the same time on one data directory. Next to the data file, LMDB writes a `<path>-lock` file (`config.db-lock` next to `config.db`) for its inter-process lock. The lock file is small, and docbert makes it again when necessary.
 
 `config.db` has these named LMDB databases:
 
@@ -61,11 +61,10 @@ docbert does **not** keep the collection roots in the data directory, unless you
 - `document_metadata`
 - `doc_chunks`
 - `chunk_owners`
-- `conversations`
 - `collection_merkle_snapshots`
 - `settings`
 
-The CLI, web runtime, and MCP runtime all use this database.
+The CLI and MCP server use this database.
 
 ## `embeddings.db`
 
@@ -80,20 +79,18 @@ The `tantivy/` directory keeps the lexical search index. It holds Tantivy's on-d
 docbert uses it for:
 
 - Hybrid-search candidate lists
-- The CLI and web retrieval paths that use BM25 or fuzzy search
+- The CLI and MCP retrieval paths that use BM25 or fuzzy search
 - Collection-wide delete or rebuild operations that rewrite the lexical state
 
 ## Collection roots on disk
 
 The collection roots that you add stay the primary source for the document contents.
 
-The read and write operations:
+Docbert uses source files in these operations.
 
 - The `sync` and `rebuild` commands find and read files from the collection roots
-- Web ingestion writes the uploaded source files into those roots
-- Web deletion removes source files from those roots
-- docbert makes search result titles and excerpts again from the files on disk when possible
-- Document retrieval endpoints read the files from disk
+- docbert makes search result titles and snippets again from the files on disk when possible
+- The CLI and MCP retrieval tools read the files from disk
 - Semantic search examines the on-disk contents to find if a document has a non-empty semantic body
 
 So docbert keeps **indexed state** on the local disk. But docbert continues to use the active filesystem for many read operations.
@@ -104,13 +101,12 @@ So docbert keeps **indexed state** on the local disk. But docbert continues to u
 
 `config.db` does not use a SQL schema.
 
-`config.db` is an LMDB environment with eight named databases. The keys have types (`&str` or `u64`). docbert keeps the values as binary blobs, and `ConfigDb` decodes them.
+`config.db` is an LMDB environment with seven active named databases. The keys have types (`&str` or `u64`). docbert keeps the values as binary blobs, and `ConfigDb` decodes them.
 
 The encoding patterns:
 
 - Most typed structs use checked `rkyv` serialization.
 - docbert keeps the string settings as encoded string values.
-- docbert keeps the JSON settings through `StoredJsonValue`.
 
 ## Table: `collections`
 
@@ -191,7 +187,7 @@ Important notes:
 - The same chunk text can appear twice in one document. This makes two entries with the same ID and different byte ranges.
 - docbert calculates `ChunkByteOffset` values from the manifest with `ConfigDb::get_chunk_offset_for_doc(doc_num_id, chunk_doc_id)`. docbert does not keep them for each chunk ID.
 - The search code finds a chunk's byte range. It gives `FinalResult.best_chunk_doc_id` to `get_chunk_offset_for_doc`. If a manifest or chunk entry is missing, docbert gives no chunk-range information.
-- docbert writes this during `sync`, `rebuild`, and web ingestion. `ConfigDb::remove_doc_chunks` and `batch_remove_doc_chunks` remove it. These update `chunk_owners` in the same transaction and keep the embedding rows.
+- docbert writes this during `sync` and `rebuild`. `ConfigDb::remove_doc_chunks` and `batch_remove_doc_chunks` remove it. These update `chunk_owners` in the same transaction and keep the embedding rows.
 
 ## Table: `chunk_owners`
 
@@ -210,36 +206,12 @@ Important notes:
 - This lets documents use the same chunk text. docbert keeps a record of each document that uses the chunk. Semantic search uses this to map a chunk hit in the PLAID index back to each document that contains the chunk.
 - `docbert clean` uses it for garbage collection. If a chunk ID has no document in `chunk_owners`, its embedding row is an orphan. `docbert clean` removes the orphan rows.
 
-## Table: `conversations`
-
-Purpose:
-
-- Keeps the chat conversations.
-
-Shape:
-
-- Key: the conversation ID (`&str`)
-- Value: the rkyv-encoded conversation record (`StoredConversation`)
-
-A conversation record contains:
-
-- The conversation metadata, for example `id`, `title`, `created_at`, and `updated_at`
-- The message history
-- The per-message roles, actors, parts, and optional sources
-
-docbert accepts records only in this rkyv format. If a record does not decode, docbert ignores it. A lookup by ID gives nothing. A list request ignores the record and writes a tracing warning. docbert can delete the record by ID.
-
-This is the backend state that docbert keeps for the web chat and conversation API.
-
-The file [`chat-and-conversations.md`](./chat-and-conversations.md) gives the full conversation model.
-
 ## Table: `collection_merkle_snapshots`
 
 Purpose:
 
 - Keeps one Merkle snapshot for each collection.
 - Lets `sync` compare snapshots to find new, changed, and deleted files.
-- Keeps web document mutations and indexing state aligned with the collection contents that `sync` finds.
 
 Shape:
 
@@ -259,90 +231,22 @@ Important notes:
 
 - `sync` calculates a new snapshot before it does the work. `sync` keeps the snapshot only after the work completes correctly.
 - `rebuild` keeps a new snapshot only after it completes correctly.
-- Web ingest and delete refresh the snapshot only after the mutation work completes fully.
 - If the operation does not complete correctly, docbert keeps the previous snapshot.
 
 ## Table: `settings`
 
-Purpose:
+Docbert stores retrieval settings as encoded strings.
 
-- Keeps general settings, the LLM settings, and document-scoped JSON metadata entries.
+- `model_name` holds the default retrieval model selected by `docbert model set`.
+- `embedding_model` identifies the model used to build the embeddings. A mismatch stops `sync` until the index is rebuilt.
 
-Shape:
+### Older data directories
 
-- Key: a string
-- Value: an encoded string or an encoded JSON blob. The helper selects which type docbert uses.
-
-This table has the most different functions in `config.db`.
-
-### Stable setting keys in use
-
-The implementation shows these keys:
-
-- `model_name`
-  - The default retrieval model that `docbert model set` selects.
-- `embedding_model`
-  - The model ID that docbert last used to calculate the embeddings.
-  - docbert uses this to stop `sync` when the active model does not agree with the embeddings in `embeddings.db`.
-- `llm_provider`
-  - The chat provider setting.
-- `llm_model`
-  - The chat model setting.
-- `llm_api_key`
-  - The chat API key, if docbert keeps it and it does not come from environment variables.
-- `llm_oauth:openai-codex`
-  - A JSON blob that holds the local ChatGPT Plus/Pro (Codex) OAuth session. docbert uses this blob for that provider.
-
-### Document-scoped settings entries
-
-The settings table also keeps per-document JSON user metadata under these keys:
-
-- `doc_meta:{doc_id}`
-
-The web document and search APIs use these to attach user metadata to documents.
-
-### Compatibility and cleanup note
-
-`ConfigDb::batch_remove_document_state` also removes keys with this prefix:
-
-- `doc_content:{doc_id}`
-
-The code removes those keys for cleanup safety. But the implementation does not write document contents into `config.db`.
-
-## Conversation and LLM settings storage
-
-You see two features that keep state in `config.db`. This state is more than the usual indexing metadata.
-
-### Conversations
-
-docbert keeps the conversation history in the `conversations` table.
-
-So the conversations continue when these restart:
-
-- `docbert web`
-- Other tools that will use the same `ConfigDb`
-
-### LLM settings
-
-The web settings API keeps the provider, model, and API-key selections in the `settings` table. It uses the `PersistedLlmSettings` helper.
-
-These keys:
-
-- `llm_provider`
-- `llm_model`
-- `llm_api_key`
-- `llm_oauth:openai-codex`
-  - The JSON-encoded OAuth credentials for the ChatGPT Plus/Pro (Codex) flow.
-
-docbert reads the LLM settings with this method:
-
-- If docbert has `llm_api_key`, docbert gives that value for API-key-backed providers.
-- If docbert does not have it and the provider is `openai`, docbert uses `OPENAI_API_KEY`.
-- If docbert does not have it and the provider is `anthropic`, docbert uses `ANTHROPIC_API_KEY`.
-- If the provider is `openai-codex`, docbert uses the different OAuth blob and not `llm_api_key`.
-- If that OAuth blob is near its end time, docbert refreshes it before it gives `/v1/settings/llm`.
-
-So the settings record on disk and the runtime value are not always the same.
+Opening an existing LMDB file leaves unrelated tables and settings intact.
+Older files may still contain conversation history and provider credentials.
+The MCP server does not read or expose these records. Protect backups accordingly.
+Removing a document's state also deletes its old `doc_content:{doc_id}` and
+`doc_meta:{doc_id}` keys without decoding them.
 
 ## Snapshot storage and change records
 
@@ -404,8 +308,7 @@ The schema includes:
 Important notes:
 
 - Tantivy keeps sufficient metadata to add information to retrieval results. Tantivy does not keep the body. The body bytes are only in the inverted index.
-- Tantivy is **not** the only source of the titles, excerpts, or document contents that docbert gives.
-- The web layer frequently reads the source file from disk again. It then makes the title and excerpt information again.
+- Tantivy is **not** the only source of the titles, snippets, or document contents that docbert gives.
 
 ## Storage lifecycle by operation
 
@@ -437,7 +340,7 @@ Important notes:
 
 - deleted documents from Tantivy
 - the chunk manifests of deleted documents from `config.db` `doc_chunks`, with the applicable `chunk_owners` entries
-- deleted document metadata and document user metadata from `config.db`
+- deleted document metadata and legacy document settings from `config.db`
 
 `sync` does not remove embedding rows. They stay in `embeddings.db` as a content-addressed cache. Only `docbert clean` removes embedding rows.
 
@@ -465,43 +368,6 @@ Important notes:
 
 `reindex` does not read or write the source files, embeddings, Tantivy, or other `config.db` tables. `reindex` retrains the PLAID index over all embeddings in `embeddings.db`. Use `reindex` only when the PLAID builder parameters changed (centroid count, codec bit-width, k-means iterations) and the embeddings stay correct.
 
-## Web document upload
-
-The upload writes these:
-
-- the source file into the collection root
-- a Tantivy entry for that document
-- the embedding rows for the document's chunks, keyed by content-derived chunk ID (a rewrite of a row for the same chunk text keeps the same bytes)
-- the document's chunk manifest in `doc_chunks`, with the applicable `chunk_owners` entries
-- `document_metadata`
-- the optional `doc_meta:{doc_id}` JSON metadata
-- the updated collection snapshot
-
-The upload does not update `plaid.idx`. Only `sync`, `rebuild`, or `reindex` make the PLAID index.
-
-## Web document delete
-
-The delete removes these:
-
-- the source file from the collection root
-- the document's chunk manifest from `doc_chunks`, with the applicable `chunk_owners` entries
-- the document metadata
-- the optional `doc_meta:{doc_id}` JSON metadata
-- the Tantivy entry
-
-Then the delete refreshes this:
-
-- the collection snapshot
-
-The delete does not touch `plaid.idx` or `embeddings.db`. The embedding rows stay as content-addressed cache entries. Searches ignore the chunks with an empty `chunk_owners` list. `docbert clean` removes the rows with no document in `chunk_owners`.
-
-## Web conversation and settings APIs
-
-These APIs write to:
-
-- `conversations`
-- `settings` (`llm_provider`, `llm_model`, `llm_api_key`, `llm_oauth:openai-codex`)
-
 ## Operational notes
 
 ## Rebuildability
@@ -513,7 +379,7 @@ The source files stay the primary source. Thus docbert can make most of these ag
 - The metadata
 - The collection snapshots
 
-A rebuild does **not** make all the data in `config.db` again from the documents. docbert keeps some state only in `config.db`. This state includes the collections, contexts, conversations, and LLM settings.
+A rebuild does **not** make all the data in `config.db` again from the documents. docbert keeps some state only in `config.db`. This state includes the collections, contexts and model settings.
 
 ## Model mismatch safety
 
@@ -532,7 +398,6 @@ docbert 1.0 removed all migration paths for data from previous releases. `docber
 - **redb-format `config.db` or `embeddings.db`** (releases before 1.0): `ConfigDb::open` and `EmbeddingDb::open` read the first nine bytes and reject redb files. `clean` repairs them below the open layer. For a legacy `embeddings.db`, `clean` deletes it, `plaid.idx`, and the per-document state. The collections stay in the database, and the next `sync` re-embeds all the documents. For a legacy `config.db`, `clean` removes all data in the data directory. Then you must add the collections again.
 - **`f32`-layout embedding rows** (pre-bf16 releases): reads reject them. `clean` removes the rows and removes the document state. Thus `sync` re-embeds the applicable documents. `clean` keeps and reuses the rows that are in the bf16 layout.
 - **`plaid.idx` versions 1–2**: docbert rejects them. `docbert reindex` (or a full `rebuild`) makes the index again from the embeddings in `embeddings.db`.
-- **conversation records from before 1.0** (payloads that do not use the rkyv format of docbert 1.0): reads ignore them. Lookups give nothing, and list requests ignore them with a warning. `docbert clean` does not touch them. To remove the record, delete the applicable conversation.
 
 docbert does not make or touch `.redb-bak` files. If previous releases made `.redb-bak` files, delete them by hand.
 
@@ -544,5 +409,3 @@ The LMDB env can report a database type or layout that is not correct. This does
 
 - [`architecture.md`](./architecture.md)
 - [`pipeline.md`](./pipeline.md)
-- [`chat-and-conversations.md`](./chat-and-conversations.md)
-- [`web-api.md`](./web-api.md)

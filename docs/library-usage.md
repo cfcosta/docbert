@@ -7,7 +7,6 @@ Use it to put docbert's storage, indexing, preparation, and search functions ins
 This page is about the public library API of `docbert-core`. It does not include the application-only parts, for example:
 
 - the `docbert` CLI command tree
-- `docbert web`
 - `docbert mcp`
 - clap argument parsing, or the runtime code in `crates/docbert`.
 
@@ -48,7 +47,7 @@ A typical setup has these four storage pieces:
 - `tantivy/`
 - one or more collection root directories on disk.
 
-`docbert-core` helps you use those pieces directly, but it does not give the application runtime that `docbert web` and `docbert mcp` add.
+`docbert-core` helps you use those pieces directly, but it does not give the application runtime provided by `docbert mcp`.
 
 ## Small search example
 
@@ -145,9 +144,6 @@ Its public functions include:
 - document metadata
 - collection Merkle snapshots
 - settings
-- the LLM settings in storage
-- conversations
-- document user metadata.
 
 If you use only the retrieval part, the most frequent operations are:
 
@@ -185,20 +181,6 @@ fn main() -> docbert_core::Result<()> {
     Ok(())
 }
 ```
-
-### Conversations and settings are part of the library too
-
-Even if your app does not build a web UI, these storage APIs are part of the public library API:
-
-- `set_conversation_typed`
-- `get_conversation_typed`
-- `list_conversations_typed`
-- `get_persisted_llm_settings`
-- `set_persisted_llm_settings`
-- `set_document_user_metadata`
-- `get_document_user_metadata`.
-
-So you can use `docbert-core` for custom apps. These apps want docbert-compatible conversation or metadata storage, and do not write the storage schema again.
 
 ## `SearchIndex`
 
@@ -317,7 +299,7 @@ fn main() -> docbert_core::Result<()> {
 
 ### Note on model choice
 
-`resolve_model(...)` is also public through `docbert_core::model_manager`. But it is an application function for the model-choice rules of the CLI and web runtime. These rules use this order: the CLI value, then the env var, then the config, then the built-in value.
+`resolve_model(...)` is also public through `docbert_core::model_manager`. But it is an application function for the model-choice rules of the CLI and MCP server. These rules use this order: the CLI value, then the env var, then the config, then the built-in value.
 
 If you use the library inside your app directly, you can use it too. But for many applications, we recommend that you select the model directly and make `ModelManager` yourself.
 
@@ -356,7 +338,6 @@ The primary prepared-document type is `preparation::SearchDocument`.
 Usually you make it through one of these functions. The function names have no prefix (`preparation::markdown`, not `prepare_markdown`):
 
 - `preparation::markdown(...)`: gives the small `MarkdownBody` with the title and searchable body. The other functions use it.
-- `preparation::uploaded(...)`: makes a full `SearchDocument`. It keeps the raw content so you can ingest or embed it again later.
 - `preparation::filesystem(...)`: makes a `SearchDocument`, but does not keep the raw content.
 - `preparation::supported_filesystem(...)`: reads a markdown, text, or PDF file from disk, then sends it through `filesystem`.
 
@@ -372,22 +353,13 @@ fn main() -> docbert_core::Result<()> {
     assert_eq!(prepared.title, "Guide");
     assert_eq!(prepared.searchable_body, "# Guide\n\nBody");
 
-    let uploaded = preparation::uploaded(
-        "notes",
-        "guide.md",
-        "# Guide\n\nBody",
-        None,
-        0,
-    );
-    assert!(uploaded.raw_content.is_some());
-
     let filesystem = preparation::filesystem(
         "notes",
         Path::new("guide.md"),
         "# Guide\n\nBody",
         1_700_000_000,
     );
-    assert!(filesystem.raw_content.is_none());
+    assert_eq!(filesystem.title, "Guide");
 
     Ok(())
 }
@@ -469,7 +441,7 @@ fn main() -> docbert_core::Result<()> {
         0,
     );
 
-    let chunks = preparation::collect_chunks(&[doc], config, |_| {});
+    let chunks = preparation::collect_chunks(&[doc], &config, |_| {});
     println!("chunks={}", chunks.len());
     Ok(())
 }
@@ -625,7 +597,7 @@ That type contains:
 - `title`
 - `best_chunk_doc_id`: an `Option<u64>` that holds the chunk id of the semantic-search match with the highest score. You give it with `doc_num_id` to `ConfigDb::get_chunk_offset_for_doc(doc_num_id, chunk_doc_id)` to find the byte range of the chunk in that document. The value is `None` for BM25-only hits, and for documents that docbert indexed before it recorded chunk offsets.
 
-To attach JSON metadata for your API or UI, use `results::enrich(...)`.
+To attach metadata from your own data source, use `results::enrich(...)`.
 
 ```rust,no_run
 use docbert_core::{ConfigDb, DataDir, ModelManager, SearchIndex};
@@ -653,7 +625,7 @@ fn main() -> docbert_core::Result<()> {
     )?;
 
     let hits = enrich(results, |doc_num_id| {
-        config_db.get_document_user_metadata(doc_num_id).ok().flatten()
+        Some(doc_num_id.into())
     });
 
     for hit in hits {
@@ -763,11 +735,8 @@ The library has:
 The application crate (`crates/docbert`) has:
 
 - the code that parses CLI arguments and subcommands
-- the web runtime state that continues while the program operates
 - the MCP runtime state that continues while the program operates
-- the routing definitions and HTTP response shapes
 - the higher-level commands for the sync and rebuild operations
-- the browser UI and chat runtime code.
 
 This is important when you write examples. For use inside an app, examples must use the library APIs directly, not the CLI.
 
@@ -776,5 +745,4 @@ This is important when you write examples. For use inside an app, examples must 
 - [`architecture.md`](./architecture.md)
 - [`pipeline.md`](./pipeline.md)
 - [`storage.md`](./storage.md)
-- [`web-api.md`](./web-api.md)
 - [`mcp.md`](./mcp.md)

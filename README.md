@@ -1,17 +1,13 @@
 # docbert
 
-docbert is a local document retrieval tool with three primary entrypoints:
+docbert gives editors and agents local document search over [MCP](./docs/mcp.md).
+Register a directory and index it with the CLI, then start `docbert mcp` from
+your client. The server communicates over standard input and output.
+You can also run the same searches from the command line.
 
-- A **CLI** that records, indexes, and searches collections
-- A **local web runtime** with a browser UI and an HTTP API
-- An **MCP server** for editor and agent integrations
-
-docbert uses a hybrid retrieval stack:
-
-- **Tantivy/BM25** for fast lexical retrieval
-- **ColBERT** for semantic reranking or semantic-only search
-
-docbert uses local files and local data. The collection directories that you record are the primary source of the documents.
+Tantivy finds keyword matches. ColBERT scores semantic matches through a
+PLAID index. Hybrid search combines the two rankings. Your files and
+indexes stay local.
 
 ## What it does
 
@@ -19,13 +15,11 @@ docbert has these functions:
 
 - Collections with names in filesystem directories
 - Incremental indexing with collection snapshots (`docbert sync`), full index rebuilding (`docbert rebuild`), and PLAID-only reindexing of the embeddings (`docbert reindex`)
-- Hybrid search with BM25 and ColBERT reranking
+- Hybrid search with BM25, ColBERT and reciprocal rank fusion
 - Semantic-only search with `docbert ssearch`
 - Markdown, plain text, and PDF files as document sources
 - Context strings for each collection (`docbert context add/list/remove`) that the retrieval tools use
 - Runtime diagnostics through `docbert doctor` (the available accelerators) and `docbert status`
-- Local web UI and JSON API through `docbert web`
-- Kept conversations and LLM settings for web UI chat, with ChatGPT Codex OAuth
 - MCP tools, prompt, and `bert://...` resources through `docbert mcp`
 - CPU, CUDA, Metal, Accelerate, and MKL backends through feature flags
 
@@ -50,9 +44,6 @@ docbert search "nginx config" --bm25-only
 
 # JSON output for scripts
 docbert search "release notes" --json
-
-# Start the local web UI + HTTP API
-docbert web --host 127.0.0.1 --port 3030
 
 # Start the MCP server over stdio
 docbert mcp
@@ -174,68 +165,17 @@ docbert get docs:api.md --json
 docbert multi-get "**/*.md" -c notes --files
 ```
 
-## Web UI and HTTP API
-
-The `docbert web` command starts one local process. This process supplies:
-
-- The browser UI
-- The `/v1` HTTP API
-
-Typical steps:
-
-```bash
-docbert collection add ~/notes --name notes
-docbert sync
-docbert web --host 127.0.0.1 --port 3030
-```
-
-The web runtime uses the same collection roots and local storage as the CLI.
-
-The web runtime includes these functions:
-
-- A search API at `/v1/search`
-- Document upload and delete endpoints that change the source files on disk and keep the indexed data in sync
-- Kept conversations and LLM settings for chat
-- One local process that supplies the SPA and the API
-
-Refer to:
-
-- [Web API reference](./docs/web-api.md)
-- [Chat, conversations, and LLM settings](./docs/chat-and-conversations.md)
-
-## Chat
-
-The chat in the web UI uses these parts:
-
-- The conversations in `config.db`
-- The LLM settings in `config.db`
-- The web API endpoints for conversations and settings
-- The orchestration of the docbert search and retrieval tools, in the browser and the runtime
-
-The chat authentication options include:
-
-- The providers that use an API key, for example OpenAI and Anthropic
-- ChatGPT Plus/Pro through the `openai-codex` provider, with local OAuth sign-in in Settings
-
-docbert keeps the conversations and the settings in the backend. The runtime and the UI control the chat prompts and the tool orchestration.
-
-Refer to:
-
-- [Chat, conversations, and LLM settings](./docs/chat-and-conversations.md)
-
 ## MCP server
 
 The `docbert mcp` command starts a stdio MCP server for editor and agent integrations.
 
-The MCP server has these parts:
+The server exposes `search`, `semantic_search`, `bm25_search`, `get`, `multi_get`
+and `status`, the `query` prompt and the `bert://{+path}` resource template.
+Run `docbert sync` after changing the source files. It can run while the
+server is connected.
 
-- Search tools
-- Retrieval tools
-- A status tool
-- One prompt
-- One `bert://{+path}` resource template
-
-Example Claude Desktop config:
+For a client that supports the Claude Desktop configuration format, add this
+entry to its configuration file.
 
 ```json
 {
@@ -281,8 +221,7 @@ docbert uses these environment variables:
 - `DOCBERT_MODEL`
 - `DOCBERT_LOG`
 - `DOCBERT_EMBEDDING_BATCH_SIZE`
-- `OPENAI_API_KEY`
-- `ANTHROPIC_API_KEY`
+- `DOCBERT_EMBEDDING_DTYPE`
 
 `DOCBERT_LOG` is the tracing filter for stderr logging. When you set this variable, it replaces the `-v` verbosity mapping. `DOCBERT_EMBEDDING_BATCH_SIZE` sets a different embedding batch size for indexing.
 
@@ -301,7 +240,7 @@ This data includes these files:
 - `plaid.idx`
 - `tantivy/`
 
-The `config.db` and `embeddings.db` files use LMDB through [`heed`](https://docs.rs/heed). Thus, the `docbert mcp`, `docbert web`, and CLI processes can use one data dir at the same time.
+The `config.db` and `embeddings.db` files use LMDB through [`heed`](https://docs.rs/heed). Thus, `docbert mcp` and CLI processes can use one data dir at the same time.
 
 docbert rejects data from releases before 1.0 and gives an error. This data includes redb-format files and `f32`-layout embeddings. You can use `docbert clean` to remove this data. Then you can use `docbert sync` to index it again.
 
@@ -320,11 +259,11 @@ Hybrid search does a BM25 search and a ColBERT/PLAID search for the same query. 
 3. RRF makes one ranking from the two ranked lists (`k = 60`). Each document gets a score of `1 / (k + rank_i)` from each list that contains it.
 4. docbert shows the top `--count` results, or all results with `--all`.
 
-RRF ignores `--min-score` because the RRF scores are not on the BM25 scale. docbert uses `--min-score` in `--bm25-only` mode and in semantic-only search (`docbert ssearch`, `POST /v1/search` with `mode=semantic`).
+RRF ignores `--min-score` because the RRF scores are not on the BM25 scale. docbert uses `--min-score` in `--bm25-only` mode and in semantic-only search (`docbert ssearch`, MCP `semantic_search`).
 
 Semantic-only search does not do a BM25 search. This search ranks the documents directly with the PLAID index.
 
-A PLAID index is necessary for the two modes. Without this index, search gives `Error::PlaidIndexMissing`, or HTTP 503 from the web API. You can make this index with `docbert sync`, `docbert rebuild`, or `docbert reindex`.
+A PLAID index is necessary for the two modes. Without this index, search gives `Error::PlaidIndexMissing`. You can make this index with `docbert sync`, `docbert rebuild`, or `docbert reindex`.
 
 Refer to:
 
@@ -339,8 +278,6 @@ Refer to:
 - [Storage reference](./docs/storage.md)
 - [Library usage (`docbert-core`)](./docs/library-usage.md)
 - [Dependency reference](./docs/dependencies.md)
-- [Web API reference](./docs/web-api.md)
-- [Chat, conversations, and LLM settings](./docs/chat-and-conversations.md)
 - [MCP reference](./docs/mcp.md)
 
 ## License
