@@ -56,7 +56,9 @@ const MAGIC: &[u8; 8] = b"PLAIDIDX";
 /// the stored embeddings (`docbert rebuild`).
 const FORMAT_VERSION: u32 = 3;
 
-/// Write `index` to `path`, creating or truncating the file as needed.
+/// Publish `index` by replacing `path` only after a complete write.
+/// A concurrent reader sees either the old file or the new one.
+/// The directory needs room for both during the write.
 ///
 /// # Errors
 ///
@@ -69,10 +71,14 @@ const FORMAT_VERSION: u32 = 3;
 /// [`PlaidError::Io`]: crate::PlaidError::Io
 /// [`PlaidError::InvalidIndex`]: crate::PlaidError::InvalidIndex
 pub fn save(index: &Index, path: &Path) -> Result<()> {
-    let file = File::create(path)?;
-    let mut writer = BufWriter::new(file);
-    write_index(index, &mut writer)?;
-    writer.flush()?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    {
+        let mut writer = BufWriter::new(file.as_file_mut());
+        write_index(index, &mut writer)?;
+        writer.flush()?;
+    }
+    file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -319,6 +325,29 @@ mod tests {
             k_centroids: 2,
             max_kmeans_iters: 50,
         }
+    }
+
+    #[test]
+    fn replacement_keeps_existing_readers_and_failed_writes_intact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("plaid.idx");
+        let mut index = build_index(&small_corpus(), default_params()).unwrap();
+        save(&index, &path).unwrap();
+        let mut open_reader = File::open(&path).unwrap();
+
+        index.doc_ids[0] = 42;
+        save(&index, &path).unwrap();
+        assert_eq!(read_index(&mut open_reader).unwrap().doc_ids[0], 10);
+        assert_eq!(load(&path).unwrap().doc_ids[0], 42);
+
+        let published = std::fs::read(&path).unwrap();
+        index.doc_residual_bytes.pop();
+        assert!(matches!(
+            save(&index, &path),
+            Err(PlaidError::InvalidIndex(_))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), published);
+        assert_eq!(tmp.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]
