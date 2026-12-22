@@ -167,6 +167,7 @@ mod tests {
         cli::RebuildArgs {
             collection: Some("notes".to_string()),
             embeddings_only,
+            refresh_embeddings: false,
             index_only,
         }
     }

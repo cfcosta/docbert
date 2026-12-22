@@ -95,9 +95,10 @@ The Merkle snapshot diff controls which files docbert selects. docbert keeps `mt
 
 The rebuild modes are:
 
-- The default rebuild re-indexes and re-embeds the files.
+- The default rebuild re-indexes all files and computes missing embeddings.
 - `--index-only` removes and rebuilds Tantivy and the document metadata. It does not remove the embeddings and does not make them again.
-- `--embeddings-only` removes and rebuilds the embeddings and the document metadata. It does not write the Tantivy entries again.
+- `--embeddings-only` updates the manifests, embeddings and metadata and skips Tantivy.
+- `--refresh-embeddings` also recomputes cached chunks. It works with a full rebuild or `--embeddings-only`. Duplicate chunks still share one computation per batch.
 
 If you set `--index-only` and `--embeddings-only` together, docbert does not read the documents. It updates only the metadata and the snapshots for these files.
 

@@ -284,11 +284,12 @@ This command rebuilds the indexed state from the source files.
 
 Options:
 
-| Option                    | Description                                                        |
-| ------------------------- | ------------------------------------------------------------------ |
-| `-c, --collection <name>` | Rebuilds one collection only.                                      |
-| `--embeddings-only`       | Recomputes the embeddings, but does not rebuild the Tantivy index. |
-| `--index-only`            | Rebuilds the Tantivy index, but does not recompute the embeddings. |
+| Option                    | Description                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| `-c, --collection <name>` | Rebuilds one collection only.                                                         |
+| `--embeddings-only`       | Updates the semantic index and skips Tantivy.                                         |
+| `--refresh-embeddings`    | Re-encodes matching cached chunks as well as new ones. Conflicts with `--index-only`. |
+| `--index-only`            | Rebuilds the Tantivy index, but does not recompute the embeddings.                    |
 
 Behavior notes:
 
@@ -298,7 +299,12 @@ Behavior notes:
 - If rebuild does not have an error, it changes the recorded embedding model.
 - Rebuild uses the same file walker as sync. For repo-backed collections, the walker obeys the Git ignore rules.
 
-Use rebuild when a clean indexing pass is necessary, or when you change models.
+By default, a matching model ID and chunk text reuse an existing embedding.
+After a change to the encoder arithmetic, run
+`docbert rebuild --refresh-embeddings` with all collection roots available.
+Refresh replaces rows for the chunks it processes. It keeps unrelated rows,
+including orphans. Check the command output for missing paths and load errors.
+Restart MCP processes still running the earlier binary to update the query encoder.
 
 Examples:
 
@@ -306,6 +312,7 @@ Examples:
 docbert rebuild
 docbert rebuild -c notes
 docbert rebuild --embeddings-only
+docbert rebuild --refresh-embeddings
 docbert rebuild --index-only
 ```
 

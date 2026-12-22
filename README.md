@@ -114,6 +114,15 @@ docbert rebuild -c docs
 docbert reindex
 ```
 
+**Upgrading an existing CUDA ModernBERT collection** — Run
+`docbert rebuild --refresh-embeddings` once with the updated binary
+and all collection roots available. Earlier CUDA attention could give
+wrong embeddings for batches with a maximum width of 66–129 tokens
+on models with a 128-token local window. The cache key contains the
+model ID and text, so ordinary rebuilds can reuse affected vectors.
+`reindex` only trains PLAID. See the [CUDA audit](docs/cuda-audit.md)
+for the test cases and precision limits.
+
 docbert does these tasks when it indexes files:
 
 - docbert finds the applicable files below each collection root.

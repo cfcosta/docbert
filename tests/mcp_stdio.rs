@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use docbert_core::{
     ConfigDb,
     DocumentId,
+    EmbeddingDb,
     SearchIndex,
     incremental::DocumentMetadata,
 };
@@ -248,7 +249,7 @@ async fn mcp_stdio_search_roundtrip() -> Result<(), Box<dyn std::error::Error>>
 
 #[tokio::test]
 #[ignore = "set DOCBERT_MODEL to a local GTE-ModernColBERT-v1 snapshot"]
-async fn semantic_mcp_search_uses_the_index_written_by_sync()
+async fn semantic_mcp_search_uses_refreshed_embeddings()
 -> Result<(), Box<dyn std::error::Error>> {
     let model = PathBuf::from(
         std::env::var_os("DOCBERT_MODEL").expect("local model directory"),
@@ -289,6 +290,36 @@ async fn semantic_mcp_search_uses_the_index_written_by_sync()
         "sync failed\n{}",
         String::from_utf8_lossy(&sync.stderr)
     );
+    // Simulate a cached vector from an older encoder revision. Rebuild
+    // normally reuses the same chunk ID, even if the arithmetic changed.
+    let cache = tempdir.path().join("embeddings.db");
+    let (id, original) = {
+        let db = EmbeddingDb::open(&cache)?;
+        let id = db.list_ids()?[0];
+        let row = db.load(id)?.unwrap();
+        assert!(row.data.iter().any(|&v| v != 0.));
+        db.store(id, row.num_tokens, row.dimension, &vec![0.; row.data.len()])?;
+        (id, row)
+    };
+    for refresh in [false, true] {
+        let mut command = std::process::Command::new(docbert_bin()?);
+        command.arg("--data-dir").arg(tempdir.path()).arg("rebuild");
+        if refresh {
+            command.args(["--refresh-embeddings", "--embeddings-only"]);
+        }
+        let result = command.output()?;
+        assert!(
+            result.status.success(),
+            "rebuild failed\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let row = EmbeddingDb::open(&cache)?.load(id)?.unwrap();
+        if refresh {
+            assert_eq!(row.data, original.data);
+        } else {
+            assert!(row.data.iter().all(|&v| v == 0.));
+        }
+    }
     let transport = TokioChildProcess::new(
         tokio::process::Command::new(docbert_bin()?).configure(|cmd| {
             cmd.arg("mcp").env("DOCBERT_DATA_DIR", tempdir.path());

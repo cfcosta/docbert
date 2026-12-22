@@ -120,13 +120,20 @@ fn initialize_indexing_runtime(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmbeddingMode {
+    Skip,
+    Reuse,
+    Refresh,
+}
+
 fn process_document_batch(
     config_db: &ConfigDb,
     runtime: &mut IndexingRuntime,
     collection: &str,
     document_batch: &indexing::DocumentLoadBatch,
     index_documents: bool,
-    embed_documents: bool,
+    embeddings: EmbeddingMode,
 ) -> error::Result<()> {
     log_load_failures(&document_batch.failures);
 
@@ -138,10 +145,10 @@ fn process_document_batch(
         .map(|d| d.did.numeric)
         .collect();
 
-    // Step 1: Plan chunks, embed any that aren't already cached, and
+    // Step 1: Plan chunks, embed any that need new vectors, and
     // record per-document manifests. Done before Tantivy so a model
     // failure doesn't leave committed index entries without manifests.
-    if embed_documents {
+    if embeddings != EmbeddingMode::Skip {
         let mut pb =
             create_progress_bar(document_batch.documents.len(), "Chunking");
         let mut per_doc_manifests: Vec<(
@@ -159,14 +166,15 @@ fn process_document_batch(
             let manifest: Vec<docbert_core::DocChunkEntry> =
                 plans.iter().map(|p| p.manifest_entry).collect();
             for plan in plans {
-                // Skip chunks the cache already holds and chunks
-                // already queued for embedding in this batch — same
-                // chunk text under the same model produces the same id
-                // and therefore the same embedding.
+                // Even a refresh only needs each distinct chunk once per
+                // batch. The chunk key covers text and model ID, so it
+                // cannot distinguish old and corrected kernel outputs.
                 if already_queued.contains(&plan.chunk_doc_id) {
                     continue;
                 }
-                if runtime.embedding_db.load(plan.chunk_doc_id)?.is_some() {
+                if embeddings == EmbeddingMode::Reuse
+                    && runtime.embedding_db.load(plan.chunk_doc_id)?.is_some()
+                {
                     continue;
                 }
                 already_queued.insert(plan.chunk_doc_id);
@@ -444,7 +452,13 @@ pub(crate) fn rebuild(
             name,
             &document_batch,
             !args.embeddings_only,
-            !args.index_only,
+            if args.index_only {
+                EmbeddingMode::Skip
+            } else if args.refresh_embeddings {
+                EmbeddingMode::Refresh
+            } else {
+                EmbeddingMode::Reuse
+            },
         );
         indexing::finalize_rebuild_snapshot(
             config_db,
@@ -507,10 +521,8 @@ fn release_encoder_before_plaid(
 /// in the embedding database, without re-running the encoder.
 ///
 /// Useful after changes to the PLAID builder itself (centroid count,
-/// codec bit-width, kmeans iters, …): `rebuild` would have to re-embed
-/// every document — a four-minute walk over the model for the current
-/// docbert corpus — before it even starts training centroids. This
-/// command skips straight to the train + encode step.
+/// codec bit-width, kmeans iters, …). This command skips discovery,
+/// chunking and embedding and starts at centroid training.
 pub(crate) fn reindex(data_dir: &DataDir) -> error::Result<()> {
     let total_start = Instant::now();
     let embedding_db = EmbeddingDb::open(&data_dir.embeddings_db())?;
@@ -679,7 +691,7 @@ pub(crate) fn sync(
                     name,
                     &document_batch,
                     true,
-                    true,
+                    EmbeddingMode::Reuse,
                 )?;
             }
 
@@ -865,18 +877,18 @@ mod tests {
             &crate::cli::RebuildArgs {
                 collection: Some("notes".to_string()),
                 embeddings_only: false,
+                refresh_embeddings: false,
                 index_only: true,
             },
         );
 
-        // index_documents=true, embed_documents=false
         process_document_batch(
             &config_db,
             &mut runtime,
             "notes",
             &batch,
             true,
-            false,
+            EmbeddingMode::Skip,
         )
         .unwrap();
 
@@ -938,6 +950,7 @@ mod tests {
             &crate::cli::RebuildArgs {
                 collection: Some("notes".to_string()),
                 embeddings_only: false,
+                refresh_embeddings: false,
                 index_only: true,
             },
         );
@@ -948,7 +961,7 @@ mod tests {
             "notes",
             &batch,
             true,
-            false,
+            EmbeddingMode::Skip,
         )
         .unwrap();
 

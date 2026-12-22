@@ -258,9 +258,13 @@ pub struct RebuildArgs {
     #[arg(short = 'c', long)]
     pub collection: Option<String>,
 
-    /// Only recompute ColBERT embeddings
+    /// Update ColBERT embeddings without rebuilding Tantivy
     #[arg(long)]
     pub embeddings_only: bool,
+
+    /// Re-encode even cached chunks, e.g. after an encoder correction
+    #[arg(long, conflicts_with = "index_only")]
+    pub refresh_embeddings: bool,
 
     /// Only rebuild the Tantivy index
     #[arg(long)]
@@ -601,6 +605,7 @@ mod tests {
             Command::Rebuild(args) => {
                 assert!(args.collection.is_none());
                 assert!(!args.embeddings_only);
+                assert!(!args.refresh_embeddings);
                 assert!(!args.index_only);
             }
             _ => panic!("expected rebuild command"),
@@ -615,15 +620,29 @@ mod tests {
             "-c",
             "notes",
             "--embeddings-only",
+            "--refresh-embeddings",
         ]);
         match cli.command {
             Command::Rebuild(args) => {
                 assert_eq!(args.collection.as_deref(), Some("notes"));
                 assert!(args.embeddings_only);
+                assert!(args.refresh_embeddings);
                 assert!(!args.index_only);
             }
             _ => panic!("expected rebuild command"),
         }
+    }
+
+    #[test]
+    fn cannot_refresh_embeddings_in_index_only_mode() {
+        let invalid = Cli::try_parse_from([
+            "docbert",
+            "rebuild",
+            "--index-only",
+            "--refresh-embeddings",
+        ])
+        .unwrap_err();
+        assert_eq!(invalid.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]

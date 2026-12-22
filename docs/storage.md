@@ -283,7 +283,11 @@ docbert writes each value in this format:
 - 4 bytes: the embedding dimension (`u32`, little-endian)
 - `token_count × dimension × 2` bytes: the `bf16` values (little-endian, 2 bytes each) in row-major sequence
 
-docbert keeps components at `bf16` precision. The encoder trunk calculates in bf16 on CUDA. Thus an `f32` layout has more mantissa bits. These bits are noise below the model's precision floor. Downstream, the PLAID index re-quantizes each token to 2 bits for each dimension.
+The final projection and normalization produce `f32` values even when the
+CUDA ModernBERT trunk uses `bf16`. Rounding those values to `bf16` for storage
+loses precision and can affect near ties. The writer rejects nonfinite
+components, including finite inputs that overflow when rounded. The PLAID
+codec later quantizes residuals to 2 bits per dimension by default.
 
 A bf16 component uses 2 bytes. An f32 component uses 4 bytes. `embeddings.db` uses much more space than the other files in the data directory. Thus the bf16 layout makes `embeddings.db` smaller.
 
@@ -358,7 +362,14 @@ Important notes:
 
 - `config.db` `settings.embedding_model`
 
-`rebuild` does not remove `embeddings.db`. It removes chunk manifests and document artifacts. It rewrites the Tantivy state and re-embeds the collections. Embedding rows are content-addressed. Thus a chunk with text that did not change maps to a row that docbert keeps. This is a cache hit, and docbert does not re-encode the chunk.
+`rebuild` keeps `embeddings.db`. A full rebuild replaces manifests,
+document artifacts and Tantivy entries. Chunks with matching text and
+model ID reuse their cached embedding by default. The key excludes
+the implementation version, device, precision and model revision.
+Use `docbert rebuild --refresh-embeddings` to replace those rows after an
+encoder correction or a change to the weights under the same name.
+The command only updates chunks it can read. Keep every collection
+root available and check warnings before relying on the new index.
 
 ## `docbert reindex`
 
