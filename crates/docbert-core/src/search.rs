@@ -395,14 +395,21 @@ fn run_semantic_leg(
         &raw_results,
         limit,
     )?;
+    rank_semantic(&mut ranked);
+    ranked.truncate(limit);
+
+    Ok((metadata, ranked))
+}
+
+/// Owners can share a chunk. Keep their order independent of the
+/// hash table iteration order, including at the RRF and display limits.
+fn rank_semantic(ranked: &mut [RankedDocument]) {
     ranked.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.doc_num_id.cmp(&b.doc_num_id))
     });
-    ranked.truncate(limit);
-
-    Ok((metadata, ranked))
 }
 
 /// Fan a list of chunk-level PLAID hits out to their owning documents
@@ -579,11 +586,7 @@ pub fn semantic(
         &raw_results,
         args.count,
     )?;
-    ranked.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    rank_semantic(&mut ranked);
 
     let mut results = semantic_final_results_from_ranked(
         &metadata,
@@ -1036,6 +1039,20 @@ mod tests {
             resolve_by_path(&db, "hello.md"),
             Some(("notes".to_string(), "hello.md".to_string()))
         );
+    }
+
+    #[test]
+    fn tied_chunk_owners_have_the_same_rank_in_every_input_order() {
+        let mut hits = [9, 4, 7, 3].map(|doc_num_id| RankedDocument {
+            doc_num_id,
+            best_chunk_doc_id: Some(42),
+            score: if doc_num_id == 7 { 2. } else { 1. },
+        });
+        for i in 1..4 {
+            hits.rotate_left(i);
+            rank_semantic(&mut hits);
+            assert_eq!(hits.each_ref().map(|h| h.doc_num_id), [7, 3, 4, 9]);
+        }
     }
 
     #[test]
