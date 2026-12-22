@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -90,13 +91,19 @@ def cases(tokenizer, config):
 
 
 @torch.inference_mode()
-def generate(snapshot, out):
+def generate(snapshot, out, dataset=None):
     out.mkdir(parents=True, exist_ok=True)
     config = read(snapshot / "config_sentence_transformers.json")
     tokenizer = Tokenizer.from_file(str(snapshot / "tokenizer.json"))
     tokenizer.no_padding()
     tokenizer.no_truncation()
-    batches = list(cases(tokenizer, config))
+    if dataset is None:
+        batches = list(cases(tokenizer, config))
+        workload = None
+    else:
+        import scifact
+
+        batches, workload = scifact.cases(dataset, tokenizer, config)
     trunk, info = AutoModel.from_pretrained(
         snapshot,
         local_files_only=True,
@@ -124,7 +131,11 @@ def generate(snapshot, out):
         projections.append([weights[key].float() for key in keys])
 
     reference = {}
-    for batch in batches:
+    for index, batch in enumerate(batches):
+        if workload and index % 16 == 0:
+            print(
+                f"PyTorch batch {index + 1}/{len(batches)}", file=sys.stderr, flush=True
+            )
         name, query = batch["name"], batch["query"]
         kind = "query" if query else "document"
         limit = config[f"{kind}_length"]
@@ -155,6 +166,7 @@ def generate(snapshot, out):
             raise ValueError(f"{name} produced {width} tokens")
     save_file(reference, out / "oracle.safetensors")
     (out / "inputs.json").write_text(json.dumps(batches))
+    (out / "workload.json").write_text(json.dumps(workload))
     (out / "snapshot.json").write_text(json.dumps(fingerprint(snapshot), indent=2))
 
 
@@ -200,8 +212,17 @@ def check(args):
             "mean_cos": cos.mean().item(),
             "max_abs": (a - r).abs().max().item(),
         }
-    lengths = ref["documents.lengths"]
-    expected, got = maxsim(ref, lengths), maxsim(actual, lengths)
+    workload = read(out / "workload.json") if (out / "workload.json").exists() else None
+    extra = {}
+    if workload is not None:
+        import scifact
+
+        expected, got, results, extra = scifact.compare(
+            workload, json.loads(batches), ref, actual, results
+        )
+    else:
+        lengths = ref["documents.lengths"]
+        expected, got = maxsim(ref, lengths), maxsim(actual, lengths)
     max_delta = (expected - got).abs().max().item()
     changes = (expected.argmax(1) != got.argmax(1)).sum().item()
     print(
@@ -212,6 +233,7 @@ def check(args):
                 "batches": results,
                 "max_score_delta": max_delta,
                 "top1_changes": changes,
+                **extra,
             },
             allow_nan=False,
         )
@@ -229,7 +251,8 @@ if __name__ == "__main__":
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("directory", type=Path)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("generate")
+    generator = actions.add_parser("generate")
+    generator.add_argument("--scifact", type=Path, help="path to BEIR scifact.zip")
     compare = actions.add_parser("check")
     compare.add_argument("binary", type=Path)
     compare.add_argument("mode", choices=["cpu", "cuda-f32", "cuda-bf16", "cuda-f16"])
@@ -237,6 +260,6 @@ if __name__ == "__main__":
     compare.add_argument("--max-score-delta", type=float, default=1e-4)
     options = parser.parse_args()
     if options.action == "generate":
-        generate(options.snapshot, options.directory)
+        generate(options.snapshot, options.directory, options.scifact)
     else:
         check(options)
