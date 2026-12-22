@@ -270,19 +270,6 @@ impl RotaryEmbedding {
     }
 }
 
-/// FlashAttention kernels only ship for F16/BF16, so a half-precision
-/// trunk passes through unchanged while an F32 trunk round-trips via
-/// F16. The F16 round-trip is safe even though a full F16 *trunk*
-/// overflows: attention inputs are post-LayerNorm and its outputs are
-/// convex combinations of V rows, so values stay far from ±65504.
-#[cfg(feature = "cuda")]
-fn flash_compat_dtype(dtype: DType) -> DType {
-    match dtype {
-        DType::F16 | DType::BF16 => dtype,
-        _ => DType::F16,
-    }
-}
-
 #[derive(Clone)]
 struct ModernBertAttention {
     qkv: Linear,
@@ -407,11 +394,6 @@ impl ModernBertAttention {
         ))?;
 
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
-        let orig_dtype = q.dtype();
-        let flash_dtype = flash_compat_dtype(orig_dtype);
-        let q = q.to_dtype(flash_dtype)?;
-        let k = k.to_dtype(flash_dtype)?;
-        let v = v.to_dtype(flash_dtype)?;
         let xs = match local_window {
             Some(window) => candle_flash_attn::flash_attn_windowed(
                 &q,
@@ -423,7 +405,6 @@ impl ModernBertAttention {
             )?,
             None => candle_flash_attn::flash_attn(&q, &k, &v, 1.0, false)?,
         };
-        let xs = xs.to_dtype(orig_dtype)?;
 
         let xs = xs.reshape((b, seq_len, d))?;
         let xs = xs.apply(&self.proj)?;
@@ -471,11 +452,6 @@ impl ModernBertAttention {
         let (q, k) = self
             .rotary_emb
             .apply_rotary_emb_packed(&q, &k, positions, valid_lens)?;
-        let orig_dtype = q.dtype();
-        let flash_dtype = flash_compat_dtype(orig_dtype);
-        let q = q.to_dtype(flash_dtype)?;
-        let k = k.to_dtype(flash_dtype)?;
-        let v = v.to_dtype(flash_dtype)?;
         let xs = match local_window {
             Some(window) => candle_flash_attn::flash_attn_varlen_windowed(
                 &q,
@@ -501,7 +477,6 @@ impl ModernBertAttention {
                 false,
             )?,
         };
-        let xs = xs.to_dtype(orig_dtype)?;
 
         let xs = xs.reshape((total_tokens, d))?;
         xs.apply(&self.proj)
@@ -545,17 +520,13 @@ impl ModernBertAttention {
         ))?;
 
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
-        let orig_dtype = q.dtype();
-        let flash_dtype = flash_compat_dtype(orig_dtype);
-        let q = q
-            .reshape((
-                b * seq_len,
-                self.num_attention_heads,
-                self.attention_head_size,
-            ))?
-            .to_dtype(flash_dtype)?;
-        let k = pack_varlen_thd(&k, valid_lens)?.to_dtype(flash_dtype)?;
-        let v = pack_varlen_thd(&v, valid_lens)?.to_dtype(flash_dtype)?;
+        let q = q.reshape((
+            b * seq_len,
+            self.num_attention_heads,
+            self.attention_head_size,
+        ))?;
+        let k = pack_varlen_thd(&k, valid_lens)?;
+        let v = pack_varlen_thd(&v, valid_lens)?;
         let xs = match local_window {
             Some(window) => candle_flash_attn::flash_attn_varlen_windowed(
                 &q,
@@ -581,7 +552,6 @@ impl ModernBertAttention {
                 false,
             )?,
         };
-        let xs = xs.to_dtype(orig_dtype)?;
 
         let xs = xs.reshape((b, seq_len, d))?;
         xs.apply(&self.proj)
@@ -1119,9 +1089,36 @@ impl ModernBert {
         Ok(xs)
     }
 
+    /// FlashAttention has no F32 kernel here. Honor an explicit F32
+    /// request throughout the encoder, including attention.
+    #[cfg(feature = "cuda")]
+    fn can_use_flash(&self) -> bool {
+        let weights = self.word_embeddings.embeddings();
+        weights.device().is_cuda()
+            && matches!(weights.dtype(), DType::F16 | DType::BF16)
+            && self.layers.first().is_some_and(|layer| {
+                let size = layer.attn.attention_head_size;
+                size <= 512 && size.is_multiple_of(8)
+            })
+    }
+
+    #[cfg(feature = "cuda")]
+    fn prefix_mask(xs: &Tensor, lengths: &[usize]) -> Result<Tensor> {
+        let (batch, width) = xs.dims2()?;
+        let mask: Vec<_> = lengths
+            .iter()
+            .flat_map(|&len| (0..width).map(move |col| u32::from(col < len)))
+            .collect();
+        Tensor::from_vec(mask, (batch, width), xs.device())
+    }
+
     #[cfg(feature = "cuda")]
     pub fn forward_unmasked(&self, xs: &Tensor) -> Result<Tensor> {
         validate_lengths(xs.dims2()?, self.max_positions, None)?;
+        if !self.can_use_flash() {
+            let mask = Tensor::ones(xs.dims(), DType::U32, xs.device())?;
+            return self.forward(xs, &mask);
+        }
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let window = flash_window(xs.dim(1)?, self.local_attention_size);
         for layer in self.layers.iter() {
@@ -1151,6 +1148,16 @@ impl ModernBert {
         valid_lens: &[usize],
     ) -> Result<Tensor> {
         validate_lengths(xs.dims2()?, self.max_positions, Some(valid_lens))?;
+        if !self.can_use_flash() {
+            let mask = Self::prefix_mask(xs, valid_lens)?;
+            let output = self.forward(xs, &mask)?;
+            let width = valid_lens.iter().copied().max().unwrap_or(0);
+            // Preserve the packed API's trimmed width and positive zero padding.
+            let keep = mask.unsqueeze(2)?.broadcast_as(output.dims())?;
+            return keep
+                .where_cond(&output, &output.zeros_like()?)?
+                .narrow(1, 0, width);
+        }
         let xs = xs.apply(&self.word_embeddings)?;
         let (seqlens, max_seq_len) =
             cumulative_seqlens(valid_lens, xs.device())?;
@@ -1229,15 +1236,10 @@ impl ModernBert {
         // diagonal when a sequence's key prefix is shorter than its
         // query rows, which diverges from ModernBERT's centered band.
         // Use the eager key mask to preserve all expansion outputs.
-        if window.is_some() && valid_lens.iter().any(|&len| len < seq_len) {
-            let mask: Vec<_> = valid_lens
-                .iter()
-                .flat_map(|&len| {
-                    (0..seq_len).map(move |col| u32::from(col < len))
-                })
-                .collect();
-            let mask = Tensor::from_vec(mask, (batch, seq_len), xs.device())?;
-            return self.forward(xs, &mask);
+        if !self.can_use_flash()
+            || (window.is_some() && valid_lens.iter().any(|&len| len < seq_len))
+        {
+            return self.forward(xs, &Self::prefix_mask(xs, valid_lens)?);
         }
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let uniform_q = vec![seq_len; batch];
@@ -1694,3 +1696,6 @@ mod residual_norm_tests {
         Ok(())
     }
 }
+
+#[cfg(all(test, feature = "cuda"))]
+mod flash_tests;

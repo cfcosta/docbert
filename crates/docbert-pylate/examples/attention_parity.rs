@@ -6,15 +6,11 @@
 //! valid tokens. Cases cover the uniform/ragged × short/long (sliding
 //! window inactive/active) matrix.
 //!
-//! The F32 run is the semantic gate: attention round-trips through
-//! F16 flash kernels but everything else stays F32, so min token
-//! cosines land at ~0.999. Anything far below that means a path is
-//! semantically wrong (wrong window, wrong rope positions, packing
-//! bugs, ...). `--dtype bf16` compares two BF16 trunks whose rounding
-//! differences amplify chaotically over 22 layers on these
-//! out-of-distribution random ids (worst rows can drop to ~0.6 even
-//! between correct paths), so BF16 numbers are only useful relative
-//! to a same-dtype baseline, not as a correctness gate.
+//! The F32 semantic gate compares CUDA to an eager CPU model on the
+//! same IDs. The F32 path must never silently use F16 attention.
+//! BF16 uses the eager BF16 CUDA trunk as a diagnostic. Layer rounding
+//! accumulates on random IDs, so the flash window also has an analytic
+//! single-layer test, independent of the full encoder.
 //!
 //! Usage: attention_parity [--dtype f32|bf16] [--model SNAPSHOT_DIR]
 //!        (requires CUDA and the HF model cache)
@@ -72,7 +68,7 @@ fn token_batch(
 /// Max abs diff plus overall and per-row min token cosine over each
 /// row's valid prefix. Per-row values pinpoint which sequence in a
 /// ragged batch diverges when something is wrong.
-fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f32, Vec<f32>) {
+fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f64, Vec<f64>) {
     assert_eq!(a.dims(), b.dims(), "output shape mismatch");
     let (batch, width, _) = a.dims3().expect("3d output");
     assert_eq!(batch, lens.len());
@@ -90,7 +86,7 @@ fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f32, Vec<f32>) {
                 .to_vec2()
                 .expect("vec2")
         };
-        let mut min_cos = 1f32;
+        let mut min_cos = 1f64;
         for (ta, tb) in take(a).iter().zip(&take(b)) {
             let (mut dot, mut na, mut nb) = (0f64, 0f64, 0f64);
             for (&x, &y) in ta.iter().zip(tb) {
@@ -104,11 +100,11 @@ fn compare(a: &Tensor, b: &Tensor, lens: &[usize]) -> (f32, f32, Vec<f32>) {
                 nb += f64::from(y) * f64::from(y);
             }
             assert!(na > 0. && nb > 0., "zero vector in valid row {row}");
-            min_cos = min_cos.min((dot / (na.sqrt() * nb.sqrt())) as f32);
+            min_cos = min_cos.min(dot / (na.sqrt() * nb.sqrt()));
         }
         row_min_cos.push(min_cos);
     }
-    let min_cos = row_min_cos.iter().copied().fold(1f32, f32::min);
+    let min_cos = row_min_cos.iter().copied().fold(1f64, f64::min);
     (max_abs, min_cos, row_min_cos)
 }
 
@@ -147,11 +143,33 @@ fn main() {
         serde_json::from_slice(&config_bytes).expect("parse config"),
     )
     .expect("supported config");
-    let vb = unsafe {
-        VarBuilder::from_mmaped_safetensors(&[weights], dtype, &device)
+    let load = |device: &Device| {
+        let vb = unsafe {
+            VarBuilder::from_mmaped_safetensors(
+                std::slice::from_ref(&weights),
+                dtype,
+                device,
+            )
             .expect("varbuilder")
+        };
+        ModernBert::load(vb, &config).expect("load model")
     };
-    let model = ModernBert::load(vb, &config).expect("load model");
+    let model = load(&device);
+    let reference_device = if dtype == DType::F32 {
+        Device::Cpu
+    } else {
+        device.clone()
+    };
+    let eager = if dtype == DType::F32 {
+        load(&reference_device)
+    } else {
+        model.clone()
+    };
+    let reference_forward = |ids: &Tensor, mask: &Tensor| {
+        let ids = ids.to_device(&reference_device).expect("reference ids");
+        let mask = mask.to_device(&reference_device).expect("reference mask");
+        eager.forward(&ids, &mask).expect("eager")
+    };
 
     // A token at position 0 can see positions 0..=64 in the local
     // layers. The first excluded token is at 65, at sequence length 66.
@@ -187,10 +205,10 @@ fn main() {
 
     let mut rng = Rng(0xDEC0DE);
     let mut results = serde_json::Map::new();
-    let mut worst = 1f32;
+    let mut worst = 1f64;
     for (name, lens) in cases {
         let (ids, mask) = token_batch(&mut rng, &lens, &device);
-        let reference = model.forward(&ids, &mask).expect("eager");
+        let reference = reference_forward(&ids, &mask);
         let uniform = lens.iter().all(|&l| l == lens[0]);
         let fast = if uniform {
             model.forward_unmasked(&ids).expect("unmasked")
@@ -210,45 +228,47 @@ fn main() {
         );
     }
 
-    // ColBERT query expansion: rows padded to a fixed 48 tokens where
-    // padding rows still produce outputs (they feed MaxSim) but must
-    // not act as keys. The eager mask only masks key columns, so it is
-    // the exact semantic reference; compare ALL rows, padded included.
-    let query_valid_lens = vec![9, 14, 21, 30, 39, 48, 5, 17];
-    let query_seq_len = 48;
-    let (ids, mask) = token_batch(
-        &mut rng,
-        &vec![query_seq_len; query_valid_lens.len()],
-        &device,
-    );
-    let mut mask_rows = mask.to_vec2::<u32>().expect("mask rows");
-    for (row, &len) in mask_rows.iter_mut().zip(&query_valid_lens) {
-        for (pos, slot) in row.iter_mut().enumerate() {
-            *slot = u32::from(pos < len);
-        }
+    // Expansion rows still produce outputs. Compare all output rows,
+    // including those with no valid key in the local band.
+    for (name, query_seq_len, query_valid_lens) in [
+        ("query_expansion", 48, vec![9, 14, 21, 30, 39, 48, 5, 17]),
+        ("query_65", 65, vec![1, 61, 65]),
+        ("query_66", 66, vec![1, 61, 66]),
+        ("query_96", 96, vec![9, 14, 21]),
+        ("query_full_96", 96, vec![96, 96]),
+        ("query_130", 130, vec![9, 14, 21]),
+    ] {
+        let all_rows = vec![query_seq_len; query_valid_lens.len()];
+        let (ids, _) = token_batch(&mut rng, &all_rows, &device);
+        let mask: Vec<_> = query_valid_lens
+            .iter()
+            .flat_map(|&length| {
+                (0..query_seq_len).map(move |col| u32::from(col < length))
+            })
+            .collect();
+        let mask = Tensor::from_vec(
+            mask,
+            (query_valid_lens.len(), query_seq_len),
+            &device,
+        )
+        .expect("query mask");
+        let reference = reference_forward(&ids, &mask);
+        let fast = model
+            .forward_query_varlen(&ids, &query_valid_lens)
+            .expect("query varlen");
+        let (max_abs, min_cos, row_min_cos) =
+            compare(&reference, &fast, &all_rows);
+        worst = worst.min(min_cos);
+        results.insert(
+            name.to_string(),
+            serde_json::json!({
+                "path": "query_varlen",
+                "max_abs_diff": max_abs,
+                "min_token_cosine": min_cos,
+                "row_min_cosine": row_min_cos,
+            }),
+        );
     }
-    let mask = Tensor::from_vec(
-        mask_rows.concat(),
-        (query_valid_lens.len(), query_seq_len),
-        &device,
-    )
-    .expect("query mask");
-    let reference = model.forward(&ids, &mask).expect("eager query");
-    let fast = model
-        .forward_query_varlen(&ids, &query_valid_lens)
-        .expect("query varlen");
-    let all_rows = vec![query_seq_len; query_valid_lens.len()];
-    let (max_abs, min_cos, row_min_cos) = compare(&reference, &fast, &all_rows);
-    worst = worst.min(min_cos);
-    results.insert(
-        "query_expansion".to_string(),
-        serde_json::json!({
-            "path": "query_varlen",
-            "max_abs_diff": max_abs,
-            "min_token_cosine": min_cos,
-            "row_min_cosine": row_min_cos,
-        }),
-    );
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::Value::Object(results))
