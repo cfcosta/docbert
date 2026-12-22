@@ -86,3 +86,65 @@ Changing one output bit caused the exact check to fail. The index driver
 already checked the rows, saved index and searches from each timed build.
 For the singleton command, append `--docs 16 --batch-size 64 --repeats 1`
 to the query example. These options control the preceding document work.
+
+**Failed control during the next experiment.** A separate checkout used the
+same Cargo target directory to rebuild the pre-QKV example. A subsequent
+index binary embedded the old nine-argument PTX entry point alongside
+a caller passing ten arguments. The CUDA launch succeeded but ignored
+the row stride. The index comparison stopped in pair one. The first
+mismatch was the first embedding component at byte offset 16, before
+training or packing. Inspection of the embedded PTX confirmed that the
+last parameter was 8 instead of 9 (zero based). Change `315c8ffc2547`
+gives the new entry point and module distinct names. Keep target
+directories separate per checkout and toolkit. Rebuilding restored the
+entire 4,248,224-byte output, SHA-256
+`50476de52b5a115c7b49eb2176601abb2be3482dfdcfe4f0e377f8d9432e9b99`.
+No timings from the mismatched binary are included.
+
+## Pack PLAID residuals directly
+
+Strata [forms bytes before storing KV rows](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/kv_q4.cu#L72-L121)
+and [gathers selected rows from packed storage](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/kv_q4.cu#L143-L178).
+DocBERT can apply both ideas to its existing residual format. The learned
+cutoffs, centroid IDs, per-bucket weights and byte order remain unchanged.
+Strata's Q4 scales and KV layout are specific to its models.
+
+Compare `c479aeb1c4a1` with `18d49c7ee41e`. The baseline uses the stable
+assignment kernel and Candle to gather a full centroid matrix, subtract,
+count cutoff hits, pad, shift and sum. The replacement writes one byte per
+thread. It gathers just the required centroid channels, uses F32 subtraction
+and counts equal cutoffs in the upper bucket. Four- and eight-bit codes use
+a binary upper bound. Eight bits previously required 255 full-tile cutoff
+comparisons. High unused slots in each last byte stay zero.
+
+The tests use both scalar packing and the previous CUDA path. They include
+every cutoff, adjacent representable values, repeated boundaries, signed
+zero, subnormals, odd offsets, strided inputs and dimensions 1, 7, 13, 64,
+128, 129 and 1,536. IDs are checked on device before dereference and on
+host before return. Both new tests passed memcheck, racecheck, initcheck
+and synccheck. A full build on SciFact with each implementation produced
+identical query tensors and persisted index bytes.
+
+The [PLAID command](cuda-audit.md#timing-and-exact-comparisons) takes
+optional `ROWS CENTROIDS BITS` after the pair count. Each row measures
+a resident F32 tile, including assignment, host checks, device state
+setup and transfer of final IDs and bytes. The stricter driver checks
+every sample, so compare sides within a row.
+
+| Rows / centers / bits                             | Candle ms | Direct ms | Speedup |  Wins |
+| ------------------------------------------------- | --------: | --------: | ------: | ----: |
+| [65,536 / 256 / 1](benchmarks/cuda/pack1.json)    |     5.785 |     2.454 |   2.37× | 12/12 |
+| [65,536 / 256 / 2](benchmarks/cuda/pack.json)     |     9.012 |     4.460 |   2.00× | 12/12 |
+| [65,536 / 256 / 4](benchmarks/cuda/pack4.json)    |    16.231 |     6.700 |   2.43× | 12/12 |
+| [8,192 / 128 / 8](benchmarks/cuda/pack8.json)     |    15.490 |     0.324 |  48.07× | 12/12 |
+| [1,024 / 32 / 2](benchmarks/cuda/pack-small.json) |     0.134 |     0.064 |   2.08× | 12/12 |
+
+[Same binary](benchmarks/cuda/tile-control.json) gave 1.018× for encoding.
+[Reversing the two-bit comparison](benchmarks/cuda/pack-reversed.json)
+reproduced the gain (4.464 vs 9.001 ms). The unchanged search stage
+appeared 4% slower in the first comparison. It split 6/12 in the reverse
+run. [Isolated retrieval on SciFact](benchmarks/cuda/replay-pack.json)
+gave 1.005× on a fixed index. The [128-chunk build](benchmarks/cuda/pack-index.json)
+took 356.95 vs 358.25 ms and the [reverse run](benchmarks/cuda/pack-index-reversed.json)
+took 352.16 vs 351.98 ms. The local packing gain is repeatable. The small
+build and search timings show no repeatable change.
