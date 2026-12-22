@@ -1,0 +1,114 @@
+"""Run AB/BA pairs and reject changed timed outputs, including padding.
+
+Usage: bench-cuda.py MODE BASELINE CANDIDATE PAIRS [benchmark arguments ...]
+MODE is plaid, documents, or queries. Redirect standard output to save the run.
+Both binaries must implement the same version of the benchmark interface.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(exe, mode, flags, dump):
+    if mode == "plaid":
+        command = [exe, dump, *flags]
+    else:
+        command = [exe, "--timed-corpus", "--dump", dump, *flags]
+        if mode == "queries":
+            command.append("--queries")
+    result = json.loads(subprocess.check_output(command))
+    if mode == "plaid":
+        # Each process records 21 synchronized samples per operation.
+        times = {
+            k: statistics.median(result[k])
+            for k in ("assignment_ms", "encoding_ms", "search_ms")
+        }
+    else:
+        if "Cuda" not in result["device"]:
+            raise ValueError("expected CUDA")
+        if mode == "queries":
+            times = {k: result[k] for k in ("query_ms_p50", "query_ms_p95")}
+        else:
+            times = {"wall_ms": statistics.median(result["wall_ms"])}
+    if any(not math.isfinite(t) or t <= 0 for t in times.values()):
+        raise ValueError(f"invalid timings {times}")
+    if dump.stat().st_size == 0:
+        raise ValueError("empty output")
+    digest = sha256(dump)
+    dump.unlink()
+    return times, digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["plaid", "documents", "queries"])
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("pairs", type=int)
+    parser.add_argument("flags", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.pairs < 2 or args.pairs % 2:
+        parser.error("use a positive even number of pairs")
+    if set(args.flags) & {
+        "--cpu",
+        "--queries",
+        "--dump",
+        "--compare",
+        "--timed-corpus",
+    }:
+        parser.error("the runner selects the backend, corpus and dump paths")
+    binaries = {"a": args.baseline.resolve(), "b": args.candidate.resolve()}
+    flags = args.flags.copy()
+    if "--model" in flags:
+        i = flags.index("--model") + 1
+        model = Path(flags[i]).resolve()
+        if not model.is_dir():
+            parser.error("--model requires a local snapshot")
+        flags[i] = model.name
+    output = {
+        "mode": args.mode,
+        "args": flags,
+        "binaries": {key: sha256(exe) for key, exe in binaries.items()},
+        "pairs": [],
+    }
+    with TemporaryDirectory() as tmp:
+        dump = Path(tmp) / "output.bin"
+        for i in range(args.pairs):
+            order = "ab" if i % 2 == 0 else "ba"
+            pair = {}
+            for key in order:
+                times, digest = run(binaries[key], args.mode, args.flags, dump)
+                if output.setdefault("dump_sha256", digest) != digest:
+                    raise ValueError(f"output changed in pair {i + 1}, binary {key}")
+                pair[key] = times
+            print(i + 1, order, pair, file=sys.stderr, flush=True)
+            output["pairs"].append(pair)
+    summary = {}
+    for metric in output["pairs"][0]["a"]:
+        a = [p["a"][metric] for p in output["pairs"]]
+        b = [p["b"][metric] for p in output["pairs"]]
+        ratios = [x / y for x, y in zip(a, b, strict=True)]
+        summary[metric] = {
+            "a": statistics.median(a),
+            "b": statistics.median(b),
+            "median_speedup": statistics.median(ratios),
+            "wins": sum(x > 1 for x in ratios),
+        }
+    output["summary"] = summary
+    print(json.dumps(output, allow_nan=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
