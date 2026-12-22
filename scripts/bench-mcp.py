@@ -11,6 +11,7 @@ import json
 import math
 import os
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,65 @@ from scifact import SHA256, read_archive
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def index_layout(path):
+    """Measure the v3 shape independently of diagnostic logging."""
+    size = path.stat().st_size
+    with path.open("rb") as file:
+        magic, version, dim, bits, k, _, n = struct.unpack("<8sIIIIIQ", file.read(36))
+        if (magic, version) != (b"PLAIDIDX", 3) or bits not in (1, 2, 4, 8):
+            raise ValueError("expected a DocBERT v3 index")
+        file.seek(4 * (k * dim + (2 << bits) - 1) + n * 8, 1)
+        if not n or not k or not dim or file.tell() + n * 4 > size:
+            raise ValueError("invalid index dimensions")
+        counts = struct.unpack(f"<{n}I", file.read(n * 4))
+        rows = sum(counts)
+        if not all(counts) or file.tell() + rows * (4 + (dim * bits + 7) // 8) != size:
+            raise ValueError("invalid token counts or file length")
+    return {
+        "chunks": n,
+        "tokens": rows,
+        "dim": dim,
+        "bits": bits,
+        "centers": k,
+        "file_bytes": size,
+        "cache_bound_bytes": rows * dim * 4 + 8 * n,
+    }
+
+
+def fixture(args, directory, corpus, *, preparing=False):
+    root = directory / "scifact"
+    if len(list(root.iterdir())) != len(corpus) or any(
+        (root / f"{key}.md").read_bytes() != text.encode()
+        for key, text in corpus.items()
+    ):
+        raise ValueError("the input files differ from the pinned archive")
+    index = directory / "data/plaid.idx"
+    data = {
+        "dataset": SHA256,
+        "docs": len(corpus),
+        "dtype": args.dtype,
+        "model": args.model.name,
+        "model_files": {
+            str(path.relative_to(args.model)): digest(path)
+            for ext in ("json", "safetensors")
+            for path in sorted(args.model.rglob("*." + ext))
+        },
+        "device": "cuda",
+        "index": digest(index),
+        "layout": index_layout(index),
+    }
+    manifest = directory / "fixture.json"
+    if preparing:
+        data["prepared_by"] = digest(args.exe)
+        manifest.write_text(json.dumps(data, indent=2))
+    else:
+        expected = json.loads(manifest.read_text())
+        data["prepared_by"] = expected["prepared_by"]
+        if data != expected:
+            raise ValueError("fixture changed or does not match this model and dtype")
+    return data
 
 
 def prepare(args, corpus, env):
@@ -39,7 +99,21 @@ def prepare(args, corpus, env):
         check=True,
         stdout=sys.stderr,
     )
-    subprocess.run([args.exe, "sync"], env=env, check=True, stdout=sys.stderr)
+    sync = subprocess.run(
+        [args.exe, "sync"],
+        env=env,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    print(sync.stdout, file=sys.stderr)
+    if (
+        sync.returncode
+        or f"device=cuda, dtype={args.dtype}" not in sync.stdout
+        or "Sync complete" not in sync.stdout
+    ):
+        raise ValueError("expected a successful CUDA sync at the requested precision")
 
 
 def request(server, seq, method, params):
@@ -91,6 +165,16 @@ def replay(args, env, exe, mode, queries, judgments):
         DOCBERT_PLAID_SEARCH={"stream": "exhaustive"}.get(mode, mode),
         DOCBERT_PLAID_CACHE_MIB="0" if mode == "stream" else "512",
     )
+    # The original revision predates the policy and dispatch diagnostics.
+    # It may only be used as the historical arm of a release comparison.
+    if mode == "original":
+        del env["DOCBERT_PLAID_SEARCH"]
+        del env["DOCBERT_PLAID_CACHE_MIB"]
+        help_text = subprocess.check_output(
+            [exe, "rebuild", "--help"], env=env, text=True
+        )
+        if "--refresh-embeddings" in help_text:
+            raise ValueError("expected the pre-audit revision")
     output = {}
     with (
         tempfile.TemporaryFile(mode="w+t") as log,
@@ -198,6 +282,10 @@ def replay(args, env, exe, mode, queries, judgments):
                 print(logs[-3000:], file=sys.stderr)
     if server.returncode:
         raise RuntimeError(logs[-3000:])
+    if mode == "original":
+        if "PLAID exhaustive search" in logs or "PLAID shortlist search" in logs:
+            raise ValueError("the original executable predates policy dispatch")
+        return output
     expected = {
         "auto": "exhaustive search with resident rows",
         "shortlist": "shortlist search",
@@ -214,6 +302,9 @@ def paired(args, env, queries, judgments):
     a = args.baseline.resolve() if args.baseline else args.exe
     modes = {"a": args.baseline_mode or args.mode, "b": args.mode}
     exes = {"a": a, "b": args.exe}
+    historical = args.action == "release"
+    if historical:
+        modes["a"] = "original"
     result = {
         "modes": modes,
         "commands": {key: digest(path) for key, path in exes.items()},
@@ -223,13 +314,24 @@ def paired(args, env, queries, judgments):
     for i in range(args.pairs):
         pair = {}
         for side in "ab" if i % 2 == 0 else "ba":
-            run = replay(args, env, exes[side], modes[side], queries, judgments)
+            side_env = env
+            expected_rows = result["responses"]
+            if historical:
+                # Independent indexes and a changed ranking policy. Require
+                # repeatability within each build. Never report an equal-output
+                # speedup for this comparison.
+                expected_rows = expected_rows.setdefault(side, {})
+                if side == "a":
+                    side_env = dict(
+                        env, DOCBERT_DATA_DIR=str(args.baseline_directory / "data")
+                    )
+            run = replay(args, side_env, exes[side], modes[side], queries, judgments)
             pair[side] = {}
             for tool, row in run.items():
                 pair[side][tool] = {
                     k: row.pop(k) for k in ("first_ms", "p50", "p95", "total_ms")
                 }
-                expected = result["responses"].setdefault(tool, row)
+                expected = expected_rows.setdefault(tool, row)
                 if row != expected:
                     raise ValueError(
                         f"{tool} responses changed in pair {i + 1}{side} at fixed precision: {expected} vs {row}"
@@ -250,6 +352,9 @@ def paired(args, env, queries, judgments):
         for k in ("first_ms", "p50", "p95", "total_ms"):
             a = [pair["a"][tool][k] for pair in result["pairs"]]
             b = [pair["b"][tool][k] for pair in result["pairs"]]
+            if historical:
+                summary[k] = {"a": statistics.median(a), "b": statistics.median(b)}
+                continue
             ratios = [x / y for x, y in zip(a, b, strict=True)]
             summary[k] = {
                 "a": statistics.median(a),
@@ -262,7 +367,7 @@ def paired(args, env, queries, judgments):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "replay"))
+    parser.add_argument("action", choices=("prepare", "replay", "release"))
     parser.add_argument("exe", type=Path)
     parser.add_argument("model", type=Path)
     parser.add_argument("archive", type=Path)
@@ -289,7 +394,27 @@ def main():
     parser.add_argument(
         "--baseline-mode", choices=modes, help="mode for A (defaults to the same mode)"
     )
+    parser.add_argument(
+        "--baseline-directory",
+        type=Path,
+        help="separate pre-audit fixture for the release action only",
+    )
     args = parser.parse_args()
+    if args.action == "release":
+        if (
+            not args.baseline
+            or not args.baseline_directory
+            or args.baseline_mode
+            or not args.pairs
+        ):
+            parser.error(
+                "release requires --baseline, --baseline-directory and --pairs, with no --baseline-mode"
+            )
+        args.baseline_directory = args.baseline_directory.resolve()
+        if args.directory.resolve() == args.baseline_directory:
+            parser.error("release needs separate data directories")
+    elif args.baseline_directory:
+        parser.error("use --baseline-directory only with release")
     if len(set(args.tools)) != len(args.tools) or not 5 <= args.count <= 300:
         parser.error("use distinct tools and 5 to 300 queries")
     if (
@@ -318,16 +443,22 @@ def main():
             raise RuntimeError("requires CUDA")
     if args.action == "prepare":
         prepare(args, corpus, env)
-    index = args.directory / "data/plaid.idx"
-    report = {
-        "dataset": SHA256,
-        "model": args.model.name,
-        "dtype": args.dtype,
-        "docs": len(corpus),
-        "index": digest(index),
-        "device": "cuda",
-    }
-    if args.action == "replay" and args.pairs:
+    report = fixture(args, args.directory, corpus, preparing=args.action == "prepare")
+    checks = [(args.directory, report)]
+    if args.action == "release":
+        baseline = fixture(args, args.baseline_directory, corpus)
+        if baseline["prepared_by"] != digest(args.baseline) or report[
+            "prepared_by"
+        ] != digest(args.exe):
+            raise ValueError(
+                "each release fixture must be prepared by the corresponding executable"
+            )
+        report["baseline"] = baseline
+        checks.append((args.baseline_directory, baseline))
+        report["comparison"] = (
+            "different indexes and ranking policies, stable responses within each arm"
+        )
+    if args.pairs:
         report.update(paired(args, env, queries, judgments))
     else:
         report["command"] = digest(args.exe)
@@ -336,8 +467,9 @@ def main():
                 mode=args.mode,
                 responses=replay(args, env, args.exe, args.mode, queries, judgments),
             )
-    if report["index"] != digest(index):
-        raise RuntimeError("index changed during replay")
+    for directory, data in checks:
+        if data["index"] != digest(directory / "data/plaid.idx"):
+            raise RuntimeError("index changed during replay")
     print(json.dumps(report, indent=2, allow_nan=False))
 
 
