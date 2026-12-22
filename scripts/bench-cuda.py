@@ -1,7 +1,7 @@
 """Run AB/BA pairs and reject changed timed outputs, including padding.
 
 Usage: bench-cuda.py MODE BASELINE CANDIDATE PAIRS [benchmark arguments ...]
-MODE is plaid, documents, or queries. Redirect standard output to save the run.
+MODE is plaid, documents, queries or index. Redirect standard output to save the run.
 Both binaries must implement the same version of the benchmark interface.
 """
 
@@ -24,6 +24,8 @@ def sha256(path):
 def run(exe, mode, flags, dump):
     if mode == "plaid":
         command = [exe, dump, *flags]
+    elif mode == "index":
+        command = [exe, "--plaid", "--dump", dump, *flags]
     else:
         command = [exe, "--timed-corpus", "--dump", dump, *flags]
         if mode == "queries":
@@ -36,9 +38,14 @@ def run(exe, mode, flags, dump):
             for k in ("assignment_ms", "encoding_ms", "search_ms")
         }
     else:
-        if "Cuda" not in result["device"]:
+        if "cuda" not in result["device"].lower():
             raise ValueError("expected CUDA")
-        if mode == "queries":
+        if mode == "index":
+            times = {
+                k: statistics.median(result[k])
+                for k in ("wall_ms", "plaid_ms", "total_ms")
+            }
+        elif mode == "queries":
             times = {k: result[k] for k in ("query_ms_p50", "query_ms_p95")}
         else:
             times = {"wall_ms": statistics.median(result["wall_ms"])}
@@ -48,12 +55,28 @@ def run(exe, mode, flags, dump):
         raise ValueError("empty output")
     digest = sha256(dump)
     dump.unlink()
-    return times, digest
+    runtime = {
+        key: result[key]
+        for key in (
+            "device",
+            "dtype",
+            "batch_size",
+            "submission_batch",
+            "docs",
+            "total_valid_tokens",
+            "repeats",
+            "rows",
+            "centroids",
+            "bits",
+        )
+        if key in result
+    }
+    return times, digest, runtime
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["plaid", "documents", "queries"])
+    parser.add_argument("mode", choices=["plaid", "documents", "queries", "index"])
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("pairs", type=int)
@@ -67,6 +90,7 @@ def main():
         "--dump",
         "--compare",
         "--timed-corpus",
+        "--plaid",
     }:
         parser.error("the runner selects the backend, corpus and dump paths")
     binaries = {"a": args.baseline.resolve(), "b": args.candidate.resolve()}
@@ -89,7 +113,9 @@ def main():
             order = "ab" if i % 2 == 0 else "ba"
             pair = {}
             for key in order:
-                times, digest = run(binaries[key], args.mode, args.flags, dump)
+                times, digest, runtime = run(binaries[key], args.mode, args.flags, dump)
+                if output.setdefault("runtime", runtime) != runtime:
+                    raise ValueError(f"runtime changed in pair {i + 1}, binary {key}")
                 if output.setdefault("dump_sha256", digest) != digest:
                     raise ValueError(f"output changed in pair {i + 1}, binary {key}")
                 pair[key] = times
