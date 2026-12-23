@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -16,13 +17,14 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import lmdb
 from bench_fixture import check_default, digest
 from latency import percentiles_ms
 from scifact import DATASETS, read_archive
 
 
 def tables(path):
+    import lmdb
+
     result = {}
     with lmdb.open(
         str(path), subdir=False, create=False, readonly=True, max_dbs=16
@@ -42,7 +44,33 @@ def tables(path):
     return result
 
 
-def run(exe, args):
+def transfer_counts(logs, chunks):
+    """Require an actual packed transfer for every indexed chunk."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", logs)
+    marker = "CUDA packed pooling inputs"
+    rows = [
+        tuple(map(int, row))
+        for row in re.findall(
+            marker + r"\s+documents=(\d+)\s+dense=(\d+)\s+packed=(\d+)", plain
+        )
+    ]
+    if (
+        not rows
+        or len(rows) != plain.count(marker)
+        or sum(n for n, _, _ in rows) != chunks
+        or any(not n or not 0 < packed < dense for n, dense, packed in rows)
+    ):
+        raise ValueError("missing or invalid CUDA packing diagnostics")
+    return {
+        "submissions": len(rows),
+        "dense_bytes": 4 * sum(d for _, d, _ in rows),
+        "selected_bytes": 4 * sum(p for _, _, p in rows),
+        "flag_bytes": 4 * len(rows),
+        "plan_bytes": 8 * chunks,
+    }
+
+
+def run(exe, args, side):
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
         env = dict(
@@ -52,6 +80,8 @@ def run(exe, args):
             DOCBERT_DATA_DIR=tmp,
             HF_HUB_OFFLINE="1",
         )
+        if args.require_packed:
+            env["DOCBERT_LOG"] = "warn,docbert_core::embedding::cuda=debug"
         cwd = args.source.parent if args.default_model else None
         if args.default_model:
             del env["DOCBERT_MODEL"]
@@ -89,10 +119,18 @@ def run(exe, args):
         count = report["embedding"]["embeddings"]["count"]
         if not count or count != report["config"]["chunk_owners"]["count"]:
             raise ValueError("unexpected owner count")
-        return elapsed, report
+        transfer = None
+        if args.require_packed:
+            if side == "b":
+                transfer = transfer_counts(logs, count)
+            elif "CUDA packed pooling inputs" in logs:
+                raise ValueError("expected the dense baseline")
+        return elapsed, report, transfer
 
 
 def main():
+    import lmdb
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
@@ -100,6 +138,11 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument(
         "source", type=Path, help="corpus subdirectory created by bench-mcp.py prepare"
+    )
+    parser.add_argument(
+        "--require-packed",
+        action="store_true",
+        help="check that only B packed pooling inputs and require coverage of every chunk",
     )
     parser.add_argument("--dataset", choices=DATASETS, default="scifact")
     parser.add_argument("--pairs", type=int, default=4)
@@ -142,7 +185,12 @@ def main():
     for i in range(args.pairs):
         pair = {}
         for key in "ab" if i % 2 == 0 else "ba":
-            elapsed, data = run(exes[key], args)
+            elapsed, data, transfer = run(exes[key], args, key)
+            if (
+                transfer is not None
+                and result.setdefault("transfer", transfer) != transfer
+            ):
+                raise ValueError("transfer sizes changed between runs")
             if args.default_model and data["index"] != fixture["index"]:
                 raise ValueError("fresh sync differs from the prepared MCP index")
             expected = result.setdefault("outputs", data)

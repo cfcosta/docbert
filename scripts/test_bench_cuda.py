@@ -16,6 +16,38 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 
+class Transfer(unittest.TestCase):
+    def test_count_every_packed_chunk_and_include_metadata(self):
+        spec = importlib.util.spec_from_file_location(
+            "bench_sync", Path(__file__).with_name("bench-sync.py")
+        )
+        sync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sync)
+        line = "CUDA packed pooling inputs documents=2 dense=16 packed=10\n"
+        self.assertEqual(
+            sync.transfer_counts(line * 2, 4),
+            {
+                "submissions": 2,
+                "dense_bytes": 128,
+                "selected_bytes": 80,
+                "flag_bytes": 8,
+                "plan_bytes": 32,
+            },
+        )
+        for logs in (
+            "",
+            line,
+            line * 3,
+            line * 2 + "CUDA packed pooling inputs",
+            line.replace("10", "20") * 2,
+        ):
+            with (
+                self.subTest(logs=logs),
+                self.assertRaisesRegex(ValueError, "packing diagnostics"),
+            ):
+                sync.transfer_counts(logs, 4)
+
+
 class Encoder(unittest.TestCase):
     def compare(self, samples, mode="documents", count=3):
         args = ["bench-cuda.py", mode, __file__, __file__, "2"]
