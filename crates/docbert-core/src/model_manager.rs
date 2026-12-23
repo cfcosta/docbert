@@ -415,6 +415,12 @@ impl ModelManager {
         self.model.is_some()
     }
 
+    /// Used to overlap a warm CUDA query with independent lexical work.
+    /// Merely choosing a schedule must never cause a model download.
+    pub(crate) fn loaded_on_cuda(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.device.is_cuda())
+    }
+
     /// Load the model if needed and return runtime details for diagnostics.
     pub fn runtime_config(&mut self) -> Result<ModelRuntimeConfig> {
         self.ensure_loaded_and_config().map(|(_, cfg)| cfg.clone())

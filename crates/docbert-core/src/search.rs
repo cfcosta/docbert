@@ -135,6 +135,7 @@ pub struct SemanticSearchParams {
 /// Results are sorted by score, highest first, and ranks are assigned after
 /// filtering and limiting.
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct FinalResult {
     /// 1-indexed position in the result list.
     pub rank: usize,
@@ -255,6 +256,31 @@ fn execute_bm25_only(
         .collect())
 }
 
+/// Keep the CUDA context on the caller's thread. Only the independent
+/// Tantivy lookup moves to a worker. Cold and CPU queries remain serial.
+fn retrieve_both<L: Send, S>(
+    overlap: bool,
+    lexical: impl Fn() -> Result<L> + Sync,
+    semantic: impl FnOnce() -> Result<S>,
+) -> Result<(L, S)> {
+    if !overlap {
+        return Ok((lexical()?, semantic()?));
+    }
+    std::thread::scope(|scope| {
+        let Ok(worker) =
+            std::thread::Builder::new().spawn_scoped(scope, &lexical)
+        else {
+            return Ok((lexical()?, semantic()?));
+        };
+        let semantic = semantic();
+        // As with sequential retrieval, lexical failures take precedence.
+        let lexical = worker
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e))?;
+        Ok((lexical, semantic?))
+    })
+}
+
 fn rrf(
     args: &SearchParams,
     search_index: &SearchIndex,
@@ -262,23 +288,27 @@ fn rrf(
     data_dir: &DataDir,
     model: &mut ModelManager,
 ) -> Result<Vec<FinalResult>> {
-    // BM25 leg
-    let bm25_results = run_bm25_leg(
-        search_index,
-        &args.query,
-        args.collection.as_deref(),
-        args.no_fuzzy,
-        RRF_CANDIDATE_LIMIT,
-    )?;
-
-    // Semantic leg — requires a prebuilt PLAID index.
-    let (sem_metadata, sem_ranked) = run_semantic_leg(
-        config_db,
-        data_dir,
-        model,
-        &args.query,
-        args.collection.as_deref(),
-        RRF_CANDIDATE_LIMIT,
+    let (bm25_results, (sem_metadata, sem_ranked)) = retrieve_both(
+        model.loaded_on_cuda(),
+        || {
+            run_bm25_leg(
+                search_index,
+                &args.query,
+                args.collection.as_deref(),
+                args.no_fuzzy,
+                RRF_CANDIDATE_LIMIT,
+            )
+        },
+        || {
+            run_semantic_leg(
+                config_db,
+                data_dir,
+                model,
+                &args.query,
+                args.collection.as_deref(),
+                RRF_CANDIDATE_LIMIT,
+            )
+        },
     )?;
 
     if bm25_results.is_empty() && sem_ranked.is_empty() {
@@ -991,10 +1021,54 @@ mod tests {
     use super::*;
     use crate::{
         EmbeddingDb,
+        Error,
         config_db::ConfigDb,
         doc_id::DocumentId,
         incremental::DocumentMetadata,
     };
+
+    #[test]
+    fn overlapping_retrieval_keeps_semantic_work_on_the_caller() {
+        let caller = std::thread::current().id();
+        for overlap in [false, true] {
+            let (lexical, semantic) = retrieve_both(
+                overlap,
+                || Ok(std::thread::current().id()),
+                || Ok(std::thread::current().id()),
+            )
+            .unwrap();
+            assert_eq!(semantic, caller);
+            assert_eq!(lexical != caller, overlap);
+        }
+    }
+
+    #[test]
+    fn retrieval_preserves_error_priority_and_cold_short_circuit() {
+        for overlap in [false, true] {
+            let mut ran = false;
+            let err = retrieve_both::<(), ()>(
+                overlap,
+                || Err(Error::Config("lexical".into())),
+                || {
+                    ran = true;
+                    Err(Error::PlaidIndexMissing)
+                },
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, Error::Config(reason) if reason == "lexical")
+            );
+            assert_eq!(ran, overlap);
+            assert!(matches!(
+                retrieve_both::<(), ()>(
+                    overlap,
+                    || Ok(()),
+                    || Err(Error::PlaidIndexMissing)
+                ),
+                Err(Error::PlaidIndexMissing)
+            ));
+        }
+    }
 
     fn make_semantic_args(query: &str) -> SemanticSearchParams {
         SemanticSearchParams {
@@ -1670,6 +1744,27 @@ mod tests {
 
         assert!(matches!(err, crate::error::Error::PlaidIndexMissing));
         assert!(err.to_string().contains("docbert sync"));
+    }
+
+    #[test]
+    #[cfg(feature = "cuda")]
+    #[ignore = "requires CUDA and the ColBERT checkpoint"]
+    fn warm_hybrid_retrieval_matches_cold_serial_results() {
+        let (idx, data_dir, config_db, _, _tmp) = setup_e2e();
+        let mut model = ModelManager::new();
+        let mut args = make_search_args("rust programming language");
+        args.bm25_only = false;
+        assert!(!model.loaded_on_cuda());
+        assert!(!model.is_loaded());
+        let serial =
+            run(&args, &idx, &config_db, &data_dir, &mut model).unwrap();
+        assert!(!serial.is_empty());
+        assert!(model.loaded_on_cuda());
+        for _ in 0..4 {
+            let warm =
+                run(&args, &idx, &config_db, &data_dir, &mut model).unwrap();
+            assert_eq!(warm, serial);
+        }
     }
 
     #[test]
