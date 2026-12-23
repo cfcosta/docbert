@@ -47,7 +47,7 @@ fn is_supported_device(input: &Tensor) -> bool {
         let version = unsafe { cublasLtGetVersion() };
         Ok(context.name().w()? == "NVIDIA GeForce RTX 3080 Ti"
             && major == 8 && minor == 6
-            && version == 120901)
+            && matches!(version, 120901 | 130401 | 130403))
     })().unwrap_or(false);
     DEVICE_SUPPORT.set(Some((device.id(), is_supported)));
     is_supported
@@ -263,14 +263,13 @@ mod tests {
         Ok(())
     }
 
-    // Independent of the production cache and shape checks. In particular,
-    // the default Nix toolkit must take the ordinary Candle path here.
+    // Independent of the production cache and shape checks.
     fn expect_dispatch(device: &Device) -> Result<bool> {
         let context = device.as_cuda_device()?.cuda_stream().context().clone();
         // This query takes no pointers and does not change the context.
         let version = unsafe { cublasLtGetVersion() };
         Ok(context.name().w()? == "NVIDIA GeForce RTX 3080 Ti"
-            && version == 120901
+            && [120901, 130401, 130403].contains(&version)
             && !candle_core::cuda_backend::gemm_reduced_precision_bf16())
     }
 
@@ -377,6 +376,7 @@ mod tests {
                 .with_device(Device::new_cuda(0)?)
                 .with_dtype(DType::BF16)
                 .try_into()?;
+        print_device(&model.device)?;
         let documents: Vec<_> = (0..64).map(|index| format!("Document {index}. {}", "The retrieval pipeline stores embeddings and compares document tokens with query vectors. ".repeat(3 + index % 15))).collect();
         let queries: Vec<_> = (0..32)
             .map(|index| {
@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires RTX 3080 Ti, cuBLASLt 120901 and cached GTE-ModernColBERT-v1; run alone"]
+    #[ignore = "requires RTX 3080 Ti, a verified cuBLASLt and cached GTE-ModernColBERT-v1; run alone"]
     fn measure_dual_geglu_document_batches() -> anyhow::Result<()> {
         let mut model: crate::ColBERT =
             crate::ColBERT::from("lightonai/GTE-ModernColBERT-v1")
@@ -418,6 +418,7 @@ mod tests {
                 .with_dtype(DType::BF16)
                 .try_into()?;
         model.document_length = 180;
+        print_device(&model.device)?;
         let documents: Vec<_> = (0..64).map(|index| format!("Document {index}. {}", "The retrieval pipeline stores embeddings and compares document tokens with query vectors. ".repeat(3 + index % 15))).collect();
         let mut encode =
             |batch_size, should_use_candle| -> anyhow::Result<(Tensor, f64)> {
