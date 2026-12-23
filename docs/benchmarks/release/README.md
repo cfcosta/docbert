@@ -28,6 +28,10 @@ for ds in scifact scidocs; do
     "$evidence/$ds-"*.json.gz > "$work/$ds.csv"
   cmp "$work/$ds.csv" "$evidence/$ds.csv"
 done
+for chart in scifact matched; do
+  python3 -B docs/benchmarks/figure.py "$chart" "$work/scifact.csv" > "$work/$chart.svg"
+  cmp "$work/$chart.svg" "$evidence/$chart.svg"
+done
 ```
 
 The 12 SciFact reports contain **69,000** timed requests. The nine
@@ -57,6 +61,12 @@ when reporting request latency. All of them exclude the five warmups
 and the separately recorded first call, which is one of those warmups.
 The checker recomputes the distribution from the raw nanoseconds,
 including for reports collected before the runner printed these fields.
+
+The [release figures](../figure.py) use the pooled columns for all
+request times. The [default comparison](scifact.svg) includes recall
+because the index and scoring policy changed. The
+[same-index comparison](matched.svg) requires matching response and
+index hashes. Its bars use the median of paired process p50 ratios.
 
 Each compressed file
 is one complete JSON report. For example, `gzip -dc
