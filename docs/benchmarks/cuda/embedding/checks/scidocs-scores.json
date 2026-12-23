@@ -2,6 +2,7 @@
   "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
   "dtype": "bf16",
   "queries": 1000,
+  "query_sha256": "3a780c20d4006f2e0b91bff91e25600501285e162c2cbdc8aea8125841a44e9c",
   "scores": 37567000,
   "max_abs_cpu_cuda": 1.9073486328125e-5,
   "max_abs_shortlist_full_cuda": 7.62939453125e-6,
@@ -183,5 +184,11 @@
     "fdf29d5dec6f929409e0bb340ae973a91680ad17": {
       "20cc59e8879305cbe18409c77464eff272e1cf55": [9, 29, 29]
     }
+  },
+  "matching_exports": {
+    "bytes": 750981585,
+    "sha256": "3e1df3e7fe44c5e471aec9e247870053feedd78bd63cb998c5404e36e92fa8ae",
+    "eager": "b7e04d6bcd8a406633482ca9a5435abd6ffc22015d0517e046352c704a71ae45",
+    "graph_requested": "8ece08330775c4d81b88852b54b5528a292c02e7329cd21b0e814896c0c87bf2"
   }
 }

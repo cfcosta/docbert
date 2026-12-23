@@ -2,6 +2,7 @@
   "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
   "dtype": "bf16",
   "queries": 300,
+  "query_sha256": "1ceb0c6f46eb425e70bdd20a86d0f1427c910ef0b9124bf1d19e697cd283a603",
   "scores": 2700000,
   "max_abs_cpu_cuda": 1.9073486328125e-5,
   "max_abs_shortlist_full_cuda": 7.62939453125e-6,
@@ -71,5 +72,11 @@
     "830": {
       "1897324": [6, 16, 16]
     }
+  },
+  "matching_exports": {
+    "bytes": 68561778,
+    "sha256": "92ece3150cc0fca69f855cd8e8216a34b1ce5169dae8299526914a286a6e9d96",
+    "eager": "b7e04d6bcd8a406633482ca9a5435abd6ffc22015d0517e046352c704a71ae45",
+    "graph_requested": "8ece08330775c4d81b88852b54b5528a292c02e7329cd21b0e814896c0c87bf2"
   }
 }

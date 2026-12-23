@@ -1089,8 +1089,18 @@ They do not measure parallel encoder throughput. Repeating the check
 with the [installed CUDA package](benchmarks/cuda/embedding/checks/reload-installed.json)
 produced the same counts, hashes and errors.
 
-I also exported the stored-index scores with query replay requested.
-The independent CPU scorer above checked all 40,267,000 BF16 scores.
+The [score checker](../scripts/check-mcp-scores.py) ran the earlier
+CUDA build with replay off and the candidate with replay requested.
+It compared the complete exports byte for byte, including metadata,
+query vectors, shortlist IDs and scores for every chunk. All 68,561,778
+bytes on SciFact and 750,981,585 bytes on SciDocs matched. Hashing the
+lengths and F32 vector components also reproduced the public encoder's
+dump for each corpus. The export has no graph counter. The encoder and
+[installed MCP runs](benchmarks/cuda/embedding/README.md#answers-and-cache-policy)
+checked actual dispatch separately.
+
+The independent CPU scorer above checked all 40,267,000 scores from
+these BF16 indexes.
 For both [SciFact](benchmarks/cuda/embedding/checks/scifact-scores.json)
 and [SciDocs](benchmarks/cuda/embedding/checks/scidocs-scores.json),
 absolute error at p50 / p99 / p100 was 0 / 0.000003815 / 0.000019074.
@@ -1121,6 +1131,12 @@ in padding, on the diagonal and below it. Invalid lengths are errors.
 Non-contiguous input takes the dense path. If allocation of either
 temporary buffer reports insufficient CUDA memory, the implementation
 also falls back to the dense transfer.
+
+On the [full datasets](benchmarks/cuda/embedding/README.md#transfer-volume),
+the probe hashed every valid F32 vector and upper-triangle element in
+the order passed to Ward. It compared the two layouts before clustering.
+The [fresh index checks](benchmarks/cuda/embedding/README.md#fresh-indexing)
+compared the stored records and the complete PLAID file after clustering.
 
 [Compute Sanitizer 13.2](benchmarks/cuda/embedding/checks/sanitizer.txt)
 reported no memory or initialization errors in the four query tests or

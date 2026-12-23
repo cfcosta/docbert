@@ -65,7 +65,7 @@
     "packed": "ff91a022c1ebe855ebe4aeb4c7f6a42fa8a2dc23",
     "timers": "93ca359cc6e87c17b7ca9587f97f125ca931ed31",
     "transfer_probe": "20196dd122a59ff5de781dcbbe018afc10cbc0e5",
-    "score_checker": "47bfb252b4a4434ef572d9ffe273fda5587016ae"
+    "score_checker": "496f5e60b88b26914d719be23c067bbc5cf49fb4"
   },
   "nix": {
     "baseline": {
@@ -91,7 +91,8 @@
     },
     "baseline": {
       "docbert": "0f990d109cc17b76daad1ed61b18dc06e4710630d72636fb2f735e7a44620da2",
-      "encode_speed": "00ee89ebb2f6bede3fc0a62b90c76c25dc70f6c2e6b0cffdf4d6fc36ea4a02e2"
+      "encode_speed": "00ee89ebb2f6bede3fc0a62b90c76c25dc70f6c2e6b0cffdf4d6fc36ea4a02e2",
+      "mcp_scores": "b7e04d6bcd8a406633482ca9a5435abd6ffc22015d0517e046352c704a71ae45"
     },
     "graph": {
       "docbert": "119a7c34f907d3bb206cc8154083f4bf9eeb57755e39ff6c2d38ae972e527d31",

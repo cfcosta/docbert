@@ -12,7 +12,7 @@
       "ignored_secondary_model": 1,
       "ignored_mcp_refresh": 1
     },
-    "python_scripts": 40
+    "python_scripts": 41
   },
   "secondary_model": "lightonai/answerai-colbert-small-v1@e507cd12947a2b4b52201d150967df3c19a90590",
   "clippy_warnings_denied": ["cpu", "cuda-release"],
