@@ -165,6 +165,35 @@ def evaluate(results, judgments):
     }
 
 
+def server_memory_mib(pid):
+    """Read this server's allocation, excluding other jobs on the GPU."""
+    rows = subprocess.check_output(
+        [
+            "nvidia-smi",
+            "--query-compute-apps=pid,used_gpu_memory",
+            "--format=csv,noheader,nounits",
+        ],
+        text=True,
+    )
+    values = []
+    for row in rows.splitlines():
+        if row.strip():
+            owner, value = row.split(",")
+            if owner.strip() == str(pid):
+                values.append(int(value))
+    if len(values) != 1 or values[0] <= 0:
+        raise ValueError("expected a single GPU allocation for the MCP server")
+    return values[0]
+
+
+def snapshot_bytes(logs, count):
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", logs)
+    sizes = re.findall(r"PLAID prepared CUDA snapshot\s+bytes=(\d+)", plain)
+    if len(sizes) != count or any(not 0 < int(s) <= 512 << 20 for s in sizes):
+        raise ValueError("missing or over-budget CUDA snapshot size")
+    return int(sizes[0]) if sizes else 0
+
+
 def replay(args, env, exe, mode, queries, judgments):
     env = dict(
         env,
@@ -224,6 +253,7 @@ def replay(args, env, exe, mode, queries, judgments):
                 answers = {}
                 digest = hashlib.sha256()
                 timings = []
+                memory = {}
                 for i, key in enumerate(keys[:5] + keys):
                     seq += 1
                     arguments = {"query": queries[key], "limit": 10}
@@ -260,6 +290,8 @@ def replay(args, env, exe, mode, queries, judgments):
                     if i < 5:
                         values.append(elapsed_ns)
                         samples[key] = encoded
+                        if i == 4 and args.memory:
+                            memory["after_warmup_mib"] = server_memory_mib(server.pid)
                         continue
                     if key in samples and encoded != samples[key]:
                         raise ValueError(
@@ -284,6 +316,9 @@ def replay(args, env, exe, mode, queries, judgments):
                     # Timing order follows the sorted query IDs, even after
                     # reformatting the report with a key-sorting JSON tool.
                     output[tool].update(ranked=answers, elapsed_ns=timings)
+                if args.memory:
+                    memory["after_replay_mib"] = server_memory_mib(server.pid)
+                    output[tool]["memory"] = memory
         finally:
             server.stdin.close()
             try:
@@ -313,6 +348,10 @@ def replay(args, env, exe, mode, queries, judgments):
     preparations = int(mode == "auto" and args.fits)
     if logs.count("PLAID prepared CUDA snapshot") != preparations:
         raise ValueError(f"expected {preparations} snapshot preparations")
+    if args.memory:
+        size = snapshot_bytes(logs, preparations)
+        for row in output.values():
+            row["memory"]["retained_index_bytes"] = size
     return output
 
 
@@ -412,6 +451,11 @@ def main():
         help="include ranked document IDs and individual warm timings in sorted query ID order",
     )
     parser.add_argument(
+        "--memory",
+        action="store_true",
+        help="sample process VRAM with nvidia-smi during a separate unpaired replay",
+    )
+    parser.add_argument(
         "--count", type=int, help="number of judged queries (default all)"
     )
     modes = ("auto", "shortlist", "stream")
@@ -434,6 +478,8 @@ def main():
         help="separate pre-audit fixture for the release action only",
     )
     args = parser.parse_args()
+    if args.memory and (args.action != "replay" or args.pairs):
+        parser.error("--memory requires a separate replay without --pairs")
     if args.action == "release":
         if (
             not args.baseline

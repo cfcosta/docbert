@@ -25,6 +25,25 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
+class Memory(unittest.TestCase):
+    @patch.object(bench.subprocess, "check_output")
+    def test_measure_only_the_server_on_one_device(self, smi):
+        smi.return_value = "12, 997\n 2, 451 \n20, [N/A]\n"
+        self.assertEqual(bench.server_memory_mib(2), 451)
+        for rows in ("12, 400\n", "2, [N/A]", "2, 4\n2, 5", "2, 0", ""):
+            smi.return_value = rows
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                bench.server_memory_mib(2)
+
+    def test_check_retained_bytes_separately_from_process_memory(self):
+        line = "DEBUG PLAID prepared CUDA snapshot \x1b[2mbytes\x1b[0m=415927072\n"
+        self.assertEqual(bench.snapshot_bytes(line, 1), 415927072)
+        self.assertEqual(bench.snapshot_bytes("streamed rows", 0), 0)
+        for logs in ("", line * 2, line.replace("415927072", str((512 << 20) + 1))):
+            with self.subTest(logs=logs), self.assertRaises(ValueError):
+                bench.snapshot_bytes(logs, 1)
+
+
 class Fixtures(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
