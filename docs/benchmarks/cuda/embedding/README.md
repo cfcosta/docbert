@@ -131,6 +131,11 @@ then did the same for hybrid `search`. Times include encoding, ranking,
 reading documents, snippets, serialization and the client round trip.
 The control starts the same eager server on both sides.
 
+Across both datasets, the paired comparisons, controls and individual
+memory and policy runs contain 126,200 timed requests, excluding warmups.
+There are 1,300 distinct judged queries. We kept the repeat separate
+from the first round.
+
 ### Warm latency
 
 Calls are per arm and times are **p50 / p99 / p100 in ms**.
@@ -141,19 +146,45 @@ the GPU cache. SciDocs used the default shortlist on 37,567 chunks.
 | ---------------------------------------------- | -------- | ----: | ----------------------: | -----------------------: | -------------: | ----: |
 | [SciFact replay](mcp/scifact-replay.json.gz)   | Semantic | 3,600 |  3.970 / 4.960 / 13.074 |    3.784 / 4.708 / 7.408 |         1.052× | 12/12 |
 | SciFact replay                                 | Hybrid   | 3,600 |  4.486 / 8.474 / 13.034 |   4.321 / 8.511 / 10.015 |         1.044× | 11/12 |
+| [SciFact repeat](mcp/scifact-repeat.json.gz)   | Semantic | 3,600 |  4.087 / 4.967 / 11.550 |    3.868 / 4.831 / 6.498 |         1.054× | 12/12 |
+| SciFact repeat                                 | Hybrid   | 3,600 |  4.508 / 8.493 / 10.994 |   4.377 / 8.583 / 13.995 |         1.029× | 11/12 |
 | [SciFact control](mcp/scifact-control.json.gz) | Semantic | 2,400 |  4.040 / 4.987 / 10.034 |   3.994 / 5.070 / 38.092 |         1.012× |   7/8 |
 | SciFact control                                | Hybrid   | 2,400 |  4.460 / 8.479 / 21.290 |   4.488 / 8.851 / 41.264 |         1.000× |   4/8 |
 | [SciDocs replay](mcp/scidocs-replay.json.gz)   | Semantic | 8,000 | 5.778 / 11.441 / 34.149 |   5.427 / 8.372 / 19.880 |         1.067× |   7/8 |
 | SciDocs replay                                 | Hybrid   | 8,000 | 7.504 / 19.201 / 56.852 | 7.214 / 10.965 / 134.960 |         1.041× |   8/8 |
+| [SciDocs repeat](mcp/scidocs-repeat.json.gz)   | Semantic | 8,000 |  5.843 / 8.430 / 19.663 |   5.613 / 8.368 / 15.098 |         1.043× |   7/8 |
+| SciDocs repeat                                 | Hybrid   | 8,000 | 7.771 / 11.162 / 15.882 |  7.517 / 11.982 / 33.414 |         1.041× |   6/8 |
 | [SciDocs control](mcp/scidocs-control.json.gz) | Semantic | 4,000 | 5.824 / 11.372 / 30.909 |  5.783 / 11.489 / 70.329 |         1.001× |   2/4 |
 | SciDocs control                                | Hybrid   | 4,000 | 7.538 / 11.093 / 22.677 |  7.681 / 18.333 / 56.704 |         0.962× |   0/4 |
 
-The first sample shows a smaller median benefit in the full request
-than in the encoder. The hybrid effect on SciDocs is close to the size
-of the variation in its control. The longest hybrid call in the
-comparison was query `53115fffaa36c99a45fb7741fa74d66aa4fb8517` in
-replay process seven. It had 13 valid positions, so it used the graph.
-The observations alone cannot locate the delay within that request.
+Across the four comparisons, pooled p50 fell **3.9–6.1%** for semantic
+queries and **2.9–3.9%** for hybrid queries. Replay won 38 of 40
+paired medians for semantic and 36 of 40 for hybrid. The SciDocs
+hybrid effect is close to the variation in its control.
+
+For semantic search, pooled p99 and p100 improved in all four comparisons.
+For hybrid search, only one comparison improved at p99 and only one at
+p100. Those improvements were on different datasets. This is why a
+lower median alone is insufficient to enable replay by default.
+
+### Revisiting the slowest request
+
+The longest SciDocs hybrid call in the first comparison was query
+`53115fffaa36c99a45fb7741fa74d66aa4fb8517` in replay process seven.
+It had 13 valid positions, so it was eligible for replay. We selected
+that same input at position 380 in sorted query order from each
+process. These observations are also in the full table. The timings
+are **p50 / p99 / p100 in ms** across eight calls per arm.
+
+| SciDocs hybrid |                   Eager |                    Replay |
+| -------------- | ----------------------: | ------------------------: |
+| First          | 7.754 / 10.181 / 10.181 | 7.790 / 134.960 / 134.960 |
+| Repeat         |   7.760 / 8.895 / 8.895 |     7.749 / 8.942 / 8.942 |
+
+The spike did not recur for this query. A different input,
+`58f1999f18a0ac1366cbd47dd409cc1df624132b`, was slowest for replay
+in the repeat. These are end-to-end times. We cannot locate the
+cause of the delay within the request.
 
 ### First use and memory
 
@@ -163,10 +194,12 @@ The first hybrid call comes after the entire semantic pass. Its
 startup conditions are different. Times here are **p50 / p99 / p100
 in ms** for the first semantic call only.
 
-| Dataset | Processes per arm |                           Eager |                      Replay |
-| ------- | ----------------: | ------------------------------: | --------------------------: |
-| SciFact |                12 | 814.686 / 1,000.840 / 1,000.840 | 836.586 / 906.941 / 906.941 |
-| SciDocs |                 8 | 827.500 / 1,087.126 / 1,087.126 | 822.363 / 927.437 / 927.437 |
+| Dataset        | Processes per arm |                           Eager |                      Replay |
+| -------------- | ----------------: | ------------------------------: | --------------------------: |
+| SciFact first  |                12 | 814.686 / 1,000.840 / 1,000.840 | 836.586 / 906.941 / 906.941 |
+| SciFact repeat |                12 |     787.225 / 825.323 / 825.323 | 777.972 / 842.748 / 842.748 |
+| SciDocs first  |                 8 | 827.500 / 1,087.126 / 1,087.126 | 822.363 / 927.437 / 927.437 |
+| SciDocs repeat |                 8 |     816.527 / 885.742 / 885.742 | 823.095 / 925.985 / 925.985 |
 
 Separate runs used the server PID to sample GPU memory. The two
 readings are after the semantic warmups and after the full hybrid
