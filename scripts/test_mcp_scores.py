@@ -6,6 +6,7 @@ import json
 import struct
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import torch
@@ -49,6 +50,25 @@ class Scores(unittest.TestCase):
             self.assertEqual(a.tolist(), [-2, -1])
             self.assertAlmostEqual(b[1], 1 + 0.5**0.5, places=6)
 
+    def test_error_percentiles_weight_every_chunk_including_zeroes(self):
+        counts = Counter()
+        for values in ([0.0] * 50, [2.0**-20] * 49 + [2.0**-15]):
+            measured = torch.tensor(values).numpy()
+            audit.check_errors(measured * 0, measured, counts)
+        self.assertEqual(
+            audit.error_summary(counts),
+            {
+                "samples": 100,
+                "p50": 2.0**-21,
+                "p99": 2.0**-20,
+                "p100": 2.0**-15,
+                "frequencies": [[0.0, 50], [2.0**-20, 49], [2.0**-15, 1]],
+            },
+        )
+        counts[0.0] += 1
+        self.assertEqual(audit.error_summary(counts)["p50"], 0.0)
+        self.assertEqual(audit.error_summary(Counter({0.0: 1}))["p99"], 0.0)
+
     def test_shared_owner_ranking_and_mutations(self):
         self.index(2)
         info = {
@@ -73,7 +93,11 @@ class Scores(unittest.TestCase):
                 reports,
             )
 
-        self.assertEqual(verify(row)["max_abs_cpu_cuda"], 0)
+        result = verify(row)
+        self.assertEqual(result["max_abs_cpu_cuda"], 0)
+        errors = result["absolute_errors"]
+        self.assertEqual(errors["cpu_cuda"]["frequencies"], [[0.0, 2]])
+        self.assertEqual(errors["shortlist_full_cuda"]["frequencies"], [[0.0, 1]])
         with self.assertRaisesRegex(ValueError, "ranking"):
             verify(row, ["five", "two", "one"])
         for mutation in (

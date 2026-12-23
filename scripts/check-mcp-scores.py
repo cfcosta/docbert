@@ -13,6 +13,8 @@ import os
 import struct
 import subprocess
 import tempfile
+from bisect import bisect_left
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -67,11 +69,32 @@ def maxsim(rows, lengths, queries):
         yield total.numpy()
 
 
-def require_close(reference, scores):
-    error = float(np.abs(reference - scores).max())
+def check_errors(reference, scores, histogram):
+    errors = np.abs(reference - scores)
+    error = float(errors.max())
     if not error <= 1e-4:
         raise ValueError(f"excessive MaxSim error {error}")
-    return error
+    # Keep every observed F32 difference, including exact matches. This
+    # avoids storing one Python object per query/chunk pair.
+    values, counts = np.unique(errors, return_counts=True)
+    histogram.update(dict(zip(values.tolist(), counts.tolist(), strict=True)))
+
+
+def error_summary(histogram):
+    values = sorted(histogram)
+    cumulative = list(itertools.accumulate(histogram[v] for v in values))
+    count = cumulative[-1]
+
+    def rank(n):
+        return values[bisect_left(cumulative, n)]
+
+    return {
+        "samples": count,
+        "p50": (rank((count + 1) // 2) + rank(count // 2 + 1)) / 2,
+        "p99": rank((99 * count + 99) // 100),
+        "p100": values[-1],
+        "frequencies": [[v, histogram[v]] for v in values],
+    }
 
 
 def verify(stream, directory, manifest, corpus, judgments, reports):
@@ -109,7 +132,7 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
     expected = [r["responses"]["semantic_search"]["ranked"] for r in reports]
     if any(answers.keys() != judgments.keys() for answers in expected):
         raise ValueError("expected a result for every judged query")
-    error = shared_error = 0.0
+    errors, shared_errors = Counter(), Counter()
     first, different_order, different_set, losses = [], [], [], {}
     keys = sorted(judgments)
     for group in itertools.batched(keys, 8):
@@ -124,7 +147,7 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
             full = np.asarray(record["full"], dtype=np.float32)
             if record["key"] != key or full.shape != (len(ids),):
                 raise ValueError("wrong query or chunk count")
-            error = max(error, require_close(cpu, full))
+            check_errors(cpu, full, errors)
             selected, scores = zip(*record["shortlist"], strict=True)
             taken = np.asarray(selected)
             scores = np.asarray(scores, dtype=np.float32)
@@ -132,7 +155,7 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
                 set(selected)
             ) != len(selected):
                 raise ValueError("invalid shortlist")
-            shared_error = max(shared_error, require_close(full[taken], scores))
+            check_errors(full[taken], scores, shared_errors)
             prefix = np.lexsort((ids, -full))[:80]
             a, b = limited(taken, scores), limited(prefix, full[prefix])
             if a != expected[0][key] or b != expected[1][key]:
@@ -158,8 +181,12 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
         "dtype": info["dtype"],
         "queries": len(keys),
         "scores": len(keys) * len(ids),
-        "max_abs_cpu_cuda": error,
-        "max_abs_shortlist_full_cuda": shared_error,
+        "max_abs_cpu_cuda": max(errors),
+        "max_abs_shortlist_full_cuda": max(shared_errors),
+        "absolute_errors": {
+            "cpu_cuda": error_summary(errors),
+            "shortlist_full_cuda": error_summary(shared_errors),
+        },
         "different_cpu_top1": first,
         "different_cpu_top10_order": different_order,
         "different_cpu_top10_set": different_set,
