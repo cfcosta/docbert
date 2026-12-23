@@ -61,7 +61,7 @@ The old F32 build produced different bytes for **all 9,000 embeddings**.
 An [ordinary rebuild](benchmarks/release/scifact-f32-reuse.json.gz)
 retained every old vector and reproduced the old PLAID file. In this
 one upgrade test the CLI reported 2.19 seconds for ordinary rebuilding
-and 62.8 seconds for the full refresh.
+and 62.8 seconds for the full refresh. Each had a single observation.
 
 With the new F32 server scoring all chunks in both cases, refreshing
 changed 16 semantic and 14 hybrid first hits. The ordered top ten
@@ -91,11 +91,12 @@ comparisons.
 
 Each measurement covers a single client's full stdio round trip with
 ten results and snippets. The harness calls `semantic_search`, then
-hybrid `search`, with five warmups per tool. The release notes and
-pooled table below use each individual warm call. The chart and paired
-comparisons use medians of the per-process percentiles. The first semantic request is
-measured separately after MCP initialization and status. Repetition
-estimates timing variability. It adds no new relevance judgments.
+hybrid `search`, with five warmups per tool. The latency tables pool individual warm
+calls by tool and build. The charts and paired speedups use process
+medians. First semantic requests are timed separately after initialization
+and status. In these paired runs each arm has four to eight first calls,
+so p99 and p100 coincide. Repetition estimates timing variability.
+It adds no new relevance judgments.
 
 The [SciFact](benchmarks/release/scifact.csv) and
 [SciDocs](benchmarks/release/scidocs.csv) CSVs contain full precision
@@ -131,16 +132,17 @@ budget for exhaustive scoring. These runs predate the
 | SciDocs | Semantic | 4,000 |  282.54 → 8.38 | 605.01 → 17.31 |   768.81 → 26.80 |
 | SciDocs | Hybrid   | 4,000 | 295.05 → 11.39 | 641.64 → 26.73 | 2,471.12 → 69.90 |
 
-### Process medians and retrieval quality
+### Retrieval quality and startup
 
-| Corpus  | Tool     |    Warm p50 ms |    Warm p95 ms |       Recall@10 |         nDCG@10 |
-| ------- | -------- | -------------: | -------------: | --------------: | --------------: |
-| SciFact | Semantic |   62.36 → 3.98 |   71.06 → 4.55 | 55.61% → 86.89% | 0.5085 → 0.7520 |
-| SciFact | Hybrid   |   72.72 → 4.34 |   88.00 → 7.11 | 73.68% → 85.79% | 0.6417 → 0.7401 |
-| SciDocs | Semantic |  284.92 → 8.52 | 436.64 → 13.54 |   6.41% → 6.47% | 0.0668 → 0.0673 |
-| SciDocs | Hybrid   | 296.72 → 12.16 | 545.18 → 19.43 | 10.71% → 10.67% | 0.1035 → 0.1033 |
+| Corpus  | Tool     |       Recall@10 |         nDCG@10 |
+| ------- | -------- | --------------: | --------------: |
+| SciFact | Semantic | 55.61% → 86.89% | 0.5085 → 0.7520 |
+| SciFact | Hybrid   | 73.68% → 85.79% | 0.6417 → 0.7401 |
+| SciDocs | Semantic |   6.41% → 6.47% | 0.0668 → 0.0673 |
+| SciDocs | Hybrid   | 10.71% → 10.67% | 0.1035 → 0.1033 |
 
-On SciFact the median first semantic request was **798 → 737 ms**.
+On SciFact the first semantic request took **798 → 737 ms** at p50
+and 847 → 755 ms at both p99 and p100.
 It includes lazy loading. The eight warm semantic p50s ranged from
 61.33 to 63.45 ms before the changes and 3.89 to 4.07 ms afterward.
 The corresponding hybrid ranges were 72.09–73.90 and 4.26–4.46 ms.
@@ -149,8 +151,8 @@ changes, even with identical weights.
 
 **SciDocs retained the shortlist in both builds.** Across
 [four pairs](benchmarks/release/scidocs-bf16-history.json.gz) on
-1,000 judged queries, the median first semantic request got slower,
-**1,182 → 1,506 ms**. The candidate's warm semantic p50 ranged from
+1,000 judged queries, the first semantic request took
+**1,182 → 1,506 ms** at p50 and 1,275 → 1,869 ms at p99 and p100. The candidate's warm semantic p50 ranged from
 6.39 to 9.68 ms and hybrid from 8.21 to 15.14 ms. Other programs
 continued to use the GPU. The [device samples](benchmarks/release/checks/device-load.csv)
 recorded a median of 16% for other processes' combined SM utilization.
@@ -170,8 +172,8 @@ from the old server across both corpora.
 
 The [first SciDocs run](benchmarks/release/scidocs-bf16-shared.json.gz)
 overlapped another GPU workload. Across those four pairs, the candidate's
-warm semantic p50 ranged from 5.72 to 11.07 ms and hybrid from 7.57 to
-16.69 ms. Each build reproduced its rankings and full response digests
+warm semantic p50 / p99 / p100 were 7.08 / 14.69 / 18.91 ms and
+hybrid took 10.04 / 20.85 / 25.28 ms. Each build reproduced its rankings and full response digests
 in both runs. The candidate also matched the separate automatic
 selection control. We keep the two timing samples separate.
 
@@ -180,7 +182,8 @@ selection control. We keep the two timing samples separate.
 Pair order alternates between AB and BA. All measured results,
 including scores, order, text and structured fields, matched between
 processes. Speedup is the median paired p50 ratio. The two medians
-alone can give a different ratio.
+alone can give a different ratio. Each latency column pools all calls
+per tool and build, with the count in the Calls column.
 
 ### New server on the original indexes
 
@@ -204,18 +207,20 @@ variation, I ran four new pairs with the same inputs. I checked
 before starting and sampled both throughout. The range spans the
 smallest and largest ratios across these four pairs.
 
-| Corpus                                                             | Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
-| ------------------------------------------------------------------ | -------- | ------------: | -------------: | -------------: | -------------: | ---: |
-| [SciFact](benchmarks/release/scifact-bf16-original-repeat.json.gz) | Semantic |  63.33 → 3.77 |   74.11 → 6.49 |         16.80× |   16.19–17.10× |  4/4 |
-| SciFact                                                            | Hybrid   |  77.07 → 5.72 |   93.60 → 8.61 |         13.48× |   13.06–13.56× |  4/4 |
-| [SciDocs](benchmarks/release/scidocs-bf16-original-repeat.json.gz) | Semantic | 276.51 → 5.56 |  418.87 → 7.79 |         49.78× |   49.40–65.85× |  4/4 |
-| SciDocs                                                            | Hybrid   | 283.24 → 7.45 | 309.65 → 10.23 |         38.26× |   37.58–67.12× |  4/4 |
+| Corpus                                                             | Tool     | Calls |        p50 ms |         p99 ms |        p100 ms | Paired speedup | Observed range | Wins |
+| ------------------------------------------------------------------ | -------- | ----: | ------------: | -------------: | -------------: | -------------: | -------------: | ---: |
+| [SciFact](benchmarks/release/scifact-bf16-original-repeat.json.gz) | Semantic | 1,200 |  63.26 → 3.79 |  109.96 → 7.04 | 149.68 → 11.15 |         16.80× |   16.19–17.10× |  4/4 |
+| SciFact                                                            | Hybrid   | 1,200 |  76.39 → 5.72 |  111.31 → 9.17 | 152.09 → 10.28 |         13.48× |   13.06–13.56× |  4/4 |
+| [SciDocs](benchmarks/release/scidocs-bf16-original-repeat.json.gz) | Semantic | 4,000 | 279.22 → 5.55 |  591.48 → 8.97 | 900.05 → 13.24 |         49.78× |   49.40–65.85× |  4/4 |
+| SciDocs                                                            | Hybrid   | 4,000 | 287.66 → 7.44 | 610.93 → 11.03 | 859.90 → 21.52 |         38.26× |   37.58–67.12× |  4/4 |
 
-The SciFact median first semantic request was 792 → 715 ms.
+SciFact first semantic requests took 792 → 715 ms at p50 and
+850 → 746 ms at p99 and p100.
 Across 19 samples, the one-minute CPU load average ranged from
 2.98 to 10.27 on the 32-thread host.
 
-The SciDocs median first semantic request was 1,090 → 827 ms.
+SciDocs first semantic requests took 1,090 → 827 ms at p50 and
+1,104 → 831 ms at p99 and p100.
 CPU load rose during this longer run. Across 265 samples the median
 one-minute load was 4.94 and the maximum was 89.28. The candidate's
 four semantic p50s ranged from 5.52 to 5.61 ms and hybrid from
@@ -224,13 +229,13 @@ four semantic p50s ranged from 5.52 to 5.61 ms and hybrid from
 
 **SciDocs confirmation.** I ran [another four pairs](benchmarks/release/scidocs-bf16-original-confirm.json.gz)
 with [CPU load recorded for each process](benchmarks/release/README.md#check-load-by-process-on-scidocs).
-All 8,000 paired warm requests had matching results. The median first
-semantic request was 1,074 → 813 ms.
+All 8,000 paired warm requests had matching results. First semantic
+requests took 1,074 → 813 ms at p50 and 1,077 → 826 ms at p99 and p100.
 
-| Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
-| -------- | ------------: | -------------: | -------------: | -------------: | ---: |
-| Semantic | 271.00 → 5.56 |  294.45 → 7.83 |         48.65× |   48.37–53.81× |  4/4 |
-| Hybrid   | 281.45 → 7.43 | 307.60 → 10.25 |         37.88× |   37.38–39.32× |  4/4 |
+| Tool     | Calls |        p50 ms |         p99 ms |        p100 ms | Paired speedup | Observed range | Wins |
+| -------- | ----: | ------------: | -------------: | -------------: | -------------: | -------------: | ---: |
+| Semantic | 4,000 | 273.81 → 5.55 |  534.42 → 9.02 | 985.34 → 14.77 |         48.65× |   48.37–53.81× |  4/4 |
+| Hybrid   | 4,000 | 281.83 → 7.43 | 566.65 → 11.19 | 712.38 → 16.08 |         37.88× |   37.38–39.32× |  4/4 |
 
 In pair one the [median one-minute load](benchmarks/release/checks/scidocs-processes.csv)
 was 19.57 during A and 5.14 during B. That pair produced the largest
@@ -243,17 +248,17 @@ The summary retains every pair. Treat these as shared desktop results.
 files. The CPU and GPU workloads differed between sessions, so each
 has its own summary.
 
-| Corpus                                                            | Tool     |    Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
-| ----------------------------------------------------------------- | -------- | -------------: | -------------: | -------------: | -------------: | ---: |
-| [SciFact](benchmarks/release/scifact-bf16-original-index.json.gz) | Semantic |   69.71 → 5.53 | 105.93 → 11.11 |         16.35× |   12.35–19.57× |  8/8 |
-| SciFact                                                           | Hybrid   |  83.82 → 10.05 | 128.40 → 17.70 |         10.99× |    6.51–13.90× |  8/8 |
-| [SciDocs](benchmarks/release/scidocs-bf16-original-index.json.gz) | Semantic |  308.83 → 8.86 | 539.92 → 13.32 |         34.98× |   27.53–40.11× |  4/4 |
-| SciDocs                                                           | Hybrid   | 293.97 → 12.83 | 437.87 → 20.34 |         22.79× |   20.01–44.12× |  4/4 |
+| Corpus                                                            | Tool     | Calls |         p50 ms |         p99 ms |          p100 ms | Paired speedup | Observed range | Wins |
+| ----------------------------------------------------------------- | -------- | ----: | -------------: | -------------: | ---------------: | -------------: | -------------: | ---: |
+| [SciFact](benchmarks/release/scifact-bf16-original-index.json.gz) | Semantic | 2,400 |   71.80 → 5.43 | 177.73 → 14.96 |   324.70 → 71.03 |         16.35× |   12.35–19.57× |  8/8 |
+| SciFact                                                           | Hybrid   | 2,400 |   85.30 → 9.25 | 254.79 → 23.37 |   874.46 → 53.09 |         10.99× |    6.51–13.90× |  8/8 |
+| [SciDocs](benchmarks/release/scidocs-bf16-original-index.json.gz) | Semantic | 4,000 |  278.72 → 9.14 | 793.93 → 21.01 | 3,691.95 → 42.14 |         34.98× |   27.53–40.11× |  4/4 |
+| SciDocs                                                           | Hybrid   | 4,000 | 289.80 → 12.93 | 673.60 → 24.58 | 1,662.91 → 39.07 |         22.79× |   20.01–44.12× |  4/4 |
 
-In this session the SciFact median first
-semantic request took 1,015 ms before and 1,057 ms after. The new
-server was faster on four of the eight first requests. The corresponding
-SciDocs numbers were 1,651 and 1,377 ms with two wins in four pairs.
+SciFact first semantic requests took 1,015 → 1,057 ms at p50 and
+1,606 → 1,658 ms at p99 and p100 with four wins in eight pairs.
+On SciDocs these requests took 1,651 → 1,377 ms at p50 and
+2,030 → 2,508 ms at p99 and p100 with two wins in four pairs.
 The [host was busy](benchmarks/release/README.md#background-load)
 during the first SciDocs pair. The hybrid ratio reached 44.12× in
 that pair, compared with 20.01–22.93× in the other three.
@@ -267,31 +272,32 @@ comparisons include changes to score reduction, reading document
 metadata and overlapping keyword search with semantic search.
 SciDocs also uses the new CUDA centroid scorer for large shortlists.
 
-| Comparison                                                                | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Wins |
-| ------------------------------------------------------------------------- | -------- | -----------: | -----------: | -------------: | ---: |
-| [SciFact, all chunks](benchmarks/release/scifact-bf16-same-index.json.gz) | Semantic |  4.58 → 4.03 |  5.21 → 4.70 |          1.13× |  8/8 |
-| SciFact                                                                   | Hybrid   |  8.32 → 4.45 | 11.37 → 7.19 |          1.88× |  8/8 |
-| [SciDocs, shortlist](benchmarks/release/scidocs-bf16-same-index.json.gz)  | Semantic | 13.04 → 5.55 | 15.95 → 6.35 |          2.34× |  6/6 |
-| SciDocs                                                                   | Hybrid   | 20.27 → 7.44 | 24.79 → 8.54 |          2.73× |  6/6 |
+| Comparison                                                                | Tool     | Calls |       p50 ms |        p99 ms |       p100 ms | Paired speedup | Wins |
+| ------------------------------------------------------------------------- | -------- | ----: | -----------: | ------------: | ------------: | -------------: | ---: |
+| [SciFact, all chunks](benchmarks/release/scifact-bf16-same-index.json.gz) | Semantic | 2,400 |  4.58 → 4.03 |   5.59 → 5.08 |  14.06 → 7.33 |          1.13× |  8/8 |
+| SciFact                                                                   | Hybrid   | 2,400 |  8.31 → 4.44 |  12.65 → 8.18 |  17.99 → 9.16 |          1.88× |  8/8 |
+| [SciDocs, shortlist](benchmarks/release/scidocs-bf16-same-index.json.gz)  | Semantic | 6,000 | 13.05 → 5.57 |  21.60 → 7.42 | 50.34 → 16.33 |          2.34× |  6/6 |
+| SciDocs                                                                   | Hybrid   | 6,000 | 20.46 → 7.44 | 32.87 → 10.95 | 79.93 → 14.23 |          2.73× |  6/6 |
 
-These gains apply to warm queries. The first semantic request changed
-from 772 to 771 ms on SciFact and from 818 to 806 ms on SciDocs.
+These gains apply to warm queries. First semantic requests on SciFact
+took 772 → 771 ms at p50 and 806 → 790 ms at p99 and p100. SciDocs
+took 818 → 806 ms at p50 and 833 → 822 ms at p99 and p100.
 
 ### Caching versus streaming
 
 Both arms use the candidate. Each scores every indexed chunk.
 The control runs the same cached configuration twice per pair.
 
-| Comparison                                                                                     | Tool     |   Warm p50 ms |   Warm p95 ms | Paired speedup | Wins |
-| ---------------------------------------------------------------------------------------------- | -------- | ------------: | ------------: | -------------: | ---: |
-| [SciFact BF16, streamed → cached](benchmarks/release/scifact-bf16-resident.json.gz)            | Semantic |  14.72 → 4.00 |  16.54 → 4.59 |          3.70× |  8/8 |
-| SciFact BF16                                                                                   | Hybrid   |  15.07 → 4.42 |  17.01 → 7.28 |          3.47× |  8/8 |
-| [SciFact F32, streamed → cached](benchmarks/release/scifact-f32-resident.json.gz)              | Semantic |  17.54 → 6.27 |  19.65 → 7.36 |          2.80× |  6/6 |
-| SciFact F32                                                                                    | Hybrid   |  17.83 → 6.59 |  20.02 → 7.88 |          2.71× |  6/6 |
-| [SciDocs BF16, streamed → cached at 1,536 MiB](benchmarks/release/scidocs-bf16-opt-in.json.gz) | Semantic |  54.53 → 8.99 | 67.77 → 12.22 |          6.11× |  4/4 |
-| SciDocs BF16                                                                                   | Hybrid   | 53.51 → 10.96 | 68.37 → 17.99 |          5.20× |  4/4 |
-| [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)                        | Semantic |   4.06 → 4.09 |   4.68 → 4.75 |         0.994× |  1/6 |
-| SciFact BF16 control                                                                           | Hybrid   |   4.45 → 4.44 |   7.25 → 7.20 |         1.003× |  4/6 |
+| Comparison                                                                                     | Tool     | Calls |        p50 ms |        p99 ms |        p100 ms | Paired speedup | Wins |
+| ---------------------------------------------------------------------------------------------- | -------- | ----: | ------------: | ------------: | -------------: | -------------: | ---: |
+| [SciFact BF16, streamed → cached](benchmarks/release/scifact-bf16-resident.json.gz)            | Semantic | 2,400 |  14.90 → 3.99 |  18.48 → 4.97 |   23.03 → 7.26 |          3.70× |  8/8 |
+| SciFact BF16                                                                                   | Hybrid   | 2,400 |  15.09 → 4.42 |  18.01 → 8.44 |   20.20 → 9.88 |          3.47× |  8/8 |
+| [SciFact F32, streamed → cached](benchmarks/release/scifact-f32-resident.json.gz)              | Semantic | 1,800 |  17.57 → 6.26 |  20.59 → 7.86 |   21.41 → 8.57 |          2.80× |  6/6 |
+| SciFact F32                                                                                    | Hybrid   | 1,800 |  17.92 → 6.59 |  20.84 → 8.58 |   24.96 → 9.53 |          2.71× |  6/6 |
+| [SciDocs BF16, streamed → cached at 1,536 MiB](benchmarks/release/scidocs-bf16-opt-in.json.gz) | Semantic | 4,000 |  53.97 → 8.98 | 82.51 → 14.02 | 151.87 → 20.89 |          6.11× |  4/4 |
+| SciDocs BF16                                                                                   | Hybrid   | 4,000 | 54.16 → 10.56 | 88.18 → 23.39 | 184.82 → 89.42 |          5.20× |  4/4 |
+| [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)                        | Semantic | 1,800 |   4.07 → 4.09 |   5.10 → 5.14 |    7.91 → 8.00 |         0.994× |  1/6 |
+| SciFact BF16 control                                                                           | Hybrid   | 1,800 |   4.47 → 4.44 |   8.03 → 8.22 |    9.68 → 9.52 |         1.003× |  4/6 |
 
 The complete candidate responses also matched across the SciFact BF16
 history, streaming and control runs. The eight semantic p50 ratios
@@ -360,18 +366,21 @@ concurrent requests and scratch space also consume VRAM.
 
 On the [SciDocs selection control](benchmarks/release/scidocs-bf16-auto.json.gz),
 automatic selection matched a forced shortlist through four pairs.
-Automatic warm p50 was 5.60 ms semantic and 7.40 ms hybrid. One
+Automatic warm p50 / p99 / p100 over 4,000 calls per tool were
+5.60 / 8.52 / 16.95 ms semantic and 7.40 / 10.92 / 15.93 ms hybrid. One
 [streamed exhaustive run](benchmarks/release/scidocs-bf16-exhaustive.json.gz)
-took 48.93 and 49.81 ms. These modes give different answers.
+of 1,000 calls per tool took 48.93 / 54.74 / 56.05 ms semantic and
+49.81 / 56.09 / 58.47 ms hybrid. These modes give different answers.
 
 **Optional larger cache.** Setting `DOCBERT_PLAID_CACHE_MIB=1536` in
 automatic mode let the same build score every SciDocs chunk from GPU
-memory. Across four pairs the warm p50s were 8.99 and 10.96 ms.
+memory. The [cache comparison](#caching-versus-streaming) covers
+4,000 warm requests per tool in this configuration.
 Recall@10 rose from 6.47% to 19.48% for semantic search and from
 10.67% to 18.27% for hybrid compared with the default shortlist.
 Caching and streaming returned identical exhaustive results. Preparing
-the cache cost time up front. The median first semantic request took
-1,458 ms with caching and 1,376 ms with streaming. Caching won only
+the cache cost time up front. First semantic requests went from
+1,376 to 1,458 ms at p50 and 1,486 to 1,663 ms at p99 and p100. Caching won only
 one of the four first requests.
 
 The [CPU control](benchmarks/release/checks/cpu-policy.json) used the
@@ -437,14 +446,17 @@ dispatch could not be classified. Its response also matched.
 
 ## Fresh indexing
 
-On the same SciFact files, [six paired fresh syncs](benchmarks/release/checks/sync.json)
-went from **39.23 to 16.42 seconds**, a median **2.38×** speedup with
-6/6 wins. The starting package `a3f200d96f72` already had corrected
+In the earlier [six paired SciFact syncs](benchmarks/release/checks/sync.json),
+p50 went from **39.23 to 16.42 seconds**. Both p99 and p100 went from
+45.73 to 16.63 seconds. With six observations per arm, p99 selects
+the maximum. The median paired speedup was **2.38×** with 6/6 wins.
+The starting package `a3f200d96f72` already had corrected
 indexing arithmetic. The candidate includes batched LMDB writes and
 later optimizations. The stopwatch covers the full `sync` process
 after collection registration on local NVMe. All 12 builds matched
 every logical LMDB key and value, all 9,000 embeddings and the entire
-PLAID file. The comparison excludes Tantivy segment bytes.
+PLAID file. The comparison excludes Tantivy segment bytes. These
+measurements predate the [smaller CUDA transfers](benchmarks/cuda/embedding/README.md).
 
 ## What changed in CUDA
 
@@ -462,16 +474,19 @@ PLAID file. The comparison excludes Tantivy segment bytes.
   causal decoding, speculative generation and lower-precision shortcuts.
   We benchmarked DocBERT. No Strata token rates enter these comparisons.
 
-Some isolated results at fixed precision are below. Each won 12/12
-pairs with the same outputs. These workloads have distinct baselines.
+These earlier isolated tests saved one median per process. Each row
+reports the distribution of **12 process medians** per arm. Here p99 and
+p100 both select the largest median. Individual request tails cannot be
+reconstructed from these files. Each change won 12/12 pairs with matching
+outputs. The workloads have distinct baselines.
 
-| Workload                                                                                                          |       Median ms | Paired speedup |
-| ----------------------------------------------------------------------------------------------------------------- | --------------: | -------------: |
-| [BF16, 128 documents at batch 64, QKV views](strata.md#read-q-k-and-v-from-one-projection)                        | 137.66 → 116.21 |          1.17× |
-| [BF16 singleton query p50, QKV views](strata.md#read-q-k-and-v-from-one-projection)                               |     2.64 → 2.16 |          1.21× |
-| [F32, 64 documents at batch 64, fused softmax](strata.md#fuse-eager-f32-attention-operations)                     | 439.33 → 383.41 |          1.16× |
-| [Two-bit encoding, 65,536 rows and 256 centers](strata.md#pack-plaid-residuals-directly)                          |     9.01 → 4.46 |          2.00× |
-| [Exhaustive search, GPU MaxSim reduction, 65,536 rows](strata.md#carry-the-packed-representation-through-scoring) |     2.45 → 1.69 |          1.45× |
+| Workload                                                                                                          |          p50 ms |          p99 ms |         p100 ms | Paired speedup |
+| ----------------------------------------------------------------------------------------------------------------- | --------------: | --------------: | --------------: | -------------: |
+| [BF16, 128 documents at batch 64, QKV views](strata.md#read-q-k-and-v-from-one-projection)                        | 137.66 → 116.21 | 151.83 → 121.91 | 151.83 → 121.91 |          1.17× |
+| [BF16 singleton query p50, QKV views](strata.md#read-q-k-and-v-from-one-projection)                               |     2.64 → 2.16 |     3.88 → 2.38 |     3.88 → 2.38 |          1.21× |
+| [F32, 64 documents at batch 64, fused softmax](strata.md#fuse-eager-f32-attention-operations)                     | 439.33 → 383.41 | 446.89 → 387.45 | 446.89 → 387.45 |          1.16× |
+| [Two-bit encoding, 65,536 rows and 256 centers](strata.md#pack-plaid-residuals-directly)                          |     9.01 → 4.46 |     9.24 → 4.75 |     9.24 → 4.75 |          2.00× |
+| [Exhaustive search, GPU MaxSim reduction, 65,536 rows](strata.md#carry-the-packed-representation-through-scoring) |     2.45 → 1.69 |     2.52 → 1.74 |     2.52 → 1.74 |          1.45× |
 
 The guarded dual projection improved some BF16 document batches.
 The complete indexing trial did not establish a gain for that change
@@ -484,10 +499,13 @@ before transferring any number to another device.
 **Custom kernels.** I built a [diagnostic package](cuda-audit.md#whole-pipeline-without-the-custom-kernels)
 with all nine custom CUDA source files disabled. The two builds
 produced identical stored embeddings and PLAID files at each tested
-precision on SciFact. With all chunks scored, warm semantic p50 went
-from 19.84 to 3.96 ms in BF16 and 23.76 to 6.23 ms in F32. All full
-responses matched across four pairs per precision. This control
-includes the cost of extra transfers for the host reductions.
+precision on SciFact. With all chunks scored, warm semantic latency
+(p50 / p99 / p100) went from
+19.76 / 36.24 / 144.14 to 3.96 / 5.07 / 7.46 ms in BF16. In F32,
+they went from 24.77 / 60.72 / 156.04 to 6.28 / 11.50 / 39.99 ms.
+All full responses matched across four pairs per precision, with
+1,200 calls per arm and tool. This control includes the cost of extra
+transfers for the host reductions.
 
 **Encoder test.** On the [uncompressed SciFact test](cuda-audit.md#full-corpus-test-on-scifact),
 corrected CUDA F32 agreed with both the original pylate-rs CUDA F32
