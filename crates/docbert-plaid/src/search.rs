@@ -308,14 +308,27 @@ pub fn search(
 }
 
 fn rank(mut scored: Vec<SearchResult>, top_k: usize) -> Vec<SearchResult> {
-    // Rank by score (desc), tie-break by doc_id (asc) for determinism.
-    scored.sort_by(|a, b| {
+    let compare = |a: &SearchResult, b: &SearchResult| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.doc_id.cmp(&b.doc_id))
-    });
-    scored.truncate(top_k);
+    };
+    // Selection uses the same tie-break as the final sort. Equal pairs
+    // are bit-identical for finite scores except for signed zero when
+    // document IDs repeat. Preserve stable order in that case.
+    if top_k < scored.len()
+        && !scored
+            .iter()
+            .any(|hit| hit.score.to_bits() == (-0.0f32).to_bits())
+    {
+        scored.select_nth_unstable_by(top_k, compare);
+        scored.truncate(top_k);
+        scored.sort_unstable_by(compare);
+    } else {
+        scored.sort_by(compare);
+        scored.truncate(top_k);
+    }
     scored
 }
 
@@ -873,6 +886,51 @@ mod tests {
         distance::dot,
         index::{DocumentTokens, IndexParams, build_index},
     };
+
+    #[test]
+    fn ranked_prefix_matches_stable_full_sort_including_score_bits() {
+        let bits = |hits: &[SearchResult]| {
+            hits.iter()
+                .map(|hit| (hit.doc_id, hit.score.to_bits()))
+                .collect::<Vec<_>>()
+        };
+        for len in [0, 1, 19, 80, 81, 801, 5183] {
+            for zero in [0.0f32, -0.0f32] {
+                let scores = [
+                    -9.0,
+                    -f32::from_bits(1),
+                    0.0,
+                    zero,
+                    0.0,
+                    f32::from_bits(1),
+                    1.25,
+                    1.25,
+                ];
+                let mut hits: Vec<_> = (0..len)
+                    .map(|i| SearchResult {
+                        doc_id: (i * 7 % 37) as u64,
+                        score: scores[i % scores.len()],
+                    })
+                    .collect();
+                for _ in 0..2 {
+                    let mut reference = hits.clone();
+                    reference.sort_by(|a, b| {
+                        b.score
+                            .partial_cmp(&a.score)
+                            .unwrap()
+                            .then(a.doc_id.cmp(&b.doc_id))
+                    });
+                    for k in [0, 1, 10, 80, len / 2, 800, len, usize::MAX] {
+                        assert_eq!(
+                            bits(&rank(hits.clone(), k)),
+                            bits(&reference[..k.min(len)])
+                        );
+                    }
+                    hits.reverse();
+                }
+            }
+        }
+    }
 
     fn params() -> IndexParams {
         IndexParams {
