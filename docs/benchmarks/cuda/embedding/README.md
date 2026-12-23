@@ -365,3 +365,34 @@ then copies the selected slice into another vector. The packed path
 checks every element on the GPU, reads back one smaller buffer directly
 and checks its final flag on the CPU. Several types of work disappear
 together. PCIe bandwidth alone cannot explain the elapsed times.
+
+### Is the extra host copy the whole cost?
+
+We repeated the same real submissions with a third method. The direct
+copy keeps both dense tensors and scans every value on the CPU. It
+uses `clone_dtoh` to avoid a second host allocation and copy. The
+probe rotated the comparison order across submissions. Each method
+produced the same hash for every input, including across both rounds.
+Each row shows **p50 / p99 / p100 in ms** per readback and validation.
+
+| Dataset                                          | Comparison       | Calls |                          A |                         B | Paired speedup |    Wins |
+| ------------------------------------------------ | ---------------- | ----: | -------------------------: | ------------------------: | -------------: | ------: |
+| [SciFact](index/scifact-transfer-direct.json.gz) | Dense vs packed  |   142 |   50.418 / 63.995 / 69.366 |   1.649 / 11.144 / 13.016 |        30.582× | 142/142 |
+| SciFact                                          | Direct vs packed |   142 |   26.641 / 29.715 / 30.161 |     1.668 / 2.422 / 2.568 |        16.027× | 142/142 |
+| SciFact                                          | Dense control    |   142 |   50.445 / 66.519 / 70.031 |  50.436 / 63.427 / 65.240 |         1.002× |  74/142 |
+| [SciDocs](index/scidocs-transfer-direct.json.gz) | Dense vs packed  |   588 | 50.855 / 107.796 / 232.416 |     1.457 / 2.588 / 3.040 |        34.473× | 588/588 |
+| SciDocs                                          | Direct vs packed |   588 |   26.770 / 36.512 / 65.576 |     1.472 / 2.559 / 5.125 |        17.838× | 588/588 |
+| SciDocs                                          | Dense control    |   588 |  50.768 / 94.581 / 231.702 | 50.880 / 94.234 / 179.464 |         1.002× | 318/588 |
+
+Avoiding the extra copy helped. Packing also avoided transferring
+unused elements and moved the full finite-value scan onto the GPU.
+It beat the direct copy in all 730 comparisons.
+
+To estimate how much work remains, average the two packed times for
+each submission, sum over the corpus and divide by the median packed
+`sync` time from the first eight pairs. Across the three sets of
+packed measurements, this gives **0.93–1.12%** for SciFact and
+**0.97–0.99%** for SciDocs. These are separate experiments. The ratio
+gives a sense of scale only. It cannot establish the fraction of
+an actual sync spent waiting on the copy or predict a gain from
+overlapping it with other work.

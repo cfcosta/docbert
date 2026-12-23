@@ -221,11 +221,14 @@ row selection did not change.
   groups results before a single wait. DocBERT now follows that
   principle in the transfer to pooling.
 - **NemoChonk** [waits before overwriting a pinned embedding buffer](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/nemochonk/ncx/ncx_main.cu#L1380-L1390).
-  This is the key constraint on a potential next step. To overlap
+  To overlap
   readback with the next batch, each buffer needs separate ownership
   until both CUDA and the CPU consumer finish. The existing pipeline
   already overlaps CPU pooling and storage with the next encode.
-  Start by measuring the remaining readback cost before adding buffers.
+  The [direct-copy comparison](benchmarks/cuda/embedding/README.md#is-the-extra-host-copy-the-whole-cost)
+  puts the remaining packed transfer at roughly 1% of a fresh build
+  on this machine. I would profile the encoder and CPU pooling inside
+  a complete sync before adding another pinned buffer and CUDA events.
 - **Shared runtime** fixes track [output state per captured graph](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/include/strata/core/verify_bitplane_state.hpp#L1-L12)
   and [scratch per device](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/include/strata/core/per_device_scratch.hpp#L1-L38).
   DocBERT binds a single graph to its model and worker and copies each
