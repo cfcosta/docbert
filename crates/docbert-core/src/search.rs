@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet},
     path::Path,
 };
 
@@ -442,69 +442,47 @@ fn rank_semantic(ranked: &mut [RankedDocument]) {
     });
 }
 
-/// Fan a list of chunk-level PLAID hits out to their owning documents
-/// and keep the best score per document.
-///
-/// Each chunk id is content-derived, so it can belong to multiple
-/// documents; the lookup against `chunk_owners` returns every document
-/// that contains the chunk. Document metadata is point-read and
-/// memoized per candidate owner — a query touches at most a few
-/// hundred candidates while the metadata table holds the whole corpus,
-/// so scanning it up front cost more than the PLAID search itself.
-/// Owners without metadata (stale chunks) or outside `collection` are
-/// dropped silently; the returned map carries the metadata of every
-/// surviving candidate for final-result enrichment.
+/// Expand descending PLAID hits into unique documents. Each document's
+/// first occurrence wins, including the first chunk of a tied pair.
+/// Once enough eligible owners have been found, only other chunks tied
+/// at the cutoff can change the prefix under `rank_semantic`.
 fn collapse_chunks_to_documents(
     config_db: &ConfigDb,
     collection: Option<&str>,
     raw_results: &[plaid::PlaidResult],
     limit: usize,
 ) -> Result<(HashMap<u64, DocumentMetadata>, Vec<RankedDocument>)> {
-    let mut candidates: HashMap<u64, Option<DocumentMetadata>> = HashMap::new();
-    let mut best_per_doc: HashMap<u64, (f32, u64)> =
-        HashMap::with_capacity(limit);
+    debug_assert!(raw_results.is_sorted_by(|a, b| a.score >= b.score));
+    let snapshot = config_db.search_metadata()?;
+    let capacity = limit.min(raw_results.len());
+    let mut visited = HashSet::with_capacity(capacity);
+    let mut metadata = HashMap::with_capacity(capacity);
+    let mut ranked: Vec<RankedDocument> = Vec::with_capacity(capacity);
     for result in raw_results {
-        let owners = config_db.get_chunk_owners(result.doc_id)?;
-        for owner in owners {
-            let kept = match candidates.entry(owner) {
-                Entry::Occupied(entry) => entry.get().is_some(),
-                Entry::Vacant(entry) => {
-                    let meta = config_db
-                        .get_document_metadata_typed(owner)?
-                        .filter(|meta| {
-                            collection
-                                .is_none_or(|c| c == meta.collection.as_str())
-                        });
-                    entry.insert(meta).is_some()
-                }
-            };
-            if !kept {
+        if ranked.len() >= limit
+            && ranked.last().is_none_or(|last| result.score < last.score)
+        {
+            break;
+        }
+        for owner in snapshot.owners(result.doc_id)? {
+            if !visited.insert(owner) {
                 continue;
             }
-            best_per_doc
-                .entry(owner)
-                .and_modify(|(best_score, best_chunk_id)| {
-                    if result.score > *best_score {
-                        *best_score = result.score;
-                        *best_chunk_id = result.doc_id;
-                    }
-                })
-                .or_insert((result.score, result.doc_id));
+            // A stale owner or a different collection cannot fill a slot.
+            let Some(meta) = snapshot.document(owner)? else {
+                continue;
+            };
+            if collection.is_some_and(|c| c != meta.collection) {
+                continue;
+            }
+            metadata.insert(owner, meta);
+            ranked.push(RankedDocument {
+                doc_num_id: owner,
+                score: result.score,
+                best_chunk_doc_id: Some(result.doc_id),
+            });
         }
     }
-
-    let ranked = best_per_doc
-        .into_iter()
-        .map(|(doc_num_id, (score, best_chunk_doc_id))| RankedDocument {
-            doc_num_id,
-            score,
-            best_chunk_doc_id: Some(best_chunk_doc_id),
-        })
-        .collect();
-    let metadata = candidates
-        .into_iter()
-        .filter_map(|(doc_id, meta)| Some((doc_id, meta?)))
-        .collect();
     Ok((metadata, ranked))
 }
 
@@ -614,7 +592,7 @@ pub fn semantic(
         config_db,
         args.collection.as_deref(),
         &raw_results,
-        args.count,
+        if args.all { usize::MAX } else { args.count },
     )?;
     rank_semantic(&mut ranked);
 
@@ -1126,6 +1104,82 @@ mod tests {
             hits.rotate_left(i);
             rank_semantic(&mut hits);
             assert_eq!(hits.each_ref().map(|h| h.doc_num_id), [7, 3, 4, 9]);
+        }
+    }
+
+    #[test]
+    fn limited_owners_match_a_full_scan_across_ties_and_filters() {
+        use crate::config_db::DocChunkEntry;
+        let tmp = tempfile::tempdir().unwrap();
+        let db = ConfigDb::open(&tmp.path().join("config.db")).unwrap();
+        let mut documents = Vec::new();
+        for id in 1..=41 {
+            let meta = DocumentMetadata {
+                collection: if id % 3 == 0 { "a" } else { "b" }.into(),
+                relative_path: format!("{id}.md"),
+                mtime: 1,
+            };
+            // Both shared and repeated chunks, plus stale owners.
+            let chunks = [id % 11, (id * 7) % 31, id + 15, id % 11];
+            db.set_doc_chunks(
+                id,
+                &chunks.map(|chunk_doc_id| DocChunkEntry {
+                    chunk_doc_id,
+                    start_byte: 0,
+                    byte_len: 1,
+                }),
+            )
+            .unwrap();
+            if id % 5 != 1 {
+                db.set_document_metadata_typed(id, &meta).unwrap();
+                documents.push((id, meta, chunks));
+            }
+        }
+        for run in 0..7 {
+            let mut raw = (0..67)
+                .map(|doc_id| plaid::PlaidResult {
+                    doc_id,
+                    score: ((doc_id * 47 + run * 71) % 11) as f32 - 7.,
+                })
+                .collect::<Vec<_>>();
+            raw.sort_by(|a, b| b.score.total_cmp(&a.score));
+            for filter in [None, Some("a"), Some("b"), Some("absent")] {
+                // Independent document-first reference over every chunk.
+                let mut reference = Vec::new();
+                for (id, meta, chunks) in &documents {
+                    if filter.is_some_and(|c| c != meta.collection) {
+                        continue;
+                    }
+                    let best = raw
+                        .iter()
+                        .find(|hit| chunks.contains(&hit.doc_id))
+                        .unwrap();
+                    reference.push(RankedDocument {
+                        doc_num_id: *id,
+                        score: best.score,
+                        best_chunk_doc_id: Some(best.doc_id),
+                    });
+                }
+                reference.sort_by(|a, b| {
+                    b.score
+                        .total_cmp(&a.score)
+                        .then(a.doc_num_id.cmp(&b.doc_num_id))
+                });
+                for limit in [0, 1, 2, 4, 7, 12, 32, usize::MAX] {
+                    let (metadata, mut ranked) =
+                        collapse_chunks_to_documents(&db, filter, &raw, limit)
+                            .unwrap();
+                    rank_semantic(&mut ranked);
+                    ranked.truncate(limit);
+                    assert_eq!(ranked, reference[..limit.min(reference.len())]);
+                    for hit in &ranked {
+                        assert_eq!(
+                            metadata[&hit.doc_num_id].relative_path,
+                            format!("{}.md", hit.doc_num_id)
+                        );
+                    }
+                }
+            }
         }
     }
 

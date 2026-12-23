@@ -91,6 +91,34 @@ pub struct ConfigDb {
     chunk_owners: Database<'static, U64<BigEndian>, Bytes>,
 }
 
+/// Keep owner and metadata reads for a single result set on one LMDB
+/// snapshot, including when a sync publishes a new manifest concurrently.
+pub(crate) struct SearchMetadata<'a> {
+    db: &'a ConfigDb,
+    txn: heed::RoTxn<'a, heed::WithTls>,
+}
+
+impl SearchMetadata<'_> {
+    pub(crate) fn document(
+        &self,
+        doc_id: u64,
+    ) -> Result<Option<DocumentMetadata>> {
+        self.db
+            .document_metadata
+            .get(&self.txn, &doc_id)?
+            .map(decode_aligned::<DocumentMetadata>)
+            .transpose()
+    }
+
+    pub(crate) fn owners(&self, chunk_doc_id: u64) -> Result<Vec<u64>> {
+        let Some(bytes) = self.db.chunk_owners.get(&self.txn, &chunk_doc_id)?
+        else {
+            return Ok(Vec::new());
+        };
+        decode_aligned(bytes)
+    }
+}
+
 fn encode_string(value: &str) -> Result<Vec<u8>> {
     encode_bytes(&value.to_string())
 }
@@ -447,11 +475,14 @@ impl ConfigDb {
         &self,
         doc_id: u64,
     ) -> Result<Option<DocumentMetadata>> {
-        let rtxn = self.env.read_txn()?;
-        self.document_metadata
-            .get(&rtxn, &doc_id)?
-            .map(decode_aligned::<DocumentMetadata>)
-            .transpose()
+        self.search_metadata()?.document(doc_id)
+    }
+
+    pub(crate) fn search_metadata(&self) -> Result<SearchMetadata<'_>> {
+        Ok(SearchMetadata {
+            db: self,
+            txn: self.env.read_txn()?,
+        })
     }
 
     /// Set multiple typed document metadata entries in a single transaction.
@@ -921,11 +952,7 @@ impl ConfigDb {
     /// Sorted, deduplicated list of documents that contain
     /// `chunk_doc_id`. Empty when no document references it.
     pub fn get_chunk_owners(&self, chunk_doc_id: u64) -> Result<Vec<u64>> {
-        let rtxn = self.env.read_txn()?;
-        let Some(bytes) = self.chunk_owners.get(&rtxn, &chunk_doc_id)? else {
-            return Ok(Vec::new());
-        };
-        decode_aligned(bytes)
+        self.search_metadata()?.owners(chunk_doc_id)
     }
 }
 
@@ -1563,6 +1590,32 @@ mod tests {
 
         assert!(db.get_chunk_offset_for_doc(1, 99).unwrap().is_none());
         assert!(db.get_chunk_offset_for_doc(2, 7).unwrap().is_none());
+    }
+
+    #[test]
+    fn search_snapshot_keeps_owners_and_metadata_together() {
+        let (_tmp, db) = test_db();
+        let mut meta = DocumentMetadata {
+            collection: "a".into(),
+            relative_path: "note.md".into(),
+            mtime: 1,
+        };
+        db.set_document_metadata_typed(1, &meta).unwrap();
+        db.set_doc_chunks(1, &[entry(7, 0, 10)]).unwrap();
+        let snapshot = db.search_metadata().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                meta.mtime = 2;
+                db.set_doc_chunks(1, &[entry(8, 0, 10)]).unwrap();
+                db.set_document_metadata_typed(1, &meta).unwrap();
+            });
+        });
+        assert_eq!(snapshot.owners(7).unwrap(), [1]);
+        assert!(snapshot.owners(8).unwrap().is_empty());
+        assert_eq!(snapshot.document(1).unwrap().unwrap().mtime, 1);
+        drop(snapshot);
+        assert_eq!(db.get_chunk_owners(8).unwrap(), [1]);
+        assert_eq!(db.get_document_metadata_typed(1).unwrap(), Some(meta));
     }
 
     #[test]
