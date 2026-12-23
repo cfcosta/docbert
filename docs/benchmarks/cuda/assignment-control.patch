@@ -1,0 +1,79 @@
+--- a/crates/docbert-plaid/src/kmeans.rs
++++ b/crates/docbert-plaid/src/kmeans.rs
+@@ -539,7 +539,36 @@
+ fn closest_centroids(dot: &Tensor, squared_norms: &Tensor) -> Result<Tensor> {
+     #[cfg(feature = "cuda")]
+     if dot.device().is_cuda() && dot.dtype() == DType::F32 {
+-        return Ok(dot.apply_op2_no_bwd(squared_norms, &cuda::Assign)?);
++        let fixed = dot.apply_op2_no_bwd(squared_norms, &cuda::Assign)?;
++        let scores = dot.affine(-2.0, 0.0)?.broadcast_add(squared_norms)?;
++        let previous = scores.argmin(1)?;
++        let a = previous.to_vec1::<u32>()?;
++        let b = fixed.to_vec1::<u32>()?;
++        assert_eq!(a.len(), b.len());
++        let mut changed = 0;
++        for (i, (&old, &new)) in a.iter().zip(&b).enumerate() {
++            if old == new {
++                continue;
++            }
++            let row = scores.get(i)?.to_vec1::<f32>()?;
++            assert!(new < old);
++            assert_eq!(row[old as usize], row[new as usize]);
++            let min = row.iter().copied().reduce(f32::min).unwrap();
++            assert_eq!(row.iter().position(|&s| s == min), Some(new as usize));
++            changed += 1;
++            if changed <= 3 {
++                println!(
++                    "TIE row={i} old={old} first={new} score_bits={:08x}",
++                    min.to_bits()
++                );
++            }
++        }
++        println!("ASSIGN rows={} changed={changed}", a.len());
++        return Ok(if std::env::var_os("REPLAY_OLD").is_some() {
++            previous
++        } else {
++            fixed
++        });
+     }
+     let scores = dot.affine(-2.0, 0.0)?.broadcast_add(squared_norms)?;
+     Ok(scores.argmin(1)?)
+--- /dev/null
++++ b/crates/docbert-plaid/examples/fixed_pool.rs
+@@ -0,0 +1,36 @@
++use docbert_plaid::{
++    device::default_device,
++    index::{IndexParams, build_index_from_pool},
++    persistence,
++};
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    assert!(default_device().is_cuda());
++    let mut args = std::env::args().skip(1);
++    let bytes = std::fs::read(args.next().unwrap())?;
++    let mut input = bytes.as_slice();
++    let mut pool = Vec::new();
++    let mut docs = Vec::new();
++    while !input.is_empty() {
++        let id = u64::from_be_bytes(input[0..8].try_into()?);
++        let tokens = u32::from_le_bytes(input[8..12].try_into()?) as usize;
++        assert_eq!(u32::from_le_bytes(input[12..16].try_into()?), 128);
++        let len = 16 + tokens * 256;
++        pool.extend(input[16..len].chunks_exact(2).map(|b| {
++            f32::from_bits(u32::from(u16::from_le_bytes([b[0], b[1]])) << 16)
++        }));
++        docs.push((id, tokens));
++        input = &input[len..];
++    }
++    let index = build_index_from_pool(
++        pool,
++        docs,
++        IndexParams {
++            dim: 128,
++            nbits: 2,
++            k_centroids: 256,
++            max_kmeans_iters: 20,
++        },
++    )?;
++    persistence::save(&index, &std::path::PathBuf::from(args.next().unwrap()))?;
++    Ok(())
++}

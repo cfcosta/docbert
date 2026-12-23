@@ -1,0 +1,31 @@
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+ASSIGN rows=65536 changed=0
+TIE row=55461 old=250 first=29 score_bits=bf6e3596
+ASSIGN rows=65536 changed=1
+ASSIGN rows=65536 changed=0
+ASSIGN rows=62484 changed=0
+ASSIGN rows=131072 changed=0
+ASSIGN rows=131072 changed=0
+ASSIGN rows=131072 changed=0
+ASSIGN rows=131072 changed=0
+TIE row=18932 old=200 first=190 score_bits=bf759006
+TIE row=92421 old=156 first=53 score_bits=bf58647c
+ASSIGN rows=131072 changed=2
+ASSIGN rows=131072 changed=0
+ASSIGN rows=25855 changed=0

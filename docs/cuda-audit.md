@@ -620,6 +620,62 @@ scores, subnormals, cancellation, duplicate and nonconsecutive IDs,
 pruned rows, uneven segments and 1 to 257 query tokens. Negative controls
 include invalid offsets and IDs, masked nonfinite input and sum overflow.
 
+### Why the SciFact index changed
+
+The old and corrected BF16 builds under the default GTE name stored
+identical records for 9,000 embeddings, 9,000 chunk ownership lists and
+5,183 document manifests. They produced different `plaid.idx` files.
+To isolate the reason, hold those embeddings, row order, sample seed,
+packing code and GPU fixed. Compute the old Candle argmin and the
+corrected first minimum on every batch. For each disagreement, inspect
+the complete F32 row, require equal scores and verify the new ID is the
+first minimum. Run once using each choice for the next iteration.
+
+Both [traces](benchmarks/cuda/assignment-trace.txt) agreed on three
+differences in 2,185,491 decisions across 28 calls. At Lloyd iteration
+19, row 55,461 had equal minima at columns 29 and 250. Candle chose 250. The last two disagreements occurred during encoding. Changing
+only this choice reproduced **both full index files byte for byte**.
+The two fits differ at centers 7 and 29, two bucket cutoffs and all
+four bucket weights. The resulting files differ at 29 centroid IDs and
+5,044 residual bytes. Stored codes changed for 4,212 token rows in
+3,176 chunks. The effect of a training tie can spread beyond its row.
+
+To reproduce, use a scratch tree and either prepared portable BF16
+fixture. The [comparison patch](benchmarks/cuda/assignment-control.patch)
+and `REPLAY_OLD` switch are for this diagnostic only. The input contains
+the 8-byte big-endian chunk key followed by the complete value, in LMDB
+key order. Its SHA-256 is
+`8b62bad4c76f11b305939ba22d549d5ed8cc92bfae536663cbd61606d9c3d0b3`.
+
+```bash
+# Run from the repository root with Python lmdb available.
+tmp=$(mktemp -d)
+git archive 1a4081e1e434 | tar -x -C "$tmp"
+git -C "$tmp" apply "$PWD/docs/benchmarks/cuda/assignment-control.patch"
+python - "$root/data/embeddings.db" "$tmp/pool.bin" <<'PY'
+import lmdb, sys
+with lmdb.open(sys.argv[1], subdir=False, readonly=True, create=False, max_dbs=16) as db:
+    with db.begin(db=db.open_db(b"embeddings", create=False)) as txn, open(sys.argv[2], "wb") as out:
+        for key, value in txn.cursor():
+            out.write(key + value)
+PY
+(
+  cd "$tmp"
+  export CARGO_TARGET_DIR="$tmp/target"
+  cargo build --release --locked --features cuda -p docbert-plaid --example fixed_pool
+  play=target/release/examples/fixed_pool
+  REPLAY_OLD=1 "$play" pool.bin old.idx > old.txt
+  env -u REPLAY_OLD "$play" pool.bin fixed.idx > fixed.txt
+  cmp old.txt fixed.txt
+  sha256sum pool.bin old.idx fixed.idx
+)
+```
+
+The historical index SHA-256 starts with `b625de21a547`. The corrected
+one starts with `ca58db549b95`. Compare the entire hashes to the MCP
+reports. The identical embeddings here do not rule out the encoder
+errors reproduced above on other shapes.
+
 ### Failure handling at the index boundary
 
 Changes `5a2ef145d621` and `8708d7478528` reject mismatched lengths and
