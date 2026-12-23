@@ -69,9 +69,11 @@ vectors into agreement with the corrected encoder. Relevance can
 move in either direction.
 
 I excluded the [historical F32 timing comparison](benchmarks/release/README.md#rejected-historical-f32-timing).
-The historical package produced different hybrid response digests
-in two processes on the same F32 index. The comparisons above use
-the candidate server on both copies.
+The old server's [semantic tie on query 1088](benchmarks/release/f32-stability.md)
+swapped two hybrid results without changing Recall@10 or nDCG@10.
+Changing only the tie order reproduced both full response hashes.
+The new server orders equal scores by document ID. The upgrade
+comparisons above use that server on both copies.
 
 ## How to read the measurements
 

@@ -605,6 +605,10 @@ one stored embedding to zeros and requires the refresh to restore it.
 
 The paired historical F32 test stopped in pair 2, arm A. The old
 server changed its hybrid response digest between fresh processes.
+I [isolated the cause](f32-stability.md) by fixing the order of a
+semantic tie at ranks 25 and 26. The two control packages reproduced
+both full hybrid digests. The evidence includes the two patches,
+the original ranked inputs and a CPU calculation of both top tens.
 No timing or speedup from this comparison enters the release CSVs.
 This test is independent of the upgrade check, which uses the
 candidate server on both stores. Run the diagnostic separately after

@@ -885,6 +885,22 @@ from the [change in candidate coverage](release-results.md#what-the-shortlist-mi
 Keeping the original index is a diagnostic control. See the
 [upgrade instructions](release-results.md#upgrade) for existing stores.
 
+### A tie below the semantic top ten
+
+The pre-audit F32 server failed the repeated-response check on
+[SciFact query 1088](benchmarks/release/f32-stability.md). Two documents
+had exactly the same semantic score (`0x418527d9` in F32). After
+mapping chunks to owners the old server sorted on score alone.
+Hash table order decided which document ranked 25th. Reciprocal rank
+fusion uses 100 candidates from each list, so this changed the hybrid
+top ten while the visible semantic results stayed the same.
+
+Changing only the secondary sort key in the old server reproduced
+both observed digests. The release candidate uses ascending numeric
+document ID in both semantic sorts. Require repeatable scores **and**
+ordered results through the MCP boundary even when the GPU outputs
+are bit-identical.
+
 ### Failure handling at the index boundary
 
 Changes `5a2ef145d621` and `8708d7478528` reject mismatched lengths and
