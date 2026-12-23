@@ -47,7 +47,18 @@ for corpus, files, total in [("scifact", 12, 69000), ("scidocs", 9, 138000)]:
 PY
 ```
 
-The CSV files have one row per tool and arm. Each compressed file
+The CSV files have one row per tool and arm. For each row,
+`pooled_samples` counts all measured warm calls across processes.
+`pooled_p50_ms` is their median, `pooled_p99_ms` uses one-based rank
+`ceil(0.99 × pooled_samples)`, and `pooled_p100_ms` gives the single
+slowest observed call. The original `p50_ms` and `p95_ms` fields
+summarize per-process percentiles. Use the pooled columns together
+when reporting request latency. All of them exclude the five warmups
+and the separately recorded first call, which is one of those warmups.
+The checker recomputes the distribution from the raw nanoseconds,
+including for reports collected before the runner printed these fields.
+
+Each compressed file
 is one complete JSON report. For example, `gzip -dc
 docs/benchmarks/release/scifact-bf16-history.json.gz | jq '.summary'`
 shows the before and after measurements. Each file contains the ranked

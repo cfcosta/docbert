@@ -7,12 +7,15 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
 ## Suggested release notes
 
 > DocBERT now serves editors and agents over stdio MCP. On BEIR SciFact
-> with GTE-ModernColBERT-v1 in BF16, warm median semantic search went
-> from **62.36 to 3.98 ms** and Recall@10 rose from **55.61% to 86.89%**.
-> Hybrid search went from **72.72 to 4.34 ms** and Recall@10 from
+> with GTE-ModernColBERT-v1 in BF16, warm semantic search went from
+> **62.30 to 3.99 ms at p50**, 75.53 to 4.88 ms at p99 and 84.96 to
+> 7.25 ms at p100. Recall@10 rose from **55.61% to 86.89%**. Hybrid
+> search went from **72.98 to 4.34 ms at p50**, 92.75 to 8.12 ms at
+> p99 and 117.11 to 9.57 ms at p100. Hybrid Recall@10 rose from
 > **73.68% to 85.79%**. We ran all 300 judged queries on one RTX 3080 Ti
 > across eight alternating pairs of fresh processes. Both builds indexed
-> the same 5,183 papers. The new build scores all 9,000 chunks on this
+> the same 5,183 papers. Each p100 is the slowest of 2,400 measured
+> warm requests. The new build scores all 9,000 chunks on this
 > index, so rankings changed.
 >
 > On the original SciFact index with the same PLAID shortlist, both
@@ -88,8 +91,9 @@ comparisons.
 
 Each measurement covers a single client's full stdio round trip with
 ten results and snippets. The harness calls `semantic_search`, then
-hybrid `search`, with five warmups per tool. Reported p50 and p95 are
-medians of the per-process percentiles. The first semantic request is
+hybrid `search`, with five warmups per tool. The release notes and
+pooled table below use each individual warm call. The chart and paired
+comparisons use medians of the per-process percentiles. The first semantic request is
 measured separately after MCP initialization and status. Repetition
 estimates timing variability. It adds no new relevance judgments.
 
@@ -107,6 +111,27 @@ the measured times as before and after results. The identical-response
 comparisons below isolate speed. Recall@10 is the mean fraction of
 judged relevant papers returned. nDCG@10 gives more credit to relevant
 papers nearer the top.
+
+### Latency across all warm requests
+
+Each cell shows the historical package → release candidate in
+milliseconds. The sample count is per tool and build. Each p50 is
+the median of those calls, p99 uses nearest rank and p100 is the
+slowest observed call. Load on this shared desktop affected the tail.
+The [SciFact](benchmarks/release/scifact-bf16-history.json.gz) and
+[SciDocs](benchmarks/release/scidocs-bf16-history.json.gz) reports
+retain every request time. Only SciFact fit the default CUDA cache
+budget for exhaustive scoring. These runs predate the
+[experimental encoder graph](benchmarks/cuda/encoder/README.md).
+
+| Corpus  | Tool     | Calls |         p50 ms |         p99 ms |          p100 ms |
+| ------- | -------- | ----: | -------------: | -------------: | ---------------: |
+| SciFact | Semantic | 2,400 |   62.30 → 3.99 |   75.53 → 4.88 |     84.96 → 7.25 |
+| SciFact | Hybrid   | 2,400 |   72.98 → 4.34 |   92.75 → 8.12 |    117.11 → 9.57 |
+| SciDocs | Semantic | 4,000 |  282.54 → 8.38 | 605.01 → 17.31 |   768.81 → 26.80 |
+| SciDocs | Hybrid   | 4,000 | 295.05 → 11.39 | 641.64 → 26.73 | 2,471.12 → 69.90 |
+
+### Process medians and retrieval quality
 
 | Corpus  | Tool     |    Warm p50 ms |    Warm p95 ms |       Recall@10 |         nDCG@10 |
 | ------- | -------- | -------------: | -------------: | --------------: | --------------: |
