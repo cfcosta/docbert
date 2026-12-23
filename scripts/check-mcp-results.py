@@ -8,7 +8,9 @@ is still required to validate the full response digests and dispatch.
 import argparse
 import json
 import math
+import random
 import statistics
+import sys
 from pathlib import Path
 
 from scifact import DATASETS, read_archive
@@ -120,13 +122,83 @@ def verify(report, corpus, judgments):
                 check(summary, "wins", sum(r > 1 for r in ratios))
 
 
+def policy_delta(shortlist, exhaustive, judgments):
+    """Compare two verified replays of the same index, one query at a time."""
+    for key in (
+        "dataset",
+        "model",
+        "model_files",
+        "dtype",
+        "device",
+        "index",
+        "layout",
+    ):
+        if shortlist[key] != exhaustive[key]:
+            raise ValueError(f"policy comparison changed {key}")
+    if shortlist.get("model_id") != exhaustive.get("model_id"):
+        raise ValueError("policy comparison changed model_id")
+
+    def command(report, expected):
+        if "baseline" in report or report["device"] != "cuda":
+            raise ValueError("expected a CUDA replay")
+        if "pairs" in report:
+            mode, exe = report["modes"]["b"], report["commands"]["b"]
+        else:
+            mode, exe = report["mode"], report["command"]
+        if mode == "auto":
+            size = report["layout"]["cache_bound_bytes"]
+            mode = "exhaustive" if 0 < size <= 512 << 20 else "shortlist"
+        elif mode == "stream":
+            mode = "exhaustive"
+        if mode != expected:
+            raise ValueError("expected shortlist then exhaustive scoring")
+        return exe
+
+    if command(shortlist, "shortlist") != command(exhaustive, "exhaustive"):
+        raise ValueError("policy comparison changed executable")
+    if shortlist["responses"].keys() != exhaustive["responses"].keys():
+        raise ValueError("policy comparison changed tools")
+    output = {}
+    for tool, first in shortlist["responses"].items():
+        second = exhaustive["responses"][tool]
+        deltas = []
+        for key in sorted(judgments):
+            relevant = set(judgments[key])
+            a = len(relevant.intersection(first["ranked"][key]))
+            b = len(relevant.intersection(second["ranked"][key]))
+            deltas.append((b - a) / len(relevant))
+        # Resample paired query differences. Repeated process timings
+        # are never additional observations about retrieval quality.
+        rng = random.Random(20261222)
+        n = len(deltas)
+        bootstrap = sorted(
+            math.fsum(rng.choices(deltas, k=n)) / n for _ in range(10_000)
+        )
+        output[tool] = {
+            "recall10_delta": statistics.fmean(deltas),
+            "recall10_bootstrap95": [bootstrap[249], bootstrap[9749]],
+            "improved": sum(d > 0 for d in deltas),
+            "unchanged": deltas.count(0),
+            "worse": sum(d < 0 for d in deltas),
+        }
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--compare-policies",
+        action="store_true",
+        help="give shortlist and exhaustive replays in order to compare Recall@10",
+    )
     parser.add_argument("archive", type=Path)
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.compare_policies and len(args.reports) != 2:
+        parser.error("provide a shortlist and an exhaustive report")
     dataset = json.loads(args.reports[0].read_text())["collection"]
     corpus, _, judgments = read_archive(args.archive, dataset)
+    policies = []
     for path in args.reports:
         report = json.loads(path.read_text())
         if (
@@ -136,7 +208,14 @@ def main():
         ):
             raise ValueError(f"{path} does not match the archive")
         verify(report, corpus, judgments)
-        print(f"Verified {path.name} on all {len(judgments)} judged queries")
+        print(
+            f"Verified {path.name} on all {len(judgments)} judged queries",
+            file=sys.stderr,
+        )
+        if args.compare_policies:
+            policies.append(report)
+    if args.compare_policies:
+        print(json.dumps(policy_delta(*policies, judgments), indent=2))
 
 
 if __name__ == "__main__":

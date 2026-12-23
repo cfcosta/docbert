@@ -243,3 +243,41 @@ class Comparisons(unittest.TestCase):
         report["summary"]["search"]["p50"]["median_speedup"] = 1
         with self.assertRaisesRegex(ValueError, "different policies"):
             check.verify(report, corpus, judgments)
+
+    def test_policy_deltas_pair_queries_and_require_identical_inputs(self):
+        judgments = {"1": ["a", "b"], "2": ["c"], "3": ["d"]}
+        a = {
+            "dataset": "test",
+            "model": "m",
+            "model_files": {},
+            "dtype": "bf16",
+            "device": "cuda",
+            "index": "index",
+            "layout": {"cache_bound_bytes": 512 << 20},
+            "command": "abc",
+            "mode": "shortlist",
+            "responses": {"search": {"ranked": {"1": ["a"], "2": ["c"], "3": ["e"]}}},
+        }
+        b = deepcopy(a)
+        b.update(pairs=[{}, {}], commands={"b": "abc"}, modes={"b": "auto"})
+        b["responses"]["search"]["ranked"] = {"1": ["a", "b"], "2": ["b"], "3": ["f"]}
+        expected = {
+            "recall10_delta": -1 / 6,
+            "recall10_bootstrap95": [-1.0, 0.5],
+            "improved": 1,
+            "unchanged": 1,
+            "worse": 1,
+        }
+        self.assertEqual(check.policy_delta(a, b, judgments)["search"], expected)
+        for key in ("index", "model_files", "model_id", "dtype", "layout"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                check.policy_delta({**a, key: "different"}, b, judgments)
+        with self.assertRaisesRegex(ValueError, "executable"):
+            check.policy_delta({**a, "command": "xyz"}, b, judgments)
+        with self.assertRaisesRegex(ValueError, "shortlist then"):
+            check.policy_delta(b, a, judgments)
+        a["layout"]["cache_bound_bytes"] += 1
+        b["layout"]["cache_bound_bytes"] += 1
+        a["mode"] = "auto"
+        b["modes"]["b"] = "stream"
+        self.assertEqual(check.policy_delta(a, b, judgments)["search"], expected)
