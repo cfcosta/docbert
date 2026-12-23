@@ -66,9 +66,19 @@ def verify(report, corpus, judgments):
         if report["modes"]["a"] != "original":
             raise ValueError("missing original build")
         baseline = report["baseline"]
-        for key in ("dataset", "model_files", "dtype", "device", "docs"):
+        for key in (
+            "collection",
+            "dataset",
+            "model",
+            "model_files",
+            "dtype",
+            "device",
+            "docs",
+        ):
             if baseline[key] != report[key]:
                 raise ValueError(f"historical comparison changed {key}")
+        if baseline.get("model_id") != report.get("model_id"):
+            raise ValueError("historical comparison changed model_id")
         for side, arm in (("a", baseline), ("b", report)):
             if arm["prepared_by"] != report["commands"][side]:
                 raise ValueError("index prepared by another executable")

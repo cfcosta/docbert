@@ -222,10 +222,23 @@ class Comparisons(unittest.TestCase):
             redirect_stderr(io.StringIO()),
         ):
             report = bench.paired(self.args, {}, {}, {})
-        for key in ("dataset", "model_files", "dtype", "device", "docs"):
+        for key in (
+            "collection",
+            "dataset",
+            "model",
+            "model_files",
+            "dtype",
+            "device",
+            "docs",
+        ):
             report[key] = "test"
         report["prepared_by"] = report["commands"]["b"]
         report["baseline"] = deepcopy(report)
+        check.verify(report, corpus, judgments)
+        report["model_id"] = bench.DEFAULT_MODEL
+        with self.assertRaisesRegex(ValueError, "model_id"):
+            check.verify(report, corpus, judgments)
+        report["baseline"]["model_id"] = bench.DEFAULT_MODEL
         check.verify(report, corpus, judgments)
         report["summary"]["search"]["p50"]["median_speedup"] = 1
         with self.assertRaisesRegex(ValueError, "different policies"):
