@@ -24,6 +24,52 @@ spec = importlib.util.spec_from_file_location(
 )
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
+spec = importlib.util.spec_from_file_location(
+    "check_mcp_reload", Path(__file__).with_name("check-mcp-reload.py")
+)
+reload_check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reload_check)
+
+
+class IndexReplacement(unittest.TestCase):
+    def test_reject_stale_scores_and_missing_index_hits(self):
+        # Same paths on both sides. Even a score-only change must be visible.
+        reference = {
+            key: {"search": {"q": {"path": "paper.md", "score": score}}}
+            for key, score in (("fresh", 0.5), ("historical", 0.500001))
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            index = root / "plaid.idx"
+            sources = {"fresh": root / "a", "historical": root / "b"}
+            for source in sources.values():
+                source.write_text(source.name)
+            timestamp = sources["fresh"].stat().st_mtime_ns
+
+            def respond(server, seq, method, params):
+                if method != "tools/call":
+                    return None
+                if not index.exists():
+                    if server == "stale after removal":
+                        return reference["fresh"]["search"]["q"]
+                    raise ValueError("PLAID semantic index is not built")
+                self.assertEqual(index.stat().st_mtime_ns, timestamp)
+                if server == "stale after replacement" or index.read_text() == "a":
+                    return reference["fresh"]["search"]["q"]
+                return reference["historical"]["search"]["q"]
+
+            def check_live(server):
+                reload_check.publish(index, sources["fresh"], timestamp)
+                with patch.object(reload_check, "request", respond):
+                    reload_check.check_live(
+                        server, index, sources, timestamp, reference, {"q": "paper"}
+                    )
+
+            check_live("current")
+            with self.assertRaisesRegex(ValueError, "differed from streaming"):
+                check_live("stale after replacement")
+            with self.assertRaisesRegex(ValueError, "without an index"):
+                check_live("stale after removal")
 
 
 class CpuPolicy(unittest.TestCase):
