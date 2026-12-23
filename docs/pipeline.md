@@ -171,6 +171,19 @@ Each chunk ID depends on its text and the model ID. Identical chunks
 can share a single embedding across documents. Each document retains
 its ordered list of chunks, including repeated text.
 
+### Token pooling on CUDA
+
+After encoding, DocBERT computes the full matrix of token dot products
+for each padded chunk. A CUDA kernel checks both arrays for nonfinite
+values, including padding. For each chunk it copies the valid vectors
+and the dot products above the diagonal to the CPU in row order. The
+CPU uses those values to compute cosine distances, run Ward clustering
+and average the token vectors in each cluster.
+
+Other devices, unsupported layouts and CUDA batches without space for
+the temporary buffer use the dense transfer. Both layouts use the same
+encoder lengths, distance calculation, clustering and storage format.
+
 ### Chunk byte offsets
 
 docbert writes the byte offset and length of each chunk in the source document to the `doc_chunks` manifest in `config.db`. docbert keeps this manifest with the embeddings. The manifest holds one entry for each document.

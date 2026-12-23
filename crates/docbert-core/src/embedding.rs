@@ -1,3 +1,6 @@
+#[cfg(feature = "cuda")]
+mod cuda;
+
 use std::num::NonZeroUsize;
 
 use candle_core::Tensor;
@@ -131,10 +134,22 @@ where
 struct EncodedBatch {
     doc_ids: Vec<u64>,
     lengths: Vec<u32>,
-    flat_embeddings: Vec<f32>,
-    flat_dots: Vec<f32>,
-    padded_tokens: usize,
     dimension: usize,
+    data: PoolInputs,
+}
+
+enum PoolInputs {
+    Padded {
+        embeddings: Vec<f32>,
+        dots: Vec<f32>,
+        stride: usize,
+    },
+    #[cfg(feature = "cuda")]
+    Packed {
+        values: Vec<f32>,
+        // One offset per document, followed by the total length.
+        offsets: Vec<usize>,
+    },
 }
 
 fn encode_batch<E: DocumentEncoder>(
@@ -174,57 +189,92 @@ fn encode_batch<E: DocumentEncoder>(
     let embeddings_t = embeddings.transpose(1, 2)?.contiguous()?;
     let dots_tensor = embeddings.matmul(&embeddings_t)?;
 
+    let data = transfer_pool_inputs(
+        &embeddings,
+        &dots_tensor,
+        &lengths,
+        padded_tokens,
+    )?;
     Ok(EncodedBatch {
         doc_ids,
         lengths,
-        flat_embeddings: tensor_to_flat_f32(&embeddings)?,
-        flat_dots: tensor_to_flat_f32(&dots_tensor)?,
-        padded_tokens,
         dimension,
+        data,
+    })
+}
+
+fn transfer_pool_inputs(
+    embeddings: &Tensor,
+    dots: &Tensor,
+    _lengths: &[u32],
+    stride: usize,
+) -> Result<PoolInputs> {
+    #[cfg(feature = "cuda")]
+    if embeddings.device().is_cuda()
+        && let Some(packed) = cuda::pack(embeddings, dots, _lengths)?
+    {
+        return Ok(packed);
+    }
+    Ok(PoolInputs::Padded {
+        embeddings: tensor_to_flat_f32(embeddings)?,
+        dots: tensor_to_flat_f32(dots)?,
+        stride,
     })
 }
 
 impl EncodedBatch {
-    /// Slice the valid prefix after validating lengths in encode_batch.
-    /// Never inspect embedding values to infer where padding begins.
-    fn valid_tokens(&self, i: usize) -> Result<&[f32]> {
-        let start = i * self.padded_tokens * self.dimension;
+    /// Slice the valid prefix using the encoder lengths, including
+    /// legitimate all-zero vectors. Padding never determines a length.
+    fn document(
+        &self,
+        i: usize,
+    ) -> Result<(&[f32], token_pool::DotProducts<'_>)> {
         let len = self.lengths[i] as usize * self.dimension;
-        self.flat_embeddings.get(start..start + len).ok_or_else(|| {
-            Error::Config(format!(
-                "failed to slice embedding batch for document {i}"
-            ))
-        })
+        let invalid = || {
+            Error::Config(format!("invalid pooling inputs for document {i}"))
+        };
+        match &self.data {
+            PoolInputs::Padded {
+                embeddings,
+                dots,
+                stride,
+            } => {
+                let start = i * stride * self.dimension;
+                let matrix = i * stride * stride;
+                Ok((
+                    embeddings.get(start..start + len).ok_or_else(invalid)?,
+                    token_pool::DotProducts::Padded {
+                        dots: dots
+                            .get(matrix..matrix + stride * stride)
+                            .ok_or_else(invalid)?,
+                        stride: *stride,
+                    },
+                ))
+            }
+            #[cfg(feature = "cuda")]
+            PoolInputs::Packed { values, offsets } => {
+                let row = values
+                    .get(offsets[i]..offsets[i + 1])
+                    .ok_or_else(invalid)?;
+                let (tokens, upper) =
+                    row.split_at_checked(len).ok_or_else(invalid)?;
+                Ok((tokens, token_pool::DotProducts::Upper(upper)))
+            }
+        }
     }
 }
 
 fn pool_batch(batch: EncodedBatch) -> Result<Vec<EncodedEmbeddingEntry>> {
-    let padded_tokens = batch.padded_tokens;
     let dimension = batch.dimension;
-    let doc_dots_stride = padded_tokens * padded_tokens;
     let mut entries = Vec::with_capacity(batch.doc_ids.len());
     for (i, &doc_id) in batch.doc_ids.iter().enumerate() {
-        let num_tokens = batch.lengths[i] as usize;
-        let trimmed = batch.valid_tokens(i)?;
-        let dots_start = i * doc_dots_stride;
-        let dots_end = dots_start + doc_dots_stride;
-        let doc_dots = batch.flat_dots.get(dots_start..dots_end).ok_or_else(|| {
-            Error::Config(format!(
-                "failed to slice dot-product batch for doc index {i} (padded={padded_tokens})"
-            ))
-        })?;
-
-        // Collapse per-token rows into cluster means via hierarchical
-        // Ward linkage (Clavié & Chaffin 2024, §2.1). The pool helper
-        // short-circuits when `num_tokens <= TOKEN_POOL_FACTOR`, so
-        // tiny documents pass through byte-identical.
-        let (stored, stored_tokens) = token_pool::pool_document_tokens(
+        let (trimmed, dots) = batch.document(i)?;
+        let (stored, stored_tokens) = token_pool::pool_with_dots(
             trimmed,
-            num_tokens,
+            batch.lengths[i] as usize,
             dimension,
             TOKEN_POOL_FACTOR,
-            doc_dots,
-            padded_tokens,
+            dots,
         );
 
         entries.push((doc_id, stored_tokens, dimension as u32, stored));
@@ -679,13 +729,15 @@ mod tests {
         let batch = EncodedBatch {
             doc_ids: (0..batch_size as u64).collect(),
             lengths,
-            flat_embeddings: data,
-            flat_dots: Vec::new(),
-            padded_tokens: padded,
+            data: PoolInputs::Padded {
+                embeddings: data,
+                dots: vec![0.; batch_size * padded * padded],
+                stride: padded,
+            },
             dimension: dim,
         };
         let got: Vec<_> = (0..batch_size)
-            .map(|i| batch.valid_tokens(i).unwrap())
+            .map(|i| batch.document(i).unwrap().0)
             .collect();
 
         assert_eq!(got, reference);

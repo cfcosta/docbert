@@ -114,24 +114,67 @@ pub fn pool_document_tokens(
     dots: &[f32],
     dot_row_stride: usize,
 ) -> (Vec<f32>, u32) {
+    pool_with_dots(
+        tokens,
+        num_tokens,
+        dim,
+        pooling_factor,
+        DotProducts::Padded {
+            dots,
+            stride: dot_row_stride,
+        },
+    )
+}
+
+/// Two layouts of the same F32 matrix entries. Conversion to distances
+/// and all Ward operations happen on the host in the same order.
+pub(crate) enum DotProducts<'a> {
+    Padded {
+        dots: &'a [f32],
+        stride: usize,
+    },
+    #[cfg(any(feature = "cuda", test))]
+    Upper(&'a [f32]),
+}
+
+pub(crate) fn pool_with_dots(
+    tokens: &[f32],
+    num_tokens: usize,
+    dim: usize,
+    pooling_factor: NonZeroUsize,
+    dots: DotProducts<'_>,
+) -> (Vec<f32>, u32) {
     assert_eq!(
         tokens.len(),
         num_tokens * dim,
         "pool_document_tokens: tokens.len() must equal num_tokens * dim"
     );
     assert!(dim > 0, "pool_document_tokens: dim must be non-zero");
-    assert!(
-        dot_row_stride >= num_tokens,
-        "pool_document_tokens: dot_row_stride must be >= num_tokens"
-    );
-    if num_tokens > 0 {
-        let last = (num_tokens - 1) * dot_row_stride + (num_tokens - 1);
-        assert!(
-            dots.len() > last,
-            "pool_document_tokens: dots buffer is too short for the requested sub-matrix"
-        );
+    match dots {
+        DotProducts::Padded {
+            dots,
+            stride: dot_row_stride,
+        } => {
+            assert!(
+                dot_row_stride >= num_tokens,
+                "pool_document_tokens: dot_row_stride must be >= num_tokens"
+            );
+            if num_tokens > 0 {
+                let last = (num_tokens - 1) * dot_row_stride + (num_tokens - 1);
+                assert!(
+                    dots.len() > last,
+                    "pool_document_tokens: dots buffer is too short for the requested sub-matrix"
+                );
+            }
+        }
+        #[cfg(any(feature = "cuda", test))]
+        DotProducts::Upper(dots) => {
+            assert_eq!(
+                dots.len(),
+                num_tokens * num_tokens.saturating_sub(1) / 2
+            );
+        }
     }
-
     let factor = pooling_factor.get();
 
     // Short-circuits (paper §2.1: "at most" formulas below only bite
@@ -154,8 +197,15 @@ pub fn pool_document_tokens(
         .saturating_add(1)
         .min(num_tokens);
 
-    let mut condensed =
-        condensed_cosine_distance_matrix(dots, num_tokens, dot_row_stride);
+    let mut condensed = match dots {
+        DotProducts::Padded { dots, stride } => {
+            condensed_cosine_distance_matrix(dots, num_tokens, stride)
+        }
+        #[cfg(any(feature = "cuda", test))]
+        DotProducts::Upper(dots) => {
+            dots.iter().copied().map(cosine_distance).collect()
+        }
+    };
 
     // Ward's linkage. `kodama::linkage` consumes (mutates) the
     // condensed distance buffer as working space; we own it.
@@ -186,6 +236,10 @@ fn mean_pool_all(tokens: &[f32], num_tokens: usize, dim: usize) -> Vec<f32> {
     mean
 }
 
+fn cosine_distance(dot: f32) -> f64 {
+    f64::from((1.0_f32 - dot).clamp(0.0, 2.0))
+}
+
 /// Build the upper-triangular, row-major condensed cosine-distance
 /// matrix that `kodama::linkage` expects, from a precomputed dot-product
 /// buffer with the given row stride.
@@ -204,9 +258,7 @@ fn condensed_cosine_distance_matrix(
     for i in 0..num_tokens {
         let row_base = i * dot_row_stride;
         for j in (i + 1)..num_tokens {
-            let dot = dots[row_base + j];
-            let dist = (1.0_f32 - dot).clamp(0.0, 2.0);
-            out.push(dist as f64);
+            out.push(cosine_distance(dots[row_base + j]));
         }
     }
     out
@@ -307,6 +359,44 @@ mod tests {
 
     fn nz(n: usize) -> NonZeroUsize {
         NonZeroUsize::new(n).expect("non-zero")
+    }
+
+    #[test]
+    fn packed_triangle_and_padded_matrix_produce_identical_ward_means() {
+        for n in 0..=47 {
+            let dim = 7;
+            let tokens: Vec<_> = (0..n * dim)
+                .map(|i| ((i * 13 % 29) as f32 - 14.) / 23.)
+                .collect();
+            let mut dots = naive_dots(&tokens, n, dim);
+            if n > 3 {
+                dots[1] = 1.0001;
+                dots[2] = -1.0001;
+                dots[3] = 1.0;
+            }
+            let mut upper = Vec::new();
+            for (i, row) in dots.chunks(n.max(1)).enumerate() {
+                upper.extend_from_slice(&row[i + 1..]);
+            }
+            for factor in [1, 2, 3, 6] {
+                let (want, count) =
+                    pool_document_tokens(&tokens, n, dim, nz(factor), &dots, n);
+                let (got, rows) = pool_with_dots(
+                    &tokens,
+                    n,
+                    dim,
+                    nz(factor),
+                    DotProducts::Upper(&upper),
+                );
+                assert_eq!(count, rows);
+                assert!(
+                    want.iter()
+                        .zip(&got)
+                        .all(|(a, b)| a.to_bits() == b.to_bits())
+                );
+                assert_eq!(want.len(), got.len());
+            }
+        }
     }
 
     /// Build the full `num_tokens × num_tokens` dot-product matrix on
