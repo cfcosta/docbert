@@ -205,25 +205,27 @@ def policy_delta(shortlist, exhaustive, judgments):
         raise ValueError("policy comparison changed executable")
     if shortlist["responses"].keys() != exhaustive["responses"].keys():
         raise ValueError("policy comparison changed tools")
+    # Retain exact recall fractions through resampling. Rounding individual
+    # queries first can change the last digit of a published percentage.
+    positives = {k: set(judgments[k]) for k in sorted(judgments)}
+    scale = math.lcm(*(len(docs) for docs in positives.values()))
+    n = len(positives)
+    denominator = n * scale
     output = {}
     for tool, first in shortlist["responses"].items():
         second = exhaustive["responses"][tool]
         deltas = []
-        for key in sorted(judgments):
-            relevant = set(judgments[key])
+        for key, relevant in positives.items():
             a = len(relevant.intersection(first["ranked"][key]))
             b = len(relevant.intersection(second["ranked"][key]))
-            deltas.append((b - a) / len(relevant))
+            deltas.append((b - a) * (scale // len(relevant)))
         # Resample paired query differences. Repeated process timings
         # are never additional observations about retrieval quality.
         rng = random.Random(20261222)
-        n = len(deltas)
-        bootstrap = sorted(
-            math.fsum(rng.choices(deltas, k=n)) / n for _ in range(10_000)
-        )
+        bootstrap = sorted(sum(rng.choices(deltas, k=n)) for _ in range(10_000))
         output[tool] = {
-            "recall10_delta": statistics.fmean(deltas),
-            "recall10_bootstrap95": [bootstrap[249], bootstrap[9749]],
+            "recall10_delta": sum(deltas) / denominator,
+            "recall10_bootstrap95": [bootstrap[i] / denominator for i in (249, 9749)],
             "improved": sum(d > 0 for d in deltas),
             "unchanged": deltas.count(0),
             "worse": sum(d < 0 for d in deltas),

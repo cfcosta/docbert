@@ -205,7 +205,11 @@ by `log2(rank + 1)`, normalized by the ideal top ten. Unjudged hits
 receive zero credit. Use paired query differences to compare policies.
 The 95% interval uses 10,000 resamples with replacement, seed 20261222
 and the 250th and 9,750th sorted values. The query set supplies the
-observations regardless of the number of timing runs.
+observations regardless of the number of timing runs. The checker
+uses a common integer denominator for the recall fractions and divides
+after resampling. The release tables round the final percentage points
+to two decimals with ties rounded up. The exact SciDocs changes are
+13.005 points for semantic and 7.605 points for hybrid search.
 
 ```bash
 for dtype in bf16 f32; do

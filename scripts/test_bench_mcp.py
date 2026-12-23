@@ -392,6 +392,12 @@ class Comparisons(unittest.TestCase):
             "worse": 1,
         }
         self.assertEqual(check.policy_delta(a, b, judgments)["search"], expected)
+        # One more hit out of three and one less out of five. The third
+        # query is unchanged. Divide by the common denominator only once.
+        uneven = {"1": list("abc"), "2": list("cdefg"), "3": ["d"]}
+        self.assertEqual(
+            check.policy_delta(a, b, uneven)["search"]["recall10_delta"], 2 / 45
+        )
         for key in ("index", "model_files", "model_id", "dtype", "layout"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 check.policy_delta({**a, key: "different"}, b, judgments)
