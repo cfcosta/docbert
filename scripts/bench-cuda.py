@@ -6,6 +6,7 @@ Both binaries must implement the same version of the benchmark interface.
 For document, query and retrieval runs with individual measurements,
 samples_ms retains the calls in order. latency pools them by arm for
 p50, nearest-rank p99 and p100. summary compares process statistics.
+Index runs keep separate wall, PLAID and total distributions for each arm.
 For retrieval FIXTURE all resident, A decodes the full index on each search
 and B prepares it once per process. Use FIXTURE resident to test both warm.
 Use FIXTURE resident-80 or resident-800 to measure exhaustive top-k selection.
@@ -101,6 +102,18 @@ def run(exe, mode, flags, dump, cpu_replay=False):
     elif mode == "retrieval" and flags[1].startswith("resident"):
         raise ValueError("no CUDA snapshot measurement")
     samples = None
+    if mode == "index":
+        samples = {k: result[k] for k in times}
+        for series in samples.values():
+            if len(series) != result["repeats"]:
+                raise ValueError("timings and checked samples disagree")
+            percentiles_ms(series)
+        for wall, plaid, total in zip(
+            samples["wall_ms"], samples["plaid_ms"], samples["total_ms"], strict=True
+        ):
+            if not math.isclose(wall + plaid, total, rel_tol=1e-12):
+                raise ValueError("index timings do not add up")
+        return times, digest, runtime, setup, samples
     if mode == "documents":
         samples = result["wall_ms"]
     elif mode in ("queries", "retrieval"):
@@ -221,10 +234,21 @@ def main():
         samples = output["samples_ms"]
         if len(samples) != args.pairs or any(len(p) != 2 for p in samples):
             raise ValueError("incomplete latency samples across binaries")
-        output["latency"] = {
-            side: percentiles_ms(t for pair in samples for t in pair[side])
-            for side in "ab"
-        }
+        if args.mode == "index":
+            output["latency"] = {
+                metric: {
+                    side: percentiles_ms(
+                        t for pair in samples for t in pair[side][metric]
+                    )
+                    for side in "ab"
+                }
+                for metric in samples[0]["a"]
+            }
+        else:
+            output["latency"] = {
+                side: percentiles_ms(t for pair in samples for t in pair[side])
+                for side in "ab"
+            }
     summary = {}
     for metric in output["pairs"][0]["a"]:
         a = [p["a"][metric] for p in output["pairs"]]

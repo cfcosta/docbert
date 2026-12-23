@@ -1,4 +1,4 @@
-"""Compare fresh docbert sync runs on bench-mcp.py's prepared SciFact files.
+"""Compare fresh docbert sync runs on bench-mcp.py's prepared BEIR files.
 
 Use the same source directory for both programs. Requires Python lmdb.
 Every process gets its own empty data directory. Compare logical LMDB
@@ -18,7 +18,8 @@ from tempfile import TemporaryDirectory
 
 import lmdb
 from bench_fixture import check_default, digest
-from scifact import SHA256, read_archive
+from latency import percentiles_ms
+from scifact import DATASETS, read_archive
 
 
 def tables(path):
@@ -56,7 +57,7 @@ def run(exe, args):
             del env["DOCBERT_MODEL"]
             env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
         subprocess.run(
-            [exe, "collection", "add", args.source, "--name", "scifact"],
+            [exe, "collection", "add", args.source, "--name", args.dataset],
             cwd=cwd,
             env=env,
             check=True,
@@ -81,7 +82,7 @@ def run(exe, args):
             "index": digest(data / "plaid.idx"),
         }
         if any(
-            report["config"][name]["count"] != 5183
+            report["config"][name]["count"] != DATASETS[args.dataset][1]
             for name in ["document_metadata", "doc_chunks"]
         ):
             raise ValueError("missing documents")
@@ -98,8 +99,9 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument(
-        "source", type=Path, help="scifact subdirectory created by bench-mcp.py prepare"
+        "source", type=Path, help="corpus subdirectory created by bench-mcp.py prepare"
     )
+    parser.add_argument("--dataset", choices=DATASETS, default="scifact")
     parser.add_argument("--pairs", type=int, default=4)
     parser.add_argument(
         "--default-model",
@@ -114,7 +116,7 @@ def main():
         parser.error("use a local model snapshot")
     args.source = args.source.resolve()
     args.model = args.model.resolve()
-    corpus, _, _ = read_archive(args.archive)
+    corpus, _, _ = read_archive(args.archive, args.dataset)
     if len(list(args.source.iterdir())) != len(corpus) or any(
         (args.source / f"{key}.md").read_bytes() != text.encode()
         for key, text in corpus.items()
@@ -122,7 +124,7 @@ def main():
         parser.error("the source files differ from the pinned corpus")
     exes = {"a": args.baseline.resolve(), "b": args.candidate.resolve()}
     result = {
-        "dataset": SHA256,
+        "dataset": DATASETS[args.dataset][0],
         "dtype": args.dtype,
         "model": args.model.name,
         "commands": {key: digest(path) for key, path in exes.items()},
@@ -133,7 +135,7 @@ def main():
         directory = args.source.parent
         fixture = json.loads((directory / "fixture.json").read_bytes())
         check_default(directory, fixture, args.model)
-        if fixture["dataset"] != SHA256 or fixture["dtype"] != args.dtype:
+        if fixture["dataset"] != result["dataset"] or fixture["dtype"] != args.dtype:
             parser.error("fixture dataset or dtype changed")
         result.update(model_id=fixture["model_id"], model_files=fixture["model_files"])
     ratios = []
@@ -158,6 +160,10 @@ def main():
     }
     result["summary"] = {
         **summary,
+        "latency": {
+            side: percentiles_ms(p[side] * 1000 for p in result["pairs"])
+            for side in exes
+        },
         "median_speedup": statistics.median(ratios),
         "wins": sum(r > 1 for r in ratios),
     }

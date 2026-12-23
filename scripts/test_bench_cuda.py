@@ -27,6 +27,8 @@ class Encoder(unittest.TestCase):
             data = {"device": "cuda", "checked_samples": count, "repeats": count}
             if mode == "documents":
                 data["wall_ms"] = times
+            elif mode == "index":
+                data.update(times)
             else:
                 data.update(query_ms_p50=2, query_ms_p95=3)
                 if times is not None:
@@ -51,6 +53,18 @@ class Encoder(unittest.TestCase):
             {"samples": 6, "p50_ms": 4.5, "p99_ms": 50, "p100_ms": 50},
         )
         self.assertEqual(report["latency"]["b"]["p100_ms"], 3)
+
+    def test_index_reports_every_repetition_in_each_stage(self):
+        run = {"wall_ms": [1, 2, 30], "plaid_ms": [3, 2, 1], "total_ms": [4, 4, 31]}
+        data = self.compare([run] * 4, "index")
+        self.assertEqual(data["samples_ms"][0]["a"], run)
+        for field, samples in run.items():
+            self.assertEqual(
+                data["latency"][field]["b"], bench.percentiles_ms(samples * 2)
+            )
+        for values in ([4, 4, 30], [4, 4], [4, 4, 0]):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.compare([run] * 3 + [dict(run, total_ms=values)], "index")
 
     def test_require_every_checked_sample(self):
         for mode in ("documents", "queries"):
