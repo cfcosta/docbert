@@ -1023,3 +1023,48 @@ disk I/O and index construction.
 | Assignment                    |                5.180 |                  1.146 |          4.53× | 12/12 |
 | Encoding including assignment |                8.010 |                  7.008 |          1.14× | 12/12 |
 | Search, unchanged control     |                4.198 |                  3.982 |          1.05× |  9/12 |
+
+### Verify the development timings without a GPU
+
+The [development archive](benchmarks/cuda) contains 66 paired stage
+reports, 16 paired MCP reports and two paired sync reports. They include
+unchanged controls and unsuccessful experiments. Keep them separate
+from the [20 release reports](benchmarks/release/README.md).
+
+From the repository root, this check recomputes all 303 timing summaries
+from the 836 pairs and verifies the recorded AB/BA order. Comparing
+output bytes again requires running the binaries.
+
+```bash
+python3 -B - <<'PY'
+import json
+from pathlib import Path
+from statistics import median
+
+def verify(summary, pairs):
+    if "median_speedup" not in summary:
+        return sum(verify(child, [{s: p[s][k] for s in p} for p in pairs])
+                   for k, child in summary.items())
+    a, b = ([p[s] for p in pairs] for s in "ab")
+    suffix = "_seconds" if "a_seconds" in summary else ""
+    assert summary["a" + suffix] == median(a)
+    assert summary["b" + suffix] == median(b)
+    assert summary["median_speedup"] == median(x / y for x, y in zip(a, b))
+    assert summary["wins"] == sum(x > y for x, y in zip(a, b))
+    return 1
+
+reports = pairs = metrics = 0
+for path in Path("docs/benchmarks/cuda").glob("*.json"):
+    report = json.loads(path.read_text())
+    if "summary" not in report or "pairs" not in report:
+        continue
+    rows = report["pairs"]
+    assert rows and len(rows) % 2 == 0
+    assert all("".join(p) == ("ab", "ba")[i % 2] for i, p in enumerate(rows))
+    reports += 1
+    pairs += len(rows)
+    metrics += verify(report["summary"], rows)
+assert (reports, pairs, metrics) == (84, 836, 303)
+print(reports, pairs, metrics)
+PY
+```

@@ -36,9 +36,10 @@ configuration. The stage comparisons below use their own baselines.
    total runtime very little. Never multiply results from different tests.
 
 See [timing commands](cuda-audit.md#timing-and-exact-comparisons) for
-reproduction. Each linked JSON file includes the exact arguments,
-executable hashes, workload and output digest, and every process pair.
-Build both versions with the same examples and run them serially.
+reproduction or [verify the paired summaries offline](cuda-audit.md#verify-the-development-timings-without-a-gpu).
+The stage reports include the arguments, executable hashes, workload,
+output digest and every process pair. Build both versions with the
+same examples and run them serially.
 
 ## What transfers from each Strata model
 
