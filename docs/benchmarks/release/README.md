@@ -77,6 +77,8 @@ different build against the judgments and its own timings.
 - `original-index` keeps the historical BF16 data. A is the legacy
   package. B forces the shortlist on the same files. Both builds must
   return identical results, including all scores and metadata.
+- `reuse` measures the new server on a copy of the historical F32
+  store after an [ordinary rebuild](#check-an-upgrade-on-disposable-data).
 - `shortlist` and `exhaustive` are single runs for the alternate
   policy. They supply the counterfactual rankings for each query.
 
@@ -349,12 +351,8 @@ cursor order. Each key and value is prefixed by its length as a
 little-endian u64. Check the complete PLAID file separately.
 
 ```bash
-for dtype in bf16 f32; do
-  other="$work/unfused-$dtype"
-  "${bench[@]}" prepare "$ref" "${s[@]}" "$other" --default-model --dtype "$dtype" \
-    > "$other.json"
-  cmp "$other/data/plaid.idx" "$work/$dtype/data/plaid.idx"
-  PYTHONPATH=scripts python -B - "$other" "$work/$dtype" <<'PY'
+check_stores() {
+  PYTHONPATH=scripts python -B - "$1" "$2" <<'PY'
 import runpy, sys
 from pathlib import Path
 tables = runpy.run_path("scripts/bench-sync.py")["tables"]
@@ -367,6 +365,13 @@ for file, names in [("config.db", ["doc_chunks", "chunk_owners"]),
             raise ValueError(name)
         print(name, a[name])
 PY
+}
+for dtype in bf16 f32; do
+  other="$work/unfused-$dtype"
+  "${bench[@]}" prepare "$ref" "${s[@]}" "$other" --default-model --dtype "$dtype" \
+    > "$other.json"
+  cmp "$other/data/plaid.idx" "$work/$dtype/data/plaid.idx"
+  check_stores "$other" "$work/$dtype"
   primary=("${s[@]}" "$work/$dtype" --default-model --dtype "$dtype")
   "${bench[@]}" replay "$bin" "${primary[@]}" --samples --pairs 4 --baseline "$ref" \
     > "$work/scifact-$dtype-unfused.json"
@@ -398,6 +403,73 @@ for dtype in bf16 f32; do
 done
 check_responses "$work/reference-large.json" "$work/scidocs-bf16-auto.json"
 ```
+
+## Check an upgrade on disposable data
+
+Use the two SciFact fixtures per precision. Keep each original source
+directory in place. Close the servers before copying the databases.
+Use `check_stores` and `check_responses` from [the preceding check](#disable-the-custom-kernels).
+Use these commands only inside the benchmark workspace.
+
+```bash
+"${bench[@]}" prepare "$old" "${s[@]}" "$work/old-f32" --default-model --dtype f32 \
+  > "$work/old-f32.json"
+"${bench[@]}" release "$bin" "${f[@]}" --samples --pairs 4 --baseline "$old" \
+  --baseline-directory "$work/old-f32" > "$work/scifact-f32-history.json"
+```
+
+The benchmark fixture includes hashes of the index and the executable
+that built it. Record them after rebuilding the copy. Recheck the corpus,
+the model and the file dimensions when recording the manifest.
+
+```bash
+replay_upgrade() {
+  PYTHONPATH=scripts python3 -B - "$bin" "$snapshot" "$work/scifact.zip" "$copy" "$dtype" <<'PY'
+import runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+from scifact import read_archive
+exe, model, archive, copy = map(Path, sys.argv[1:5])
+args = SimpleNamespace(exe=exe, model=model, dataset="scifact", default_model=True, dtype=sys.argv[5])
+corpus, _, _ = read_archive(archive)
+runpy.run_path("scripts/bench-mcp.py")["fixture"](args, copy, corpus, preparing=True)
+PY
+  "${bench[@]}" replay "$bin" "${s[@]}" "$copy" --default-model --dtype "$dtype" \
+    --samples > "$work/$1.json"
+}
+
+for dtype in bf16 f32; do
+  source_dir="$work/old"
+  if [[ $dtype == f32 ]]; then source_dir="$work/old-f32"; fi
+  copy="$work/upgrade-$dtype"
+  mkdir "$copy" "$copy/data" "$copy/lightonai"
+  cp -a "$source_dir/data/"{config.db,embeddings.db,plaid.idx,tantivy} "$copy/data/"
+  ln -s "$source_dir/scifact" "$copy/scifact"
+  ln -s "$snapshot" "$copy/lightonai/GTE-ModernColBERT-v1"
+  rebuild_copy() (
+    cd "$copy"
+    unset DOCBERT_MODEL DOCBERT_EMBEDDING_BATCH_SIZE
+    export DOCBERT_DATA_DIR="$copy/data" DOCBERT_EMBEDDING_DTYPE="$dtype"
+    "$bin" rebuild "$@"
+  )
+  if [[ $dtype == f32 ]]; then
+    rebuild_copy
+    check_stores "$copy" "$source_dir"
+    replay_upgrade scifact-f32-reuse
+  fi
+  rebuild_copy --refresh-embeddings
+  check_stores "$copy" "$work/$dtype"
+  cmp "$copy/data/plaid.idx" "$work/$dtype/data/plaid.idx"
+  replay_upgrade "refreshed-$dtype"
+  check_responses "$work/refreshed-$dtype.json" "$work/scifact-$dtype-resident.json"
+done
+```
+
+The F32 ordinary rebuild is a control. It can reuse old vectors while
+retraining the PLAID index. Only the subsequent refresh must match
+a fresh candidate from the vectors through the complete responses.
+The [stdio regression test](../../../tests/mcp_stdio.rs) also changes
+one stored embedding to zeros and requires the refresh to restore it.
 
 ## Check fresh indexing
 
