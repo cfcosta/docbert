@@ -1,0 +1,143 @@
+{
+  "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+  "dtype": "bf16",
+  "queries": 1000,
+  "scores": 37567000,
+  "max_abs_cpu_cuda": 1.9073486328125e-5,
+  "max_abs_shortlist_full_cuda": 7.62939453125e-6,
+  "different_cpu_top1": [],
+  "different_cpu_top10_order": [],
+  "different_cpu_top10_set": [],
+  "recall_losses_shortlist_full_cpu_ranks": {
+    "0674058618d04def58c79a0b28174301ef591433": {
+      "1f25ed3c9707684cc0cdf3e8321c791bc7164147": [4, 11, 11]
+    },
+    "1134105faa6a16969fede23d16f0c0df129c5888": {
+      "7c46867d278dd5d27ce9b2fcc0ae81234c5a7c33": [4, 19, 19]
+    },
+    "12219a387158e41e212af4ae1c57a29934627128": {
+      "4e85503ef0e1559bc197bd9de0625b3792dcaa9b": [10, 23, 23]
+    },
+    "1450eda3d2eaf29f30cbae088567d7dcbc6590c3": {
+      "1f25ed3c9707684cc0cdf3e8321c791bc7164147": [8, 35, 35]
+    },
+    "17507ae3ed6c96320a448d8c55aced80d4800b73": {
+      "05bcd2f5d1833ac354de01341d73e42203a5b6c0": [10, 14, 14]
+    },
+    "2170636d5d31eb461618b5da10f4473c67e74e73": {
+      "0dfb47e206c762d2f4caeb99fd9019ade78c2c98": [4, 22, 22]
+    },
+    "21a3a10bd30461c62140bd7ad0153935ae34ae5b": {
+      "1dc1adaf4dabf7a3afb8339934a3d86375155a35": [10, 11, 11]
+    },
+    "222d908535d67563709bb72de7aed4739133ee3e": {
+      "583d56e59f722873fb3729f890761dd870bb3b11": [10, 318, 318]
+    },
+    "25e6ff6c5b3b03a3be4edaa55f5d8fa25ab920ee": {
+      "0f4f5ba66a0b666c512c4f120c521cecc89e013f": [5, 41, 41]
+    },
+    "2a3b696dccb9e31f0321c83a86f26041c72b1bc9": {
+      "9e0c729e1596cd3567945db84e440fbfdeb75d9a": [8, 11, 11]
+    },
+    "2d52f69dd4686a3e66f5a8a1650a24bcea43530e": {
+      "446961b27f6c14413ae6cc2f78ad7d7c53ede26c": [6, 25, 25]
+    },
+    "2ecad6cdccc33f707dfe4334883538918de50bb8": {
+      "1f0ea586a80833ee7b27ada93cc751449c4a3cdf": [7, 37, 37]
+    },
+    "304899db87ea51fa65eb562ecc918cb2ebeb41ee": {
+      "a1b40af260487c00a2031df1ffb850d3bc368cee": [10, 12, 12]
+    },
+    "3136f52540fb7925998eff94e9c016d2e1a6fe12": {
+      "73f8d428fa37bc677d6e08e270336e066432c8c9": [2, 12, 12]
+    },
+    "35414f51bec4795a0f417aa1fdbb35322d80c9b7": {
+      "533ea26a8af1f364b92d856f0aae2fc4e1539952": [4, 22, 22],
+      "74e7b8023c09e12205745d9a10b95076a9b0f82a": [3, 20, 20]
+    },
+    "3547ac839d02f6efe3f6f76a8289738a22528442": {
+      "10a463bb00b44bdd3a8620f2bedb9e1564bfcf32": [4, 19, 19]
+    },
+    "36279b9053b8b28759a94eaa428d5e0b6dec4246": {
+      "51f2804e45e9135006923a18da75b6a937335c31": [3, 19, 19]
+    },
+    "3b198869df03d98b81c0c882753845a3bca36c63": {
+      "38b1824bbab96f9ab2e1079ea2b60ae313e6cb7f": [5, 15, 15]
+    },
+    "3d9180d48a6c19eb59f5ba6cef378720758b2ed3": {
+      "ce6c27954cb36b9a6a2aa4c5ff3c83af8263bcac": [10, 39, 39],
+      "e95ba00ad02cf43d1ba1b10fba87340ec92a97cb": [2, 16, 16]
+    },
+    "4b450424be82fccb46a97bdad24a44f547d604d9": {
+      "2704a9af1b368e2b68b0fe022b2fd48b8c7c25cc": [8, 14, 14]
+    },
+    "53a124b727d34c56ff3fe335c24ff8ec975516be": {
+      "0243cc5b1f6184dae12596e0a72398034f212047": [10, 21, 21]
+    },
+    "5437b5cfb0f8eda908559a16e7ed7d7b64be641b": {
+      "55206f0b5f57ce17358999145506cd01e570358c": [7, 53, 53]
+    },
+    "5b48f705f73ccdf32c314a7ad932ef7d51b84597": {
+      "5dd79167d714ff3907ffbba102b8e6fba49f053e": [6, 37, 37]
+    },
+    "64acf2715c5e8fc54e444ca38c39f41b89b6cb19": {
+      "c8965cc5c62a245593dbc679aebdf3338bb945fc": [4, 28, 28]
+    },
+    "6fa640758b38cb8214be003bebaf472438428a9a": {
+      "02d1285ff1cdd96a3064d651ddcf4ae2a9b5b7f9": [3, 12, 12]
+    },
+    "756bf25afe8e6ca92ba1795bcb5fb4e93d8ed6b2": {
+      "1e20f9de45d26950ecd11965989d2b15a5d0d86b": [6, 20, 20]
+    },
+    "7707c7aac35a4d206eb061305256452051ae4dcf": {
+      "03af306bcb882da089453fa57539f62aa7b5289e": [9, 19, 19]
+    },
+    "78c12d64baeef87727fa53666bfb2c2709fe1260": {
+      "4724a2274b957939e960e1ea4cdfb5a319ff3d63": [10, 35, 35]
+    },
+    "7d4c8427e3bdc307e8da6cf53110aafb78f47a8a": {
+      "2ce073da76e6ed87eda2da08da0e00f4f060f1a6": [7, 11, 11]
+    },
+    "86095343140a2bb7d3966215fa269981eb2f19b9": {
+      "7e7a9771e954ed0e6605986b4d2e53be7b7a9550": [2, 22, 22]
+    },
+    "86f6895a377dc5246f756fc0829a286d1ddf0e2d": {
+      "2748dc51ba8dd9d2a7899caadbef2e3269b8b0b9": [4, 20, 20],
+      "d1cdee2aa2d92211d20df820aa4774fa0563a726": [3, 15, 15]
+    },
+    "9a5fa5e9c10dc40e20610795bad44e7e00391c1f": {
+      "9551d21143dcc267268962de5d8d0bae4157a092": [3, 11, 11]
+    },
+    "c52a6f0bfca069a0a083ddbc60a3b0d782067cbd": {
+      "76a92112bceaf9c77acb2a77245ee2cfa478bddd": [7, 25, 25]
+    },
+    "c85d46a94768bdcf7ffcb844b47c5b8e8e8234a3": {
+      "178631e0f0e624b1607c7a7a2507ed30d4e83a42": [6, 12, 12]
+    },
+    "ca464085b3da330f2ea895543a78c446a3af1bb6": {
+      "3e8482443faa2319a6c2c04693402d9b5264bc0a": [7, 36, 36]
+    },
+    "d4820d5b290063cd13305fad39cc281705738e3e": {
+      "54e20e508c2cbb00dcf0d88ee95424af0f40be98": [3, 36, 36]
+    },
+    "d6127837199a496f1e67f649c21dcb8ec7441e7b": {
+      "5d9a3036181676e187c9c0ff995d8bed1db3557d": [7, 13, 13]
+    },
+    "e2af314b238088588eebb94210535e31d5f647e1": {
+      "0842636e2efd5a0c0f34ae88785af29612814e17": [4, 38, 38]
+    },
+    "e642d6014a5762128a28f85dae2228826e682974": {
+      "6933387f7c984f9819d3fcfab9b06905b537fbee": [3, 11, 11],
+      "dde75bf73fa0037cbf586d89d698825bae2a4669": [4, 12, 12]
+    },
+    "e69b1314cd65a115c98082a5863b92daa4dcf9f0": {
+      "0ab99aa04e3a8340a7552355fb547374a5604b24": [5, 23, 23]
+    },
+    "ebf4ef0701e6f6c2050e5bed0be54fd4d8a1d991": {
+      "3157ed1fbad482520ca87045b308446d8adbdedb": [6, 25, 25]
+    },
+    "fdf29d5dec6f929409e0bb340ae973a91680ad17": {
+      "20cc59e8879305cbe18409c77464eff272e1cf55": [9, 29, 29]
+    }
+  }
+}

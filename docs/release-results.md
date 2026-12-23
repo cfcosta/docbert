@@ -224,10 +224,19 @@ winners and F16 changed 2/300 versus eager F32. All three BF16
 reference margins were below 0.001. BF16's largest score error was
 0.107264. Do not claim F32 equivalence at lower precision.
 
-**Stored index test.** CPU PyTorch independently decoded the stored
-bytes and recomputed normalized MaxSim using the same query vectors.
-On [SciFact BF16](benchmarks/release/checks/scifact-bf16-scores.json)
-and [SciFact F32](benchmarks/release/checks/scifact-f32-scores.json),
-the largest absolute error over 5,400,000 chunk scores was 0.0000191.
-The CPU matched every ordered top ten from exhaustive semantic search.
-This checks the scorer independently of encoder precision.
+**Stored index test.** CPU PyTorch independently decoded the packed
+bytes and recomputed normalized MaxSim from the same query vectors.
+The CUDA scores also had to reproduce the measured semantic rankings
+for both policies. The 0.0001 acceptance limit applies to individual
+scores. Each row below includes every query and every chunk.
+
+| Index                                                              | Scores checked | Maximum CPU–CUDA error | Maximum CUDA shortlist vs full error on shared hits | Exact ordered top tens, CPU vs full |
+| ------------------------------------------------------------------ | -------------: | ---------------------: | --------------------------------------------------: | ----------------------------------: |
+| [SciFact BF16](benchmarks/release/checks/scifact-bf16-scores.json) |      2,700,000 |              0.0000191 |                                          0.00000763 |                             300/300 |
+| [SciFact F32](benchmarks/release/checks/scifact-f32-scores.json)   |      2,700,000 |              0.0000191 |                                          0.00001144 |                             300/300 |
+| [SciDocs BF16](benchmarks/release/checks/scidocs-bf16-scores.json) |     37,567,000 |              0.0000191 |                                          0.00000763 |                         1,000/1,000 |
+
+All **42,967,000** scores passed. All **1,600** ordered top tens
+matched. The two SciFact runs reuse the same 300 queries. This checks
+the semantic scorer for stored data independently of encoder precision
+and the hybrid ranking algorithm.
