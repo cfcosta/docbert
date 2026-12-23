@@ -1,0 +1,233 @@
+# DocBERT MCP and CUDA release results
+
+Measured December 22–23, 2026 UTC, on one Linux desktop with an
+RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
+[Builds](benchmarks/release/builds.json) · [Reproduce or verify](benchmarks/release/README.md) · [CUDA correctness audit](cuda-audit.md) · [Strata review](strata.md)
+
+## Suggested release notes
+
+> DocBERT now serves editors and agents over stdio MCP. On BEIR SciFact
+> with GTE-ModernColBERT-v1 in BF16, warm median semantic search went
+> from **62.36 to 3.98 ms** and Recall@10 rose from **55.61% to 86.89%**.
+> Hybrid search went from **72.72 to 4.34 ms** and Recall@10 from
+> **73.68% to 85.79%**. We ran all 300 judged queries on one RTX 3080 Ti
+> across eight alternating pairs of fresh processes. Both builds indexed
+> the same 5,183 papers. The new build scores all 9,000 chunks on this
+> index, so rankings changed.
+>
+> Holding the scores and complete responses fixed, keeping decoded rows
+> on the GPU made warm exhaustive semantic search **3.70× faster**
+> than decoding them on each request. The default cache budget is
+> 512 MiB. Larger indexes and CPU search keep the PLAID shortlist.
+
+![SciFact warm median latency and Recall@10 before and after the update, split by semantic and hybrid search](benchmarks/release/scifact.svg)
+
+## Upgrade
+
+- The HTTP server, browser UI, chat, OAuth and upload tools have been
+  removed. Configure the editor to launch [`docbert mcp`](mcp.md).
+  The CLI still manages collections, indexing, diagnostics and queries.
+  Existing files and retired database records are left in place.
+- With all collection roots accessible, run
+  `docbert rebuild --refresh-embeddings` once for an existing CUDA
+  ModernBERT store. The cache key cannot distinguish earlier kernel
+  outputs. A normal rebuild can reuse them. `reindex` only retrains PLAID.
+- CUDA ModernBERT still defaults to BF16. To prioritize agreement with
+  the original encoder, set `DOCBERT_EMBEDDING_DTYPE=f32` on both the
+  indexer and MCP server and refresh the vectors. Both modes store BF16
+  components and use two-bit PLAID residuals here.
+- The [release workflow](../.github/workflows/release.yml) builds CPU
+  binaries for Linux and Metal for Apple Silicon. These CUDA numbers
+  use the [Nix CUDA package](../README.md#with-nix). Confirm the
+  selected backend with `docbert doctor`.
+
+## How to read the measurements
+
+The [historical package](benchmarks/release/scifact-bf16-history.json.gz)
+is `13d1a8e144da`, after web removal and toolkit compatibility, before
+the numerical and performance changes. The candidate is `b4d6c3e84a72`.
+Both used CUDA 13.2, cuBLASLt 130403, driver 595.45.04, six Rayon threads
+and the [same GTE snapshot](https://huggingface.co/lightonai/GTE-ModernColBERT-v1/tree/25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639)
+under the built-in model name. Earlier development runs used different
+chunk IDs or one chunk per paper. Use the packaged runs here for release
+comparisons.
+
+Each measurement covers a single client's full stdio round trip with
+ten results and snippets. The harness calls `semantic_search`, then
+hybrid `search`, with five warmups per tool. Reported p50 and p95 are
+medians of the per-process percentiles. The first semantic request is
+measured separately after MCP initialization and status. Repetition
+estimates timing variability. It adds no new relevance judgments.
+
+The [SciFact](benchmarks/release/scifact.csv) and
+[SciDocs](benchmarks/release/scidocs.csv) CSVs contain full precision
+values, hashes and raw report filenames. All raw times and ranked IDs
+are [available for verification](benchmarks/release/README.md#check-the-numbers-without-a-gpu).
+
+## Fresh indexes with each build's defaults
+
+**These comparisons change the index and can change rankings.** Treat
+the measured times as before and after results. The identical-response
+comparisons below isolate speed. Recall@10 is the mean fraction of
+judged relevant papers returned. nDCG@10 gives more credit to relevant
+papers nearer the top.
+
+| Corpus  | Tool     |  Warm p50 ms |  Warm p95 ms |       Recall@10 |         nDCG@10 |
+| ------- | -------- | -----------: | -----------: | --------------: | --------------: |
+| SciFact | Semantic | 62.36 → 3.98 | 71.06 → 4.55 | 55.61% → 86.89% | 0.5085 → 0.7520 |
+| SciFact | Hybrid   | 72.72 → 4.34 | 88.00 → 7.11 | 73.68% → 85.79% | 0.6417 → 0.7401 |
+
+On SciFact the median first semantic request was **798 → 737 ms**.
+It includes lazy loading. Two corrected indexes can have different
+rankings if the model name changes, even with identical weights.
+
+## Timing with identical full responses
+
+Pair order alternates between AB and BA. All measured results,
+including scores, order, text and structured fields, matched between
+processes. Speedup is the median paired p50 ratio. The two medians
+alone can give a different ratio. The control reruns the candidate
+unchanged.
+
+| Comparison                                                                          | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Wins |
+| ----------------------------------------------------------------------------------- | -------- | -----------: | -----------: | -------------: | ---: |
+| [SciFact BF16, streamed → cached](benchmarks/release/scifact-bf16-resident.json.gz) | Semantic | 14.72 → 4.00 | 16.54 → 4.59 |          3.70× |  8/8 |
+| SciFact BF16                                                                        | Hybrid   | 15.07 → 4.42 | 17.01 → 7.28 |          3.47× |  8/8 |
+| [SciFact F32, streamed → cached](benchmarks/release/scifact-f32-resident.json.gz)   | Semantic | 17.54 → 6.27 | 19.65 → 7.36 |          2.80× |  6/6 |
+| SciFact F32                                                                         | Hybrid   | 17.83 → 6.59 | 20.02 → 7.88 |          2.71× |  6/6 |
+| [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)             | Semantic |  4.06 → 4.09 |  4.68 → 4.75 |         0.994× |  1/6 |
+| SciFact BF16 control                                                                | Hybrid   |  4.45 → 4.44 |  7.25 → 7.20 |         1.003× |  4/6 |
+
+Both streaming and caching score every indexed chunk. The complete
+candidate responses also matched across the SciFact BF16 history,
+streaming and control runs. The latency estimates come from separate
+runs. Avoid multiplying improvements measured at different stages.
+
+## What the shortlist misses
+
+This comparison holds the candidate, its encoder and its index fixed.
+Only the set of scored chunks changes. Each row reports a paired
+query bootstrap interval on the change in Recall@10, in percentage
+points. Higher, same and lower count **queries**, including partially
+recovered relevant sets. The interval describes this query sample.
+
+| Index                                                             | Tool     | Shortlist → all chunks |  Change, 95% interval | Higher / same / lower |
+| ----------------------------------------------------------------- | -------- | ---------------------: | --------------------: | --------------------: |
+| [SciFact BF16](benchmarks/release/checks/scifact-bf16-delta.json) | Semantic |        55.61% → 86.89% | +31.28 [25.76, 36.81] |         104 / 190 / 6 |
+| SciFact BF16                                                      | Hybrid   |        73.68% → 85.79% |  +12.11 [8.50, 15.83] |          38 / 262 / 0 |
+| [SciFact F32](benchmarks/release/checks/scifact-f32-delta.json)   | Semantic |        58.76% → 86.82% | +28.07 [22.80, 33.60] |          92 / 202 / 6 |
+| SciFact F32                                                       | Hybrid   |        75.04% → 85.31% |  +10.27 [6.70, 14.10] |          36 / 260 / 4 |
+| [SciDocs BF16](benchmarks/release/checks/scidocs-bf16-delta.json) | Semantic |         6.47% → 19.48% | +13.01 [11.76, 14.30] |        437 / 521 / 42 |
+| SciDocs BF16                                                      | Hybrid   |        10.67% → 18.27% |    +7.61 [6.61, 8.66] |        301 / 654 / 45 |
+
+**The same recall can hide different rankings.** On SciFact, the
+historical and corrected shortlists had identical Recall@10 in both
+tools. Their ordered top tens differed on 14 semantic and 19 hybrid
+queries. Switching from the corrected shortlist to all chunks changed
+109 semantic first hits and 51 hybrid first hits.
+
+The six BF16 semantic recall losses on SciFact were reproducible.
+Each row below follows one relevant paper displaced by higher-scoring
+papers. CPU PyTorch computed its rank independently from the stored
+index. The [F32 loss list](benchmarks/release/checks/scifact-f32-scores.json)
+is different.
+
+| Query ID | Paper ID | Shortlist rank | All chunks, GPU | All chunks, CPU |
+| -------: | -------: | -------------: | --------------: | --------------: |
+|       13 |  1606628 |             10 |              20 |              20 |
+|      132 |  7975937 |              5 |              11 |              11 |
+|      275 | 14241418 |             10 |              13 |              13 |
+|      690 | 18750453 |              8 |              17 |              17 |
+|      830 |  1897324 |              6 |              16 |              16 |
+|     1175 | 31272411 |              5 |              14 |              14 |
+
+Exhaustive scoring still operates on pooled, quantized rows. It passes a
+bounded number of chunk hits to owner lookup. Collections, shared
+chunks and repeated owners can affect document retrieval. More complete
+scoring need not improve relevance on every query or corpus.
+
+## Cache eligibility and cost
+
+The [automatic policy](mcp.md#semantic-search-settings) uses the
+conservative bound `4 × tokens × dimension + 8 × chunks` in bytes.
+At most 512 MiB qualifies on CUDA. CPU and larger CUDA indexes use
+the shortlist. A qualifying search streams instead when there is less
+than 256 MiB of spare VRAM beyond the bound. The model, allocator,
+concurrent requests and scratch space also consume VRAM.
+
+| Corpus  | Papers | Judged queries | Chunks | Pooled rows |  Cache bound | Default    |
+| ------- | -----: | -------------: | -----: | ----------: | -----------: | ---------- |
+| SciFact |  5,183 |            300 |  9,000 |     812,287 |   396.69 MiB | All chunks |
+| SciDocs | 25,657 |          1,000 | 37,567 |   3,026,227 | 1,477.94 MiB | Shortlist  |
+
+On the [SciDocs selection control](benchmarks/release/scidocs-bf16-auto.json.gz),
+automatic selection matched a forced shortlist through four pairs.
+Automatic warm p50 was 5.60 ms semantic and 7.40 ms hybrid. One
+[streamed exhaustive run](benchmarks/release/scidocs-bf16-exhaustive.json.gz)
+took 48.93 and 49.81 ms. These modes give different answers.
+
+## Fresh indexing
+
+On the same SciFact files, [six paired fresh syncs](benchmarks/release/checks/sync.json)
+went from **39.23 to 16.42 seconds**, a median **2.38×** speedup with
+6/6 wins. The starting package `a3f200d96f72` already had corrected
+indexing arithmetic. The candidate includes batched LMDB writes and
+later optimizations. The stopwatch covers the full `sync` process
+after collection registration on local NVMe. All 12 builds matched
+every logical LMDB key and value, all 9,000 embeddings and the entire
+PLAID file. The comparison excludes Tantivy segment bytes.
+
+## What changed in CUDA
+
+- Earlier ModernBERT CUDA attention could use a global window for widths
+  66–129 with a 128-token local window. A requested F32 path could
+  silently run attention in F16. The fixes also restore scaling after
+  QK, F32 eager softmax and consistent blocked rows.
+- PLAID now chooses the first equidistant centroid. On this BF16
+  fixture, [three exact ties](cuda-audit.md#why-the-scifact-index-changed)
+  in 2,185,491 comparisons changed 29 centroid IDs and 5,044 residual
+  bytes after training. This explains the two different historical
+  indexes despite identical stored embeddings.
+- The [Strata review](strata.md#what-transfers-from-each-strata-model)
+  covers model families, workload differences and the reasons to skip
+  causal decoding, speculative generation and lower-precision shortcuts.
+  We benchmarked DocBERT. No Strata token rates enter these comparisons.
+
+Some isolated results at fixed precision are below. Each won 12/12
+pairs with the same outputs. These workloads have distinct baselines.
+
+| Workload                                                                                                          |       Median ms | Paired speedup |
+| ----------------------------------------------------------------------------------------------------------------- | --------------: | -------------: |
+| [BF16, 128 documents at batch 64, QKV views](strata.md#read-q-k-and-v-from-one-projection)                        | 137.66 → 116.21 |          1.17× |
+| [BF16 singleton query p50, QKV views](strata.md#read-q-k-and-v-from-one-projection)                               |     2.64 → 2.16 |          1.21× |
+| [F32, 64 documents at batch 64, fused softmax](strata.md#fuse-eager-f32-attention-operations)                     | 439.33 → 383.41 |          1.16× |
+| [Two-bit encoding, 65,536 rows and 256 centers](strata.md#pack-plaid-residuals-directly)                          |     9.01 → 4.46 |          2.00× |
+| [Exhaustive search, GPU MaxSim reduction, 65,536 rows](strata.md#carry-the-packed-representation-through-scoring) |     2.45 → 1.69 |          1.45× |
+
+The guarded dual projection improved some BF16 document batches.
+The complete indexing trial did not establish a gain for that change
+alone. F32 softmax improved document encoding without a consistent
+query gain. See [dispatch limits](cuda-audit.md#verify-the-cuda-132-library-guard)
+before transferring any number to another device.
+
+## Correctness limits
+
+**Encoder test.** On the [uncompressed SciFact test](cuda-audit.md#full-corpus-test-on-scifact),
+corrected CUDA F32 agreed with both the original pylate-rs CUDA F32
+encoder and eager CPU PyTorch on all 300 winners and top-ten sets.
+The maximum absolute difference was 0.0000191 over 1,554,900 scores
+against each. The previous DocBERT F32 maximum was 0.150484 against
+PyTorch. These scores use unpooled tokens and a common CPU scorer.
+
+**Precision matters.** In that same diagnostic, BF16 changed 3/300
+winners and F16 changed 2/300 versus eager F32. All three BF16
+reference margins were below 0.001. BF16's largest score error was
+0.107264. Do not claim F32 equivalence at lower precision.
+
+**Stored index test.** CPU PyTorch independently decoded the stored
+bytes and recomputed normalized MaxSim using the same query vectors.
+On [SciFact BF16](benchmarks/release/checks/scifact-bf16-scores.json)
+and [SciFact F32](benchmarks/release/checks/scifact-f32-scores.json),
+the largest absolute error over 5,400,000 chunk scores was 0.0000191.
+The CPU matched every ordered top ten from exhaustive semantic search.
+This checks the scorer independently of encoder precision.

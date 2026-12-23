@@ -9,6 +9,9 @@ fixtures. See the [Strata review](strata.md) for experiments against
 the corrected encoder and codec. Do not multiply gains from different
 experiments.
 
+Use the [release results](release-results.md) for the installed packages,
+the built-in model name, fresh indexes and per-query samples.
+
 For the development runs, see the [MCP measurements](strata.md#measure-the-stdio-server).
 On the 9,000-chunk SciFact fixture prepared with a local checkpoint path,
 scoring every chunk raised BF16 semantic Recall@10 from 58.85% to 87.22%.

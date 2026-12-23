@@ -58,7 +58,7 @@ Exhaustive scoring uses the same pooled, quantized index and the same
 limit on the number of matching chunks passed to owner lookup. Collection
 filters and multiple hits for one document can still reduce the number of
 results. See [index lifetime](storage.md#plaid-index-and-cuda-cache)
-and [measurements on SciFact](strata.md#measure-the-stdio-server).
+and [MCP release measurements](release-results.md).
 
 ## Available MCP surfaces
 

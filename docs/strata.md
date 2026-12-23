@@ -7,6 +7,10 @@ the build targets and matching source paths. The timings below are from
 DocBERT on one RTX 3080 Ti. Strata's generative models were inspected
 at source level. Their token rates would measure a different workload.
 
+See the [release results](release-results.md) for installed package
+comparisons and the latency and retrieval quality of the default
+configuration. The stage comparisons below use their own baselines.
+
 ## How to accept a change
 
 1. Establish the arithmetic against the original model and scalar code.
