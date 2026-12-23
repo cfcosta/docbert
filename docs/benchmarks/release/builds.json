@@ -88,6 +88,7 @@
     "shared": { "baseline": "history", "a": "original", "b": "auto", "fresh": true },
     "original-index": { "baseline": "history", "a": "original", "b": "shortlist" },
     "original-repeat": { "baseline": "history", "a": "original", "b": "shortlist" },
+    "original-confirm": { "baseline": "history", "a": "original", "b": "shortlist" },
     "same-index": { "baseline": "same_index", "a": "auto", "b": "auto" },
     "unfused": { "baseline": "unfused_diagnostic", "a": "auto", "b": "auto" },
     "control": { "baseline": "candidate", "a": "auto", "b": "auto" },

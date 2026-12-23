@@ -1,6 +1,7 @@
 report,samples,board_power_w_min,board_power_w_median,board_power_w_max,used_mib_min,used_mib_median,used_mib_max,gpu_pct_min,gpu_pct_median,gpu_pct_max,temperature_c_min,temperature_c_median,temperature_c_max,other_sm_pct_min,other_sm_pct_median,other_sm_pct_max,load1_min,load1_median,load1_max,cpu_psi_some_avg60_min,cpu_psi_some_avg60_median,cpu_psi_some_avg60_max
 scidocs-bf16-history.json.gz,271,127.99,146.74,248.46,7685.0,8483.0,8532.0,6.0,18.0,67.0,65.0,69.0,77.0,6,16,35,,,,,,
 scidocs-bf16-opt-in.json.gz,53,188.35,300.56,321.27,5092.0,5535.0,7150.0,2.0,71.0,86.0,77.0,83.0,85.0,0,7,48,,,,,,
+scidocs-bf16-original-confirm.json.gz,238,136.88,143.43,247.65,8448.0,8512.0,8512.0,6.0,14.5,62.0,64.0,68.0,75.0,0,12.0,21,1.67,2.9,31.814,0.0,0.0,18.91
 scidocs-bf16-original-index.json.gz,291,134.82,142.17,218.04,7801.0,8548.0,8556.0,3.0,13.0,44.0,66.0,68.0,74.0,0,11,15,,,,,,
 scidocs-bf16-original-repeat.json.gz,265,134.68,143.55,248.46,8463.0,8530.0,8560.0,6.0,13.0,63.0,64.0,68.0,76.0,0,12,25,2.116,4.935,89.282,0.0,1.12,67.65
 scidocs-bf16-same-index.json.gz,30,141.01,146.91000000000003,234.34,4842.0,5562.0,5951.0,8.0,27.5,62.0,66.0,69.0,75.0,0,10.5,41,,,,,,
