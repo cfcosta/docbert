@@ -223,6 +223,113 @@ class Fixtures(unittest.TestCase):
             check_default(self.root, manifest, model)
 
 
+class Release(unittest.TestCase):
+    def setUp(self):
+        model = {"model": "rev", "model_files": {"weights": "pinned"}}
+        self.release = check.Release(
+            {
+                "packages": {
+                    "candidate": {"binary_sha256": "new"},
+                    "history": {"binary_sha256": "old"},
+                },
+                "replay": {"tools": ["search"], "limit": 2, "cache_mib": 512},
+                "model": model,
+                "comparisons": {
+                    "history": {
+                        "baseline": "history",
+                        "a": "original",
+                        "b": "auto",
+                        "fresh": True,
+                    },
+                    "resident": {"baseline": "candidate", "a": "stream", "b": "auto"},
+                    "original-index": {
+                        "baseline": "history",
+                        "a": "original",
+                        "b": "shortlist",
+                    },
+                    "shortlist": {"b": "shortlist"},
+                },
+            }
+        )
+        self.layout = {"tokens": 2, "dim": 1, "chunks": 1, "cache_bound_bytes": 16}
+        self.answers = {
+            "search": {
+                "queries": 1,
+                "hits": 2,
+                "digest": "a" * 64,
+                "ranked": {"1": ["x", "y"]},
+            }
+        }
+        self.candidate = dict(
+            collection="corpus",
+            dtype="bf16",
+            device="cuda",
+            **model,
+            layout=self.layout,
+            index="idx",
+            prepared_by="new",
+            pairs=[{"a": {}, "b": {}}, {"b": {}, "a": {}}],
+            commands={"a": "new", "b": "new"},
+            modes={"a": "stream", "b": "auto"},
+            responses=self.answers,
+        )
+        self.name = "corpus-bf16-resident.json.gz"
+
+    def test_same_recall_can_conceal_changed_ranking_or_full_response(self):
+        other = deepcopy(self.answers)
+        other["search"]["ranked"]["1"].reverse()
+        history = dict(
+            self.candidate,
+            commands={"a": "old", "b": "new"},
+            modes={"a": "original", "b": "auto"},
+            baseline={"layout": self.layout, "index": "old-idx", "prepared_by": "old"},
+            responses={"a": other, "b": self.answers},
+        )
+        self.release.check("corpus-bf16-history.json", history)
+        self.release.check(self.name, self.candidate)
+        original = dict(
+            self.candidate,
+            index="old-idx",
+            prepared_by="old",
+            commands=history["commands"],
+            modes={"a": "original", "b": "shortlist"},
+            responses=other,
+        )
+        self.release.check("corpus-bf16-original-index.json", original)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.release.check(
+                "corpus-bf16-original-index.json",
+                dict(original, responses=self.answers),
+            )
+        # Repeating the old shortlist is allowed to differ from exhaustive.
+        single = dict(self.candidate, command="new", mode="shortlist", responses=other)
+        for key in ("pairs", "commands", "modes"):
+            single.pop(key)
+        self.release.check("corpus-bf16-shortlist.json", single)
+        for field, value in (("ranked", {"1": ["y", "x"]}), ("digest", "b" * 64)):
+            changed = deepcopy(self.candidate)
+            changed["responses"]["search"][field] = value
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                self.release.check(self.name, changed)
+
+    def test_check_identity_modes_cache_bound_and_order(self):
+        self.release.check(self.name, self.candidate)
+        for key, value in (
+            ("index", "other"),
+            ("prepared_by", "old"),
+            ("commands", {"a": "old", "b": "new"}),
+            ("model_files", {"weights": "other"}),
+            ("modes", {"a": "auto", "b": "auto"}),
+            ("pairs", list(reversed(self.candidate["pairs"]))),
+            ("layout", dict(self.layout, cache_bound_bytes=15)),
+            ("auto_cache_mib", 0),
+            ("dtype", "f32"),
+            ("responses", {}),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.release.check(self.name, {**self.candidate, key: value})
+
+
 class Comparisons(unittest.TestCase):
     def setUp(self):
         self.args = SimpleNamespace(

@@ -11,6 +11,7 @@ import csv
 import json
 import math
 import random
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -174,6 +175,101 @@ def release_rows(name, report):
             }
 
 
+def scoring(report, mode):
+    if mode == "auto":
+        size = report["layout"]["cache_bound_bytes"]
+        budget = report.get("auto_cache_mib", 512) << 20
+        return "exhaustive" if 0 < size <= budget else "shortlist"
+    if mode == "stream":
+        return "exhaustive"
+    return mode
+
+
+class Release:
+    """Check the recorded builds and agreement across independent reports."""
+
+    def __init__(self, builds):
+        self.binaries = {k: v["binary_sha256"] for k, v in builds["packages"].items()}
+        self.tools = set(builds["replay"]["tools"])
+        self.limit = builds["replay"]["limit"]
+        self.model = builds["model"]
+        self.budget = builds["replay"]["cache_mib"]
+        self.comparisons = builds["comparisons"]
+        self.fixtures = {}
+        self.results = {}
+
+    def plan(self, name, report):
+        if report["device"] != "cuda" or any(
+            report.get(k) != v for k, v in self.model.items()
+        ):
+            raise ValueError(f"{name}: expected the same default CUDA model")
+        label = name.removesuffix(".gz").removesuffix(".json")
+        prefix = f"{report['collection']}-{report['dtype']}-"
+        plan = self.comparisons.get(label.removeprefix(prefix))
+        if not label.startswith(prefix) or not plan:
+            raise ValueError(f"{name}: unknown collection, precision or experiment")
+        historical = plan.get("fresh", False)
+        if historical != ("baseline" in report):
+            raise ValueError(f"{name}: unexpected historical comparison")
+        if report.get("auto_cache_mib", 512) != plan.get("cache_mib", self.budget):
+            raise ValueError(f"{name}: unexpected cache budget")
+        old_index = plan.get("a") == "original" and not historical
+        builder = "history" if old_index else "candidate"
+        if report["prepared_by"] != self.binaries[builder]:
+            raise ValueError(f"{name}: unexpected indexing executable")
+        candidate = self.binaries["candidate"]
+        if ("pairs" in report) != ("baseline" in plan):
+            raise ValueError(f"{name}: wrong number of arms")
+        if "pairs" in report:
+            expected = {"a": self.binaries[plan["baseline"]], "b": candidate}
+            if report["commands"] != expected:
+                raise ValueError(f"{name}: unexpected pair of executables")
+            for i, pair in enumerate(report["pairs"]):
+                if list(pair) != list("ba" if i % 2 else "ab"):
+                    raise ValueError(f"{name}: expected alternating AB and BA")
+            modes = report["modes"]
+        else:
+            if report["command"] != candidate:
+                raise ValueError(f"{name}: unexpected replay executable")
+            modes = {"b": report["mode"]}
+        if modes != {k: plan[k] for k in "ab" if k in plan}:
+            raise ValueError(f"{name}: wrong search modes")
+        return plan, modes
+
+    def check(self, name, report):
+        plan, modes = self.plan(name, report)
+        historical = "baseline" in report
+        for side, mode in modes.items():
+            fixture = report["baseline"] if historical and side == "a" else report
+            layout = fixture["layout"]
+            bound = 4 * layout["tokens"] * layout["dim"] + 8 * layout["chunks"]
+            if layout["cache_bound_bytes"] != bound or bound <= 0:
+                raise ValueError(f"{name}: incorrect cache bound")
+            # A rebuild that keeps old embeddings has its own input data.
+            source = plan.get("source", "candidate")
+            if fixture["prepared_by"] == self.binaries["history"]:
+                source = "history"
+            data = report["collection"], report["dtype"], source
+            index = fixture["index"], layout
+            if self.fixtures.setdefault(data, index) != index:
+                raise ValueError(f"{name}: changed {source} index")
+            answers = report["responses"][side] if historical else report["responses"]
+            if answers.keys() != self.tools:
+                raise ValueError(f"{name}: expected all release tools")
+            policy = "shortlist" if mode == "original" else scoring(report, mode)
+            for tool, row in answers.items():
+                if row["hits"] != self.limit * row["queries"] or not re.fullmatch(
+                    "[0-9a-f]{64}", row["digest"]
+                ):
+                    raise ValueError(f"{name}: invalid result count or digest")
+                key = report["dtype"], fixture["index"], policy, tool
+                result = row["digest"], row["ranked"]
+                if self.results.setdefault(key, result) != result:
+                    raise ValueError(
+                        f"{name}: inconsistent {tool} results for {policy}"
+                    )
+
+
 def policy_delta(shortlist, exhaustive, judgments):
     """Compare two verified replays of the same index, one query at a time."""
     for key in (
@@ -197,13 +293,7 @@ def policy_delta(shortlist, exhaustive, judgments):
             mode, exe = report["modes"]["b"], report["commands"]["b"]
         else:
             mode, exe = report["mode"], report["command"]
-        if mode == "auto":
-            size = report["layout"]["cache_bound_bytes"]
-            budget = report.get("auto_cache_mib", 512) << 20
-            mode = "exhaustive" if 0 < size <= budget else "shortlist"
-        elif mode == "stream":
-            mode = "exhaustive"
-        if mode != expected:
+        if scoring(report, mode) != expected:
             raise ValueError("expected shortlist then exhaustive scoring")
         return exe
 
@@ -250,6 +340,11 @@ def main():
     output.add_argument(
         "--csv", action="store_true", help="export verified release numbers"
     )
+    parser.add_argument(
+        "--builds",
+        type=Path,
+        help="cross-check the published reports against builds.json",
+    )
     parser.add_argument("archive", type=Path)
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
@@ -257,6 +352,7 @@ def main():
         parser.error("provide a shortlist and an exhaustive report")
     dataset = read_report(args.reports[0])["collection"]
     corpus, _, judgments = read_archive(args.archive, dataset)
+    release = Release(read_report(args.builds)) if args.builds else None
     policies = []
     rows = []
     for path in args.reports:
@@ -268,6 +364,8 @@ def main():
         ):
             raise ValueError(f"{path} does not match the archive")
         verify(report, corpus, judgments)
+        if release:
+            release.check(path.name, report)
         print(
             f"Verified {path.name} on all {len(judgments)} judged queries",
             file=sys.stderr,

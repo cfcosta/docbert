@@ -57,6 +57,20 @@
       "binary_sha256": "72de40bfa24d92d429ed418ba52e90809df03cd41e0ad10bef755284c51813e2"
     }
   },
+  "model": {
+    "model_id": "lightonai/GTE-ModernColBERT-v1",
+    "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+    "model_files": {
+      "1_Dense/config.json": "413492b3eb17ea85ecd66ed2ef02366d2d141169f3e96292611e130396a99612",
+      "config.json": "2402ec27c8ec3148b8bed3d27ca97c774d0a9d8c64c36d329821152b7a5cfba4",
+      "config_sentence_transformers.json": "edbe6fd9b4ef756645baf9c979c3d8fe4307351fd8c1963018d0457deaedfed1",
+      "modules.json": "02e279a7d7019ebac4183eb61ff776bb36688b0b01202849423bbc58850e99c5",
+      "special_tokens_map.json": "6edfb9d64c0d7e5cbaa53516e90280fe1f42ba5ea7923d005a5f9b6e082142cf",
+      "tokenizer.json": "23abe2a8f5640f8836c24cead7b76e77613b846824d7540151c6d90d7c2f4869",
+      "1_Dense/model.safetensors": "f1397b95dabca760e615a620cba165623137a0182bd4e4bd307e9da74fb964f3",
+      "model.safetensors": "a08c46f4ef7c9ffd8486d6531844bf6c47188d42b260ed42db72e86d5304f0e9"
+    }
+  },
   "replay": {
     "python": "3.14.10",
     "RAYON_NUM_THREADS": 6,
@@ -68,5 +82,19 @@
     "concurrent_clients": 1,
     "batch_size": 64,
     "document_length": 300
+  },
+  "comparisons": {
+    "history": { "baseline": "history", "a": "original", "b": "auto", "fresh": true },
+    "shared": { "baseline": "history", "a": "original", "b": "auto", "fresh": true },
+    "original-index": { "baseline": "history", "a": "original", "b": "shortlist" },
+    "same-index": { "baseline": "same_index", "a": "auto", "b": "auto" },
+    "unfused": { "baseline": "unfused_diagnostic", "a": "auto", "b": "auto" },
+    "control": { "baseline": "candidate", "a": "auto", "b": "auto" },
+    "resident": { "baseline": "candidate", "a": "stream", "b": "auto" },
+    "opt-in": { "baseline": "candidate", "a": "stream", "b": "auto", "cache_mib": 1536 },
+    "auto": { "baseline": "candidate", "a": "shortlist", "b": "auto" },
+    "shortlist": { "b": "shortlist" },
+    "exhaustive": { "b": "stream" },
+    "reuse": { "b": "auto", "source": "reuse" }
   }
 }

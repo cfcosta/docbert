@@ -24,7 +24,7 @@ evidence=docs/benchmarks/release
 base=https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets
 for ds in scifact scidocs; do
   curl -fL "$base/$ds.zip" -o "$work/$ds.zip"
-  python3 -B scripts/check-mcp-results.py --csv "$work/$ds.zip" \
+  python3 -B scripts/check-mcp-results.py --builds "$evidence/builds.json" --csv "$work/$ds.zip" \
     "$evidence/$ds-"*.json.gz > "$work/$ds.csv"
   cmp "$work/$ds.csv" "$evidence/$ds.csv"
 done
@@ -41,6 +41,16 @@ both the MCP text and structured fields, one measured result per line.
 Replaying the workload is necessary to verify these digests and the
 dispatch. The offline checker recomputes metrics from the published
 rankings and timings.
+
+With `--builds`, keep the original report names and JSON field order.
+The checker verifies the recorded executable and model hashes against
+the manifest, the alternating order of each pair, the search settings,
+the cache calculation and the tool and hit counts. Reports for the
+same corpus, precision and index source must agree on the index file.
+Repeated searches of the same index with the same scoring policy must
+agree on the ranked IDs and response digest. This catches changes that
+leave Recall@10 and nDCG@10 unchanged. Omit `--builds` when verifying a
+different build against the judgments and its own timings.
 
 - `history` uses independent fresh indexes. A is the pre-audit CUDA
   package with the web code removed. B is the candidate. The harness
