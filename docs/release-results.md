@@ -26,7 +26,90 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
 > CUDA scores all chunks automatically when
 > the decoded index fits the 512 MiB cache budget.
 
-![SciFact warm median latency and Recall@10 before and after the update, split by semantic and hybrid search](benchmarks/release/scifact.svg)
+![Warm p50, p99, p100 and Recall@10 for both SciFact search tools](benchmarks/release/scifact.svg)
+
+### New embedding and indexing results
+
+> DocBERT now checks token vectors and their pairwise similarities
+> on the GPU and sends the CPU just the values it needs for clustering.
+> On SciFact this cut transfer volume by **67.2%**. Building a fresh
+> index for 5,183 papers took **19.5% less time at the median** on
+> one RTX 3080 Ti. Across eight runs per build, p50 / p99 / p100 went
+> from **15.841 / 16.716 / 16.716 s** to **12.751 / 14.068 / 14.068 s**.
+>
+> On SciDocs, with 25,657 papers, the GPU sent **70.5% fewer bytes**
+> back to the CPU for clustering. Fresh indexing took **19.0% less time
+> at the median**. The same three percentiles went from
+> **56.304 / 60.522 / 60.522 s** to **45.604 / 50.413 / 50.413 s**.
+> The new path won all 16 pairs in this first round. Every stored
+> embedding and both complete PLAID indexes matched.
+>
+> A second round with four more pairs per dataset cut median time
+> by **18.5% on SciFact** and **15.4% on SciDocs**. Across both rounds,
+> packing was faster in **23 of 24 pairs**. The slowest SciDocs build
+> in the repeat took slightly longer with packing.
+>
+> For repeated queries, set `DOCBERT_CUDA_QUERY_GRAPH=1` on the MCP
+> server to reuse the GPU operations for the default BF16 encoder.
+> Warm query embedding took **11.5–12.8% less time at p50** across two
+> runs on each of SciFact and SciDocs. All 1,300 queries produced the
+> same vectors. Across those comparisons, the median full MCP request
+> took **3.9–6.1% less time** for semantic search and **2.9–3.9% less**
+> for hybrid search. Replay costs extra time on the first query and used
+> 32 MiB more GPU memory in our server samples. It stays off by default
+> because p99 and the slowest call improved in some runs and got worse
+> in others.
+
+![Both rounds of fresh indexing and warm query embedding on SciFact and SciDocs, with p50, p99 and p100](benchmarks/cuda/embedding/embedding.svg)
+
+These are [separate comparisons](benchmarks/cuda/embedding/README.md)
+against the corrected implementation. Both keep the same precision,
+attention, scoring policy and stored format. The transfer happens after
+the document encoder. We measured eight runs per build in the first
+indexing round and four in the repeat. In each round p99 and p100 both
+select the slowest observed build. Full search includes
+more work than embedding the query. The [MCP measurements](benchmarks/cuda/embedding/README.md#search-through-mcp)
+include first use, both search tools and unchanged-code controls.
+The graph and transfer changes preserve rankings. The earlier recall
+improvement came from scoring all chunks on eligible CUDA indexes.
+
+We ran the [second indexing round](benchmarks/cuda/embedding/README.md#independent-repeat)
+after seeing a large difference between two runs of the same executable
+on the shared desktop. SciFact went from 15.776 / 15.845 / 15.845 s to
+12.862 / 12.928 / 12.928 s at p50 / p99 / p100. SciDocs went from
+60.474 / 61.375 / 61.375 s to 51.152 / 61.862 / 61.862 s. The repeat
+controls moved 2.2% and 0.06% at the median, respectively.
+
+The MCP follow-up covered 126,200 timed requests including controls.
+On the SciFact repeat, the whole semantic request fell from
+4.087 / 4.967 / 11.550 ms to 3.868 / 4.831 / 6.498 ms at p50 / p99 / p100.
+On the SciDocs repeat, hybrid went from 7.771 / 11.162 / 15.882 ms
+to 7.517 / 11.982 / 33.414 ms. All four semantic comparisons improved
+at all three percentiles. Hybrid improved consistently only at p50.
+The study keeps every measured request, including the
+[slowest SciDocs call](benchmarks/cuda/embedding/README.md#revisiting-the-slowest-request).
+
+### How we isolated the improvement
+
+1. We pinned the weights and GPU libraries, then checked the full
+   encoder against the original F32 model. One idea for speeding up
+   document encoding passed at batch 64 but changed 99,493 valid
+   vector components at batch 16. We [rejected that change](benchmarks/cuda/encoder/documents.md#why-two-shortcuts-failed).
+2. We moved the selection step after the model's matrix products.
+   The GPU still checks every value for NaNs and infinities. We compared
+   the exact inputs to clustering, then checked the records and index
+   produced by each fresh build.
+3. We measured [document encoding on its own](benchmarks/cuda/embedding/README.md#encoder-alone).
+   At batch 64 the candidate processed 1,189 generated documents/s.
+   For 128 documents, p50 / p99 / p100 was
+   107.325 / 111.759 / 116.492 ms before and
+   107.520 / 111.574 / 111.790 ms after. The raw encoder speed held
+   steady. The gain came from moving less data after encoding.
+4. We checked the other optimization, query replay, separately.
+   Both CUDA builds produced [identical score exports](cuda-audit.md#query-replay).
+   An independent CPU calculation on the same compressed indexes
+   matched all 1,300 exhaustive top tens in order. We then timed
+   requests through the installed MCP server with replay off and on.
 
 ## Upgrade
 
@@ -80,7 +163,7 @@ comparisons above use that server on both copies.
 
 ## How to read the measurements
 
-The [historical package](benchmarks/release/scifact-bf16-history.json.gz)
+For the earlier MCP release comparison, the [historical package](benchmarks/release/scifact-bf16-history.json.gz)
 is `13d1a8e144da`, after web removal and toolkit compatibility, before
 the numerical and performance changes. The candidate is `b4d6c3e84a72`.
 Both used CUDA 13.2, cuBLASLt 130403, driver 595.45.04, six Rayon threads
@@ -89,11 +172,11 @@ under the built-in model name. Earlier development runs used different
 chunk IDs or one chunk per paper. Use the packaged runs here for release
 comparisons.
 
-Each measurement covers a single client's full stdio round trip with
-ten results and snippets. The harness calls `semantic_search`, then
-hybrid `search`, with five warmups per tool. The latency tables pool individual warm
-calls by tool and build. The charts and paired speedups use process
-medians. First semantic requests are timed separately after initialization
+Each earlier MCP measurement covers a single client's full stdio round
+trip with ten results and snippets. The harness calls `semantic_search`,
+then hybrid `search`, with five warmups per tool. Both the tables and
+the figures pool individual warm calls by tool and build. Paired speedups
+use process medians. First semantic requests are timed separately after initialization
 and status. In these paired runs each arm has four to eight first calls,
 so p99 and p100 coincide. Repetition estimates timing variability.
 It adds no new relevance judgments.
@@ -104,6 +187,14 @@ values, hashes and raw report filenames. The 21 reports cover
 **207,000 measured MCP requests** across all arms and repetitions,
 excluding warmups. All raw times and ranked IDs are
 [available for verification](benchmarks/release/README.md#check-the-numbers-without-a-gpu).
+
+The follow-up isolates the changes after `001cbd71101d`. Query replay
+landed in `f74070b71395`. Packed transfers landed in `ff91a022c1eb`.
+For query timing, the same executable ran with the flag off and on.
+For indexing, both builds had replay off. The embedding chart shows
+pooled p50, p99 and p100. Its
+[CSV](benchmarks/cuda/embedding/latency.csv) keeps first calls, warm
+queries, readback, complete syncs and MCP requests separate.
 
 ## Fresh indexes with each build's defaults
 
@@ -199,7 +290,7 @@ SciFact contributed 7,200 comparisons across two sessions and SciDocs
 contributed 24,000 across three. Each corpus had 12 pairs for each
 tool. These counts exclude the first request and the other warmups.
 
-![SciFact speedups and warm p50 latency for identical responses in both sessions](benchmarks/release/matched.svg)
+![SciFact speedups and warm p50, p99 and p100 for identical responses in both sessions](benchmarks/release/matched.svg)
 
 **Repeat with load checks.** After observing substantial timing
 variation, I ran four new pairs with the same inputs. I checked
@@ -541,7 +632,25 @@ and the hybrid ranking algorithm.
 
 ## Validation scope
 
-The [validation record](benchmarks/release/checks/validation.json)
+### Query replay and packed transfers
+
+The [follow-up checks](benchmarks/cuda/embedding/checks/validation.json)
+passed 757 Rust tests on CPU, 807 on CUDA 13.2 and 41 Python tests.
+The Rust totals include the normally ignored checks. Both builds
+passed Clippy with warnings denied. The installed CUDA package also
+served MCP correctly with replay requested in F32 and with the GPU
+hidden. Both configurations use the ordinary encoder.
+
+The [kernel audit](cuda-audit.md#query-replay-and-the-transfer-to-ward-pooling)
+includes sanitizer runs, checks against the original F32 encoder and
+tests for skipped or nonfinite values. We compared outputs at fixed
+precision. Switching between BF16 and F32 can still change rankings.
+The [build manifest](benchmarks/cuda/embedding/builds.json) identifies
+the exact revisions and binaries used for this follow-up.
+
+### Earlier MCP and scoring changes
+
+The [earlier validation record](benchmarks/release/checks/validation.json)
 covers x86-64 Linux on one GPU model. The CPU workspace passed 745 tests
 plus all 11 normally ignored tests. The CUDA 13.2 workspace passed 797,
 including GPU tests. The [two longer projection checks](cuda-audit.md#verify-the-cuda-132-library-guard)
