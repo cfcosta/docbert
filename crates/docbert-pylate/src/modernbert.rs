@@ -257,6 +257,19 @@ impl RotaryEmbedding {
     }
 }
 
+fn scaled_masked_softmax(
+    scores: &Tensor,
+    mask: &Tensor,
+    scale: f32,
+) -> Result<Tensor> {
+    #[cfg(feature = "cuda")]
+    if let Some(result) = crate::softmax_cuda::try_softmax(scores, mask, scale)?
+    {
+        return Ok(result);
+    }
+    attention_softmax(&(scores * f64::from(scale))?.broadcast_add(mask)?)
+}
+
 fn attention_softmax(logits: &Tensor) -> Result<Tensor> {
     // Transformers computes the entire softmax in F32. Candle's half
     // kernels widen the sum but store rounded exponentials in the output.
@@ -340,9 +353,8 @@ impl ModernBertAttention {
 
         let att = q.matmul(&k.transpose(D::Minus2, D::Minus1)?)?;
 
-        let att = (att * f64::from(self.score_scale()))?
-            .broadcast_add(attention_mask)?;
-        let att = attention_softmax(&att)?;
+        let att =
+            scaled_masked_softmax(&att, attention_mask, self.score_scale())?;
 
         let xs = att.matmul(&v)?;
 

@@ -12,6 +12,8 @@ pub mod pooling;
 mod residual_norm_cuda;
 #[cfg(feature = "cuda")]
 mod rope_cuda;
+#[cfg(feature = "cuda")]
+mod softmax_cuda;
 pub mod types;
 pub mod utils;
 
