@@ -242,10 +242,17 @@ the existing 48-row shape, updates the input IDs, mask and key length
 in device buffers, and returns an independent result. The
 [query prototype](benchmarks/cuda/encoder/README.md)
 records warm p50, p99 and p100, first-call costs, controls and exact
-output checks. Replay improved p50 in 46/48 process pairs. The slowest
-SciFact call took longer on both attempts. The [MCP setting](mcp.md#cuda-query-replay)
-is opt-in. The [package study](benchmarks/cuda/embedding/README.md)
-separates first use, warm encoding, tool latency and memory.
+output checks. In that prototype, replay improved p50 in 46/48 process
+pairs. The slowest SciFact call took longer on both attempts.
+
+The [public encoder](benchmarks/cuda/embedding/README.md#warm-queries)
+repeats the experiment with a dedicated CUDA worker, including the
+handoff and the copy to an independently owned result. All **48/48**
+paired medians improved. The pooled p50 reduction was **11.5–12.8%**.
+Pooled p99 and p100 improved in two runs and regressed in two. The
+[MCP setting](mcp.md#cuda-query-replay) stays opt-in. The
+[installed package measurements](benchmarks/cuda/embedding/README.md#search-through-mcp)
+separate first use, warm tool latency and memory.
 
 For [document embedding](benchmarks/cuda/encoder/documents.md), keep
 the current projection shape. Shrinking the projection changed 99,493
@@ -257,6 +264,13 @@ an earlier graph under the [tested shape rule](benchmarks/cuda/encoder/shapes.md
 The [CUDA transfer kernel](../crates/docbert-core/src/embedding/pack.cu)
 selects the values consumed by pooling after the unchanged matrix
 products. It still checks every value for NaNs and infinities.
+
+The [fresh indexing comparison](benchmarks/cuda/embedding/README.md#end-to-end-time)
+isolated the transfer change in two installed CUDA builds. It saved
+**19.5%** of median elapsed time on SciFact and **19.0%** on SciDocs.
+All 16 pairs produced matching embedding records and PLAID files.
+The unchanged matrix shapes keep the rounding points that the earlier
+projection experiment lost.
 
 ## Read Q, K and V from one projection
 

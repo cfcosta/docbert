@@ -190,6 +190,16 @@ SciFact and **6.47% / 10.67%** on SciDocs. The gain in SciFact recall
 from the [earlier policy change](../../../release-results.md#what-the-shortlist-misses)
 is separate from replay.
 
+We also compared the exported inputs and scores for every chunk. The
+two CUDA builds produced identical bytes on
+[SciFact](checks/scifact-scores.json) and
+[SciDocs](checks/scidocs-scores.json). A separate CPU implementation
+read the compressed index and recomputed all 40,267,000 scores. The
+absolute CPU to CUDA error at p50 / p99 / p100 was
+0 / 0.000003815 / 0.000019074 on each dataset. The first ten documents
+in exhaustive mode matched the CPU calculation in order on all 1,300
+queries. This comparison holds the BF16 query vectors fixed.
+
 The default 512 MiB budget uses a conservative estimate of decoded
 index size. We [checked both sides of each threshold](checks/cache-boundaries.json).
 SciFact switched from the [shortlist](mcp/scifact-shortlist.json.gz) to
@@ -228,11 +238,45 @@ The small sample counts make p99 and p100 identical.
 | Dataset                                    | Pairs |                    Dense |                   Packed | Paired speedup | Wins |
 | ------------------------------------------ | ----: | -----------------------: | -----------------------: | -------------: | ---: |
 | [SciFact BF16](index/scifact-sync.json.gz) |     8 | 15.841 / 16.716 / 16.716 | 12.751 / 14.068 / 14.068 |         1.234× |  8/8 |
+| [SciDocs BF16](index/scidocs-sync.json.gz) |     8 | 56.304 / 60.522 / 60.522 | 45.604 / 50.413 / 50.413 |         1.219× |  8/8 |
 
 SciFact took **19.5% less time at the median** for 5,183 papers and
-9,000 chunks. Each candidate copied 71 packed submissions. All logical
-records and the full index matched, including against a separate build
-from before the query and transfer changes.
+9,000 chunks. SciDocs took **19.0% less time** for 25,657 papers and
+37,567 chunks. Dividing the paper count by the median elapsed time gives
+327 → 406 papers/s and 456 → 563 papers/s, respectively. These rates
+include file processing and database writes.
+
+Each candidate copied 71 packed submissions on SciFact and 294 on
+SciDocs. All logical records and the full PLAID index matched, including
+against a separate build from before the query and transfer changes.
+Each build ran first four times on each corpus. Packing won in both
+orders. Splitting the pairs by order, median dense/packed ratios were
+1.234× with dense first and 1.217× with packed first on SciFact.
+On SciDocs they were 1.269× and 1.199×.
+
+### Controls and precision
+
+The control passes the **same installed dense executable** to both
+arms. Both arms rebuild from scratch. Times are **p50 / p99 / p100
+in seconds**. Each row has four pairs.
+
+| Corpus                                             |                        A |                        B | Paired A/B | B wins |
+| -------------------------------------------------- | -----------------------: | -----------------------: | ---------: | -----: |
+| [SciFact BF16](index/scifact-sync-control.json.gz) | 15.823 / 16.041 / 16.041 | 15.675 / 16.005 / 16.005 |     1.005× |    3/4 |
+| [SciDocs BF16](index/scidocs-sync-control.json.gz) | 60.144 / 87.995 / 87.995 | 58.787 / 62.573 / 62.573 |     1.042× |    3/4 |
+
+Pooled medians differed by 0.9% on SciFact and 2.3% on SciDocs.
+One pair of identical SciDocs builds differed by 1.544×. The last
+dense build took 87.995 s while host load was rising. The host counters
+cannot isolate the cause. All completed runs are included. A single
+pair or a sample maximum would be a poor estimate of the gain.
+
+The [SciFact F32 check](index/scifact-f32-sync.json.gz) ran two pairs
+to test a second precision. Dense took 60.543 / 61.081 / 61.081 s and
+packed took 58.590 / 59.233 / 59.233 s at p50 / p99 / p100. The kernel
+handled all 71 submissions. Every stored record and the PLAID file
+matched the F32 fixture. The sample is too small for a release claim
+about F32 performance.
 
 The [preliminary Cargo run](index/scifact-sync-smoke.json.gz) used only
 two pairs. Its times were 21.424 / 21.520 / 21.520 s for dense and

@@ -49,11 +49,14 @@ excluding metadata, device packing, CPU unpacking and synchronization.
 The byte counts alone cannot predict a speedup. The change affects the
 indexing pipeline after the encoder.
 
-A trial should preserve the original dot-product shapes and precision,
-the full finite-value checks, the order of distances consumed by Ward
-pooling and every stored byte. Compare database and PLAID outputs
-before timing fresh indexes. CPU pooling and GPU encoding already
-overlap, so time the complete pipeline as well as the copy.
+The [transfer probe](../embedding/README.md#transfer-volume) confirmed
+the payload estimates on real tensors. The new transfer adds a four-byte
+error flag per submission and sends two U32 fields per chunk to the GPU.
+It preserves the dot-product shapes and precision, full finite-value
+checks and distance order consumed by Ward. Since CPU pooling and GPU
+encoding already overlap, the
+[fresh build test](../embedding/README.md#end-to-end-time) timed the
+complete pipeline and checked the stored records and PLAID bytes.
 
 ## Reproduce the counts
 
