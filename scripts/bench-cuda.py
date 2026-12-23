@@ -5,6 +5,7 @@ MODE is plaid, documents, queries, index or retrieval. Redirect standard output 
 Both binaries must implement the same version of the benchmark interface.
 For retrieval FIXTURE all resident, A decodes the full index on each search
 and B prepares it once per process. Use FIXTURE resident to test both warm.
+Pass --cpu-replay before retrieval to compare two CPU builds on a CUDA fixture.
 """
 
 import argparse
@@ -23,11 +24,11 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(exe, mode, flags, dump):
+def run(exe, mode, flags, dump, cpu_replay=False):
     if mode == "plaid":
         command = [exe, dump, *flags]
     elif mode == "retrieval":
-        command = [exe, "replay", dump, *flags]
+        command = [exe, "replay-cpu" if cpu_replay else "replay", dump, *flags]
     elif mode == "index":
         command = [exe, "--plaid", "--dump", dump, *flags]
     else:
@@ -42,7 +43,10 @@ def run(exe, mode, flags, dump):
             for k in ("assignment_ms", "encoding_ms", "search_ms")
         }
     else:
-        if "cuda" not in result["device"].lower():
+        if cpu_replay:
+            if result["device"] != "cpu":
+                raise ValueError("expected CPU retrieval")
+        elif "cuda" not in result["device"].lower():
             raise ValueError("expected CUDA")
         if mode == "index":
             times = {
@@ -96,6 +100,9 @@ def run(exe, mode, flags, dump):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--cpu-replay", action="store_true", help="require CPU for the retrieval replay"
+    )
+    parser.add_argument(
         "mode", choices=["plaid", "documents", "queries", "index", "retrieval"]
     )
     parser.add_argument("baseline", type=Path)
@@ -103,6 +110,8 @@ def main():
     parser.add_argument("pairs", type=int)
     parser.add_argument("flags", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.cpu_replay and (args.mode != "retrieval" or "resident" in args.flags[1:]):
+        parser.error("--cpu-replay requires retrieval without a CUDA cache")
     if args.pairs < 2 or args.pairs % 2:
         parser.error("use a positive even number of pairs")
     if set(args.flags) & {
@@ -158,7 +167,7 @@ def main():
             pair = {}
             for key in order:
                 times, digest, runtime, setup = run(
-                    binaries[key], args.mode, commands[key], dump
+                    binaries[key], args.mode, commands[key], dump, args.cpu_replay
                 )
                 if setup is not None:
                     output.setdefault("preparation", {}).setdefault(key, []).append(

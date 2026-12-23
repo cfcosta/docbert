@@ -1,0 +1,78 @@
+"""Negative controls for the exact-output benchmark harness."""
+
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    "bench_cuda", Path(__file__).with_name("bench-cuda.py")
+)
+bench = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bench)
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.fixture = Path(directory.name)
+        for name in ("plaid.idx", "queries.json"):
+            (self.fixture / name).write_bytes(b"fixture")
+
+    def compare(self, *, cpu=False, device="cuda", outputs=b"aaaa", cache=0):
+        args = ["bench-cuda.py"]
+        if cpu:
+            args.append("--cpu-replay")
+        args.extend(["retrieval", __file__, __file__, "2", str(self.fixture), "80"])
+        samples = iter(outputs)
+
+        def replay(cmd):
+            _, action, dump, directory, k = cmd
+            self.assertEqual(action, "replay-cpu" if cpu else "replay")
+            self.assertEqual(Path(directory), self.fixture)
+            self.assertEqual(k, "80")
+            dump.write_bytes(bytes([next(samples)]))
+            return json.dumps(
+                {
+                    "device": device,
+                    "query_ms_p50": 1,
+                    "query_ms_p95": 2,
+                    "search_ms": 11,
+                    "resident_bytes": cache,
+                    "prepare_ms": 0,
+                    "first_ms": 12,
+                }
+            )
+
+        with (
+            patch.object(bench.subprocess, "check_output", side_effect=replay),
+            patch("sys.argv", args),
+            redirect_stdout(io.StringIO()) as report,
+            redirect_stderr(io.StringIO()),
+        ):
+            bench.main()
+        return json.loads(report.getvalue())
+
+    def test_cpu_opt_in_cannot_mask_a_device_change(self):
+        self.assertEqual(self.compare()["runtime"]["device"], "cuda")
+        self.assertEqual(
+            self.compare(cpu=True, device="cpu")["runtime"]["device"], "cpu"
+        )
+        for cpu, device in [(True, "cuda"), (False, "cpu")]:
+            with self.subTest(cpu=cpu), self.assertRaisesRegex(ValueError, "expected"):
+                self.compare(cpu=cpu, device=device)
+
+    def test_dispatch_and_outputs_are_checked_in_every_pair(self):
+        with self.assertRaisesRegex(ValueError, "snapshot dispatch"):
+            self.compare(cache=128)
+        for samples in (b"abba", b"aaba", b"aaab"):
+            with (
+                self.subTest(samples=samples),
+                self.assertRaisesRegex(ValueError, "output changed"),
+            ):
+                self.compare(outputs=samples)

@@ -2,6 +2,7 @@
 //!
 //!   retrieval_speed prepare MODEL INPUTS.json NEW_DIRECTORY
 //!   retrieval_speed replay DUMP.json DIRECTORY TOP_K|all|resident
+//!   retrieval_speed replay-cpu DUMP.json DIRECTORY TOP_K|all
 //!
 //! INPUTS.json comes from scripts/check-encoder-reference.py. Each
 //! document is one input chunk. IDs are its zero-based corpus position.
@@ -174,7 +175,8 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
     println!(
         "{}",
         json!({
-            "device":"cuda", "rows":index.num_tokens(), "docs":index.num_documents(), "centroids":index.params.k_centroids,
+            "device":if device.is_cuda() { "cuda" } else { "cpu" },
+            "rows":index.num_tokens(), "docs":index.num_documents(), "centroids":index.params.k_centroids,
             "bits":index.params.nbits, "checked_samples":queries.len(),
             "prepare_ms":prepare_ms, "first_ms":first_ms, "resident_bytes":bytes,
             "hits":n_hits, "query_ms_p50":times[times.len()/2],
@@ -185,8 +187,18 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    assert!(default_device().is_cuda(), "PLAID CUDA required");
     let args: Vec<String> = env::args().skip(1).collect();
+    if let [action, dump, directory, k] = args.as_slice()
+        && action == "replay-cpu"
+    {
+        if !default_device().is_cpu() || k == "resident" {
+            return Err(
+                "replay-cpu requires CPU scoring without a CUDA cache".into()
+            );
+        }
+        return replay(dump, Path::new(directory), k);
+    }
+    assert!(default_device().is_cuda(), "PLAID CUDA required");
     match args.as_slice() {
         [action, model, inputs, output] if action == "prepare" => prepare(model, inputs, Path::new(output)),
         [action, dump, directory,k] if action == "replay" => replay(dump, Path::new(directory), k),
