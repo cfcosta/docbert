@@ -98,6 +98,75 @@ search tests use content-derived chunk IDs and register their owners.
 The previous fixture used raw document IDs and no owners, so the
 semantic-only test failed while hybrid tests could pass on lexical hits.
 
+### Compare with upstream pylate-rs
+
+[Original encoder source](https://github.com/lightonai/pylate-rs/blob/7033ed6d95ff5a44db1716ac05e7b98645d08f3c/src/model.rs#L74-L148)
+loads both the trunk and projection in F32. Build
+[the adapter](../scripts/upstream_reference.rs) as an example inside
+that checkout. It calls the unmodified public encoder on groups of up
+to four inputs. The upstream method concatenates internal batches even
+when their padded widths differ, so the adapter pads **returned**
+tensors to a common width. It infers document lengths from trailing
+zero rows. The checker independently enforces the lengths, positions
+of zero padding and unit norms.
+
+Use a dedicated Cargo target and the [audit lockfile](benchmarks/cuda/upstream-Cargo.lock)
+with SHA-256 `9d6bd00278ec791a3dd080014007123600d8747807289c64231597e36b303b64`.
+This run used Candle 0.9.2, cudarc 0.19.10, tokenizers 0.21.4 and CUDA
+12.9. The CPU and CUDA runs used the same CUDA-enabled executable.
+
+```bash
+up="$work/pylate-rs"
+git clone https://github.com/lightonai/pylate-rs "$up"
+git -C "$up" checkout --detach 7033ed6d95ff5a44db1716ac05e7b98645d08f3c
+mkdir -p "$up/examples"
+cp scripts/upstream_reference.rs "$up/examples/"
+cp docs/benchmarks/cuda/upstream-Cargo.lock "$up/Cargo.lock"
+CARGO_TARGET_DIR="$work/upstream-target" cargo build --release --locked \
+  --manifest-path "$up/Cargo.toml" --features cuda --example upstream_reference
+original="$work/upstream-target/release/examples/upstream_reference"
+# Use the oracle directory produced for each snapshot in the preceding section.
+python scripts/check-encoder-reference.py "$snapshot" "$oracle" \
+  check "$original" cuda-f32 --min-cos .9999
+# For ColBERT-Zero only, align the input strings using the public prefix overrides.
+UPSTREAM_WITH_PROMPTS=1 python scripts/check-encoder-reference.py "$zero" "$zero_oracle" \
+  check "$original" cuda-f32 --min-cos .9999
+```
+
+Maximum absolute MaxSim error against the eager PyTorch reference on
+the small fixtures. All four aligned cases kept all five winners on
+each backend. The last two rows are negative controls.
+
+| Checkpoint or stress case     |   [Upstream CPU](benchmarks/cuda/upstream-cpu.jsonl) |  [Upstream CUDA](benchmarks/cuda/upstream-cuda-f32.jsonl) |
+| ----------------------------- | ---------------------------------------------------: | --------------------------------------------------------: |
+| GTE-ModernColBERT-v1          |                                              2.86e-6 |                                                   1.91e-6 |
+| ColBERT-Zero, prompts aligned | [1.91e-6](benchmarks/cuda/upstream-prompt-cpu.jsonl) | [2.86e-6](benchmarks/cuda/upstream-prompt-cuda-f32.jsonl) |
+| colbertv2.0                   |                                              7.63e-6 |                                                   9.54e-6 |
+| answerai-colbert-small-v1     |                                              5.72e-6 |                                                   7.63e-6 |
+| GTE expansion 96              |                                             0.183128 |                                                  0.183136 |
+| GTE expansion 130             |                                             1.065300 |                                                  1.065308 |
+
+Three differences affect which reference to use.
+
+- The [upstream builder](https://github.com/lightonai/pylate-rs/blob/7033ed6d95ff5a44db1716ac05e7b98645d08f3c/src/builder.rs#L169-L206)
+  omits the optional ColBERT-Zero prompts. With its defaults the query
+  shape was `[5,12,128]` instead of `[5,15,128]` on both backends. The
+  aligned run appended `search_query: ` and `search_document: ` to the
+  configured prefixes. DocBERT's library reads the prompts directly.
+  The application deliberately clears the query prompt. The default GTE
+  model has no such prompts.
+- Upstream loads a single linear projection from `1_Dense`. On LateOn
+  both backends returned `[5,12,1536]`. The [checkpoint](https://huggingface.co/lightonai/LateOn/tree/62911e105059585d244384c7d17826e35f669c17)
+  specifies three Dense stages with widths 1,536, 768 and 128. The first
+  two include residual weights. Use the full PyTorch stack for this
+  model. Both DocBERT implementations returned `[5,12,128]`.
+- On fully blocked expansion rows, [upstream adds](https://github.com/lightonai/pylate-rs/blob/7033ed6d95ff5a44db1716ac05e7b98645d08f3c/src/modernbert.rs#L219-L224)
+  a local mask with negative infinity to the global padding mask with
+  the finite F32 minimum. That distinguishes blocked keys from each
+  other. Both upstream backends failed the score and token gates at
+  widths 96 and 130. At width 96 two of five winners changed. Keep the
+  [checkpoint mask semantics](#what-went-wrong) for this case.
+
 ### Full-corpus test on SciFact
 
 Use [BEIR SciFact](https://huggingface.co/datasets/BeIR/scifact) with
@@ -126,6 +195,10 @@ The test excludes chunking, BF16 storage, pooling, PLAID and hybrid search.
 | [Corrected F32](benchmarks/cuda/scifact-corrected-f32.json)   |          0.999999987 |                           0.00000573 |    0.00001908 |               0 |    100% | 0.764225 |   0.963333 |
 | [Corrected BF16](benchmarks/cuda/scifact-corrected-bf16.json) |             0.847933 |                             0.056534 |      0.107264 |               3 |  98.57% | 0.764865 |   0.963333 |
 | [Corrected F16](benchmarks/cuda/scifact-corrected-f16.json)   |             0.967086 |                             0.006796 |      0.026940 |               2 |  99.83% | 0.765407 |   0.963333 |
+
+The [original pylate-rs CUDA F32](benchmarks/cuda/scifact-upstream-f32.json)
+passed the same test with a minimum cosine of 0.999999977, maximum score
+error of 1.72e-5, zero top-1 changes and 100% top-ten set overlap.
 
 The previous encoder uses `93ebc3ac47b1`. The corrected encoder includes
 `705199b60fd8`. All runs had Recall@10 of 0.881222. Only corrected F32
