@@ -238,3 +238,53 @@ The [preliminary Cargo run](index/scifact-sync-smoke.json.gz) used only
 two pairs. Its times were 21.424 / 21.520 / 21.520 s for dense and
 14.441 / 15.573 / 15.573 s for packed transfers. Keep this exploratory
 result separate from the installed package measurements.
+
+### Transfer volume
+
+The [shape study](../encoder/shapes.md) predicted how much data the CPU
+actually needed. The [transfer probe](transfer.rs) ran on the tensors
+from each real submission. For the dense layout it read each valid
+token vector and walked the upper triangle by row. For the packed
+layout it checked each offset and hashed the contiguous values. Both
+used BLAKE3 over lengths and unrounded F32 bits in the same order.
+This compared 1,602,186 token vectors and 173,612,677 similarities on
+SciFact, then 5,958,655 vectors and 577,219,085 similarities on SciDocs.
+
+The payload to the CPU includes a four-byte error flag per packed
+submission. Each chunk also sends two U32 values in the other
+direction. The scratch column is the largest plan plus packed output
+for a single submission. It excludes the allocator, original tensors,
+model weights and unrelated work.
+
+| Corpus  | Submissions | Dense bytes to CPU | Packed bytes to CPU | Reduction | Plan bytes to GPU | Max scratch |
+| ------- | ----------: | -----------------: | ------------------: | --------: | ----------------: | ----------: |
+| SciFact |          71 |      4,617,965,056 |       1,514,770,224 |     67.2% |            72,000 |   22.55 MiB |
+| SciDocs |         294 |     18,169,571,068 |       5,359,708,876 |     70.5% |           300,536 |   20.14 MiB |
+
+### Readback and validation
+
+Each trial starts after the encoder and full similarity matrix have
+finished. It ends when all required data is available on the CPU and
+checked for nonfinite values. The timer includes allocations and
+synchronization. It excludes verification hashes, Ward linkage and
+database writes. On the first submission, each method gets one warmup.
+Each subsequent comparison runs twice per submission in opposite orders.
+The first order alternates between submissions. Controls run the original
+dense path on both sides. Calls are per arm, times are **p50 / p99 / p100
+in ms** and ratios compare the two times in each pair.
+
+| Dataset                                   | Comparison      | Calls |                         A |                        B | Paired speedup |    Wins |
+| ----------------------------------------- | --------------- | ----: | ------------------------: | -----------------------: | -------------: | ------: |
+| [SciFact](index/scifact-transfer.json.gz) | Dense vs packed |   142 |  54.186 / 81.803 / 84.958 |  1.792 / 10.822 / 13.656 |        30.150× | 142/142 |
+| SciFact                                   | Dense control   |   142 | 54.407 / 97.926 / 117.600 | 53.966 / 93.216 / 94.077 |         1.004× |  79/142 |
+| [SciDocs](index/scidocs-transfer.json.gz) | Dense vs packed |   588 | 51.403 / 75.938 / 105.190 |    1.464 / 2.420 / 2.941 |        34.894× | 588/588 |
+| SciDocs                                   | Dense control   |   588 |  51.752 / 76.970 / 89.911 | 51.509 / 71.846 / 99.980 |         1.003× | 322/588 |
+
+**These ratios apply only to readback and validation.** The
+[original transfer](../../../../crates/docbert-core/src/embedding.rs)
+calls `Tensor::to_vec1` on two dense tensors and scans both on the CPU.
+In Candle 0.11.1, `candle-core/src/tensor.rs` first requests CPU storage,
+then copies the selected slice into another vector. The packed path
+checks every element on the GPU, reads back one smaller buffer directly
+and checks its final flag on the CPU. Several types of work disappear
+together. PCIe bandwidth alone cannot explain the elapsed times.
