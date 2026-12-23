@@ -47,6 +47,9 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all
+      - name: Check benchmark calculations and output comparisons
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p 'test_bench_*.py'
 
   build:
     name: Build (${{ matrix.os }})
