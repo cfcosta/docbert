@@ -196,8 +196,10 @@ for repeated single-query GTE embeddings in BF16. Keep the existing
 48-row shape, update the input IDs, mask and key length in device
 buffers, and return an independent result. The [query prototype](benchmarks/cuda/encoder/README.md)
 records warm p50, p99 and p100, first-call costs, controls and exact
-output checks. Capture adds work up front. Verify fallback, memory
-use, model reloads and full MCP latency before enabling it.
+output checks. Replay improved p50 in 46/48 process pairs. The slowest
+SciFact call took longer on both attempts. Test this behind an opt-in
+switch first. Verify fallback, memory use, model reloads and full MCP
+latency before enabling it by default.
 
 For [document embedding](benchmarks/cuda/encoder/documents.md), keep
 the current projection shape. Shrinking the projection changed 99,493
