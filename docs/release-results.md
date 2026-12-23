@@ -19,8 +19,8 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
 > servers returned identical responses. In a four-pair repeat with
 > CPU and GPU load checks, the median paired speedups were
 > **16.80× for semantic search** and **13.48× for hybrid**.
-> Larger indexes and CPU search
-> keep the shortlist. CUDA scores all chunks automatically when
+> Larger indexes and CPU search keep the shortlist.
+> CUDA scores all chunks automatically when
 > the decoded index fits the 512 MiB cache budget.
 
 ![SciFact warm median latency and Recall@10 before and after the update, split by semantic and hybrid search](benchmarks/release/scifact.svg)
@@ -162,24 +162,35 @@ the complete MCP request, including the encoder, PLAID, metadata,
 document reads and reply. Both builds used the shortlist. This
 comparison excludes the new exhaustive GPU cache.
 
+![SciFact speedups and warm p50 latency for identical responses in both sessions](benchmarks/release/matched.svg)
+
 **Repeat with load checks.** After observing substantial timing
 variation, I ran four new pairs with the same inputs. I checked
 [CPU and GPU activity](benchmarks/release/README.md#background-load)
 before starting and sampled both throughout. The range spans the
 smallest and largest ratios across these four pairs.
 
-| Corpus                                                             | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Observed range | Wins |
-| ------------------------------------------------------------------ | -------- | -----------: | -----------: | -------------: | -------------: | ---: |
-| [SciFact](benchmarks/release/scifact-bf16-original-repeat.json.gz) | Semantic | 63.33 → 3.77 | 74.11 → 6.49 |         16.80× |   16.19–17.10× |  4/4 |
-| SciFact                                                            | Hybrid   | 77.07 → 5.72 | 93.60 → 8.61 |         13.48× |   13.06–13.56× |  4/4 |
+| Corpus                                                             | Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
+| ------------------------------------------------------------------ | -------- | ------------: | -------------: | -------------: | -------------: | ---: |
+| [SciFact](benchmarks/release/scifact-bf16-original-repeat.json.gz) | Semantic |  63.33 → 3.77 |   74.11 → 6.49 |         16.80× |   16.19–17.10× |  4/4 |
+| SciFact                                                            | Hybrid   |  77.07 → 5.72 |   93.60 → 8.61 |         13.48× |   13.06–13.56× |  4/4 |
+| [SciDocs](benchmarks/release/scidocs-bf16-original-repeat.json.gz) | Semantic | 276.51 → 5.56 |  418.87 → 7.79 |         49.78× |   49.40–65.85× |  4/4 |
+| SciDocs                                                            | Hybrid   | 283.24 → 7.45 | 309.65 → 10.23 |         38.26× |   37.58–67.12× |  4/4 |
 
 The SciFact median first semantic request was 792 → 715 ms.
 Across 19 samples, the one-minute CPU load average ranged from
 2.98 to 10.27 on the 32-thread host.
 
+The SciDocs median first semantic request was 1,090 → 827 ms.
+CPU load rose during this longer run. Across 265 samples the median
+one-minute load was 4.94 and the maximum was 89.28. The candidate's
+four semantic p50s ranged from 5.52 to 5.61 ms and hybrid from
+7.38 to 7.51 ms. The old hybrid p50 reached 504.29 ms in one process.
+**Avoid quoting the SciDocs ratios without the load caveat.**
+
 **First session.** These measurements used the same binaries and
-files. I kept the sessions separate because the first one included
-substantial CPU contention.
+files. The CPU and GPU workloads differed between sessions, so each
+has its own summary.
 
 | Corpus                                                            | Tool     |    Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
 | ----------------------------------------------------------------- | -------- | -------------: | -------------: | -------------: | -------------: | ---: |
