@@ -475,17 +475,18 @@ assert the expected dispatch count to catch an accidental fallback. The
 source locations below are relative to the Cargo registry sources in the
 lockfile.
 
-| Kernel              | Original computation                                                                                 | What the comparison covers                                                                                                                                                                                                                                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `geglu.cu`          | `candle-kernels-0.11.1/src/unary.cu` GELU and `cuda_utils.cuh` BF16 `normcdfg`, followed by multiply | Round the normal CDF, GELU product and gate product separately. Keep signed zero. Scalar and paired loads cover all 65,280 finite BF16 patterns in shifted sweeps, special values, tails, odd offsets, strides, fallbacks and 4,133 × 1,152 model outputs. Reject a missing or unequal half before chunking.         |
-| `rope_pair.cu`      | `candle-nn-0.11.1/src/rotary_emb.rs` and `candle-kernels-0.11.1/src/reduce.cu` at `rope_thd`         | Rotate the two halves of each head. Round each BF16 product, then the subtraction or addition. Test Q and K separately, multiple batches, gathered tables, nonzero offsets, special values and the unaligned or unsupported fallback. Positions and angles are computed in F32 before casting sine and cosine.       |
-| `residual_norm.cu`  | Candle BF16 addition then `candle-nn` LayerNorm with a zero bias and `reduce.cu` at `layernorm`      | Round the residual before reduction. Match F32 sums, squared sums, XOR shuffle order, epsilon, reciprocal square root and final multiply-add. Compare both outputs. Exercise widths 1–1,024 including 31, 32, 33, 768 and 1,023, offsets, cancellation, constant rows, three epsilons, extreme values and fallbacks. |
-| `cutlass_geglu.cu`  | Full fused Wi projection with Candle/cuBLAS, then the checked GeGLU                                  | Alias the two Wi weight halves, accumulate in F32, round **each** projection to BF16 before gating. Check alignment, device, dtype, dimensions, bias, rank, reduced precision and toolkit fallback. Raw differential tests bypass dispatch explicitly.                                                               |
-| `scaled_softmax.cu` | Candle F32 affine with zero bias, broadcast addition, then `softmax_last_dim` in `reduce.cu`         | Match every output bit at all 512 supported key widths. Check fully masked rows, separate scaling and addition, the exact reduction tree and the reciprocal.                                                                                                                                                         |
-| `assign.cu`         | Candle F32 GEMM, affine scale, center norm addition and first-minimum L2 assignment                  | Preserve the separate scale and add. Select the lowest column on an exact tie, including when tied columns are in different lanes. See the PLAID section below.                                                                                                                                                      |
-| `pack.cu`           | Scalar codec and previous Candle bucket count and packing                                            | 1, 2, 4 and 8 bits. Test exact boundaries, adjacent floats, duplicate cutoffs, last-byte padding, signed zero, subnormals and candidate offsets. Check IDs and every byte.                                                                                                                                           |
-| `decode.cu`         | Previous Candle U32 LUT gather, F32 centroid addition and L2 normalization                           | Compare every byte value including 255, all bit widths, 1 to 1,536 dimensions, odd views, repeated and reordered documents and invalid IDs.                                                                                                                                                                          |
-| `maxsim.cu`         | `reduce_on_host` over the same unpadded F32 GEMM                                                     | Check ordered maxima and F32 sum at 14 widths from 1 to 511 query tokens, empty and malformed segments, cancellation, overflow, offsets and nonwinning non-finite values.                                                                                                                                            |
+| Kernel                                      | Original computation                                                                                 | What the comparison covers                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `geglu.cu`                                  | `candle-kernels-0.11.1/src/unary.cu` GELU and `cuda_utils.cuh` BF16 `normcdfg`, followed by multiply | Round the normal CDF, GELU product and gate product separately. Keep signed zero. Scalar and paired loads cover all 65,280 finite BF16 patterns in shifted sweeps, special values, tails, odd offsets, strides, fallbacks and 4,133 × 1,152 model outputs. Reject a missing or unequal half before chunking.         |
+| `rope_pair.cu`                              | `candle-nn-0.11.1/src/rotary_emb.rs` and `candle-kernels-0.11.1/src/reduce.cu` at `rope_thd`         | Rotate the two halves of each head. Round each BF16 product, then the subtraction or addition. Test Q and K separately, multiple batches, gathered tables, nonzero offsets, special values and the unaligned or unsupported fallback. Positions and angles are computed in F32 before casting sine and cosine.       |
+| `residual_norm.cu`                          | Candle BF16 addition then `candle-nn` LayerNorm with a zero bias and `reduce.cu` at `layernorm`      | Round the residual before reduction. Match F32 sums, squared sums, XOR shuffle order, epsilon, reciprocal square root and final multiply-add. Compare both outputs. Exercise widths 1–1,024 including 31, 32, 33, 768 and 1,023, offsets, cancellation, constant rows, three epsilons, extreme values and fallbacks. |
+| `cutlass_geglu.cu`                          | Full fused Wi projection with Candle/cuBLAS, then the checked GeGLU                                  | Alias the two Wi weight halves, accumulate in F32, round **each** projection to BF16 before gating. Check alignment, device, dtype, dimensions, bias, rank, reduced precision and toolkit fallback. Raw differential tests bypass dispatch explicitly.                                                               |
+| `scaled_softmax.cu`                         | Candle F32 affine with zero bias, broadcast addition, then `softmax_last_dim` in `reduce.cu`         | Match every output bit at all 512 supported key widths. Check fully masked rows, separate scaling and addition, the exact reduction tree and the reciprocal.                                                                                                                                                         |
+| `assign.cu`                                 | Candle F32 GEMM, affine scale, center norm addition and first-minimum L2 assignment                  | Preserve the separate scale and add. Select the lowest column on an exact tie, including when tied columns are in different lanes. See the PLAID section below.                                                                                                                                                      |
+| `codec/pack.cu`                             | Scalar codec and previous Candle bucket count and packing                                            | 1, 2, 4 and 8 bits. Test exact boundaries, adjacent floats, duplicate cutoffs, last-byte padding, signed zero, subnormals and candidate offsets. Check IDs and every byte.                                                                                                                                           |
+| `decode.cu`                                 | Previous Candle U32 LUT gather, F32 centroid addition and L2 normalization                           | Compare every byte value including 255, all bit widths, 1 to 1,536 dimensions, odd views, repeated and reordered documents and invalid IDs.                                                                                                                                                                          |
+| `maxsim.cu`                                 | `reduce_on_host` over the same unpadded F32 GEMM                                                     | Check ordered maxima and F32 sum at 14 widths from 1 to 511 query tokens, empty and malformed segments, cancellation, overflow, offsets and nonwinning non-finite values.                                                                                                                                            |
+| [`embedding/pack.cu`](#transfer-to-the-cpu) | Candle dense F32 readback and CPU validation of both tensors                                         | Check all elements for nonfinites, copy only valid vectors and the strict upper triangle. Compare exact Ward inputs from an independent dense walk and the final stores.                                                                                                                                             |
 
 Five of the six local dual-GEMM headers match NVIDIA's
 [example 45 at the pinned revision](https://github.com/NVIDIA/cutlass/tree/7d49e6c7e2f8896c47f586706e67e1fb215529dc/examples/45_dual_gemm).
@@ -529,8 +530,10 @@ done
 
 The [diagnostic patch](benchmarks/cuda/unfused.patch) targets
 `b4d6c3e84a72`. Apply it in a disposable tree. It disables all nine
-DocBERT CUDA translation units in the installed executable, including
-both the centroid and document reductions in `maxsim.cu`. The release
+DocBERT CUDA translation units in that executable, including both the
+centroid and document reductions in `maxsim.cu`. This test predates
+`embedding/pack.cu`, the tenth file. The [subsequent comparison](#transfer-to-the-cpu)
+uses these archived digests as an additional reference. The release
 and reference use the same precision, corrected attention windows,
 FlashAttention eligibility, pooling, storage format and search policy.
 
@@ -716,6 +719,31 @@ cargo test --locked --release -p docbert-pylate --features cuda --lib \
 cargo test --locked --release -p docbert-pylate --features cuda --lib \
   measure_dual_geglu_document_batches -- --ignored --test-threads=1 --nocapture
 ```
+
+### Recheck on the build with query replay and packed transfers
+
+The [release checks](benchmarks/cuda/embedding/checks/validation.json)
+include another comparison at all 14,337 eligible row counts on
+cuBLASLt 130403. I also repeated the
+[alternating test](../crates/docbert-pylate/src/cutlass_geglu.rs)
+after a competing workload stopped. This uses 64 synthetic documents,
+a maximum length of 180 and three warmups per side. Each timed call
+encodes all 64 documents. A and B select Candle and the guarded dual
+projection in the same binary. The dispatch counters and every output
+bit had to agree with the expected path and reference. All 160 pairs
+passed. The [raw observations](benchmarks/cuda/embedding/checks/dual.json)
+give 40 calls per arm and row, so p99 selects the same observation as
+p100. Times are **p50 / p99 / p100 in ms**.
+
+| Batch | Run |                   Candle |          Dual projection | Paired speedup |  Wins |
+| ----: | --: | -----------------------: | -----------------------: | -------------: | ----: |
+|    16 |   1 | 53.812 / 56.635 / 56.635 | 52.417 / 54.503 / 54.503 |         1.024× | 37/40 |
+|    64 |   1 | 49.133 / 57.267 / 57.267 | 46.807 / 60.266 / 60.266 |         1.035× | 36/40 |
+|    16 |   2 | 58.323 / 82.044 / 82.044 | 56.747 / 79.530 / 79.530 |         1.021× | 30/40 |
+|    64 |   2 | 50.652 / 55.209 / 55.209 | 49.244 / 54.612 / 54.612 |         1.029× | 26/40 |
+
+This is a regression check on an existing feature. Both sides of the
+new indexing comparisons use the same projection policy.
 
 ## PLAID and original implementations
 
@@ -1057,7 +1085,21 @@ successful responses matched the corresponding eager, streamed
 reference. The two calls while the index was absent failed as expected.
 There were 2,392 graph launches and eight full-width bypasses. The
 outstanding requests exercise worker handoff and shared model access.
-They do not measure parallel encoder throughput.
+They do not measure parallel encoder throughput. Repeating the check
+with the [installed CUDA package](benchmarks/cuda/embedding/checks/reload-installed.json)
+produced the same counts, hashes and errors.
+
+I also exported the stored-index scores with query replay requested.
+The independent CPU scorer above checked all 40,267,000 BF16 scores.
+For both [SciFact](benchmarks/cuda/embedding/checks/scifact-scores.json)
+and [SciDocs](benchmarks/cuda/embedding/checks/scidocs-scores.json),
+absolute error at p50 / p99 / p100 was 0 / 0.000003815 / 0.000019074.
+All 1,300 exhaustive top tens matched in order. The shortlist preserves
+its own rankings. On the 24,000 SciFact and 80,000 SciDocs scores shared
+with exhaustive CUDA, absolute errors at p50 / p99 / p100 were
+0 / 0.000001907 / 0.000007629 and 0 / 0 / 0.000007629 respectively.
+Ranking agreement here covers scoring with the same query vectors.
+It does not establish equivalence across model precisions.
 
 ### Transfer to the CPU
 
