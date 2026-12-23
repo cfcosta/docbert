@@ -172,6 +172,24 @@ Automatic warm p50 was 5.60 ms semantic and 7.40 ms hybrid. One
 [streamed exhaustive run](benchmarks/release/scidocs-bf16-exhaustive.json.gz)
 took 48.93 and 49.81 ms. These modes give different answers.
 
+### Measured GPU memory
+
+[Separate memory replays](benchmarks/release/checks/memory.json)
+sampled the server PID via `nvidia-smi` after five semantic warmups and
+after both complete query sets. Each row is one process. The cache
+column counts only the GPU row and offset buffers. The other two
+columns include the rest of the server's GPU allocation at those
+instants. These are snapshots. Peaks may be higher and the allocator
+can reuse storage between operations.
+
+| Index        | Mode              | Cache MiB | Process after warmup MiB | Process after replay MiB |
+| ------------ | ----------------- | --------: | -----------------------: | -----------------------: |
+| SciFact BF16 | Auto, all chunks  |    396.66 |                    1,052 |                    1,052 |
+| SciFact BF16 | Stream all chunks |         0 |                      668 |                      700 |
+| SciFact BF16 | Shortlist         |         0 |                      700 |                      732 |
+| SciFact F32  | Auto, all chunks  |    396.66 |                    1,334 |                    1,334 |
+| SciDocs BF16 | Auto, shortlist   |         0 |                      700 |                      732 |
+
 ## Fresh indexing
 
 On the same SciFact files, [six paired fresh syncs](benchmarks/release/checks/sync.json)

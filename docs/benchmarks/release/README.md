@@ -180,6 +180,23 @@ on a shared desktop, with no concurrency or sustained throughput claim.
 An `--memory` pass invokes `nvidia-smi` outside the timed calls. Run
 it without `--pairs` and keep it separate from performance results.
 
+### Memory measurements
+
+The [memory report](checks/memory.json) retains the allocation samples
+and response digests. Require the same digests as the regular replays.
+For these checks each `nvidia-smi` query must return a single positive
+allocation for the server PID. Read the retained index byte count
+from the server log. No memory measurements enter the timing pairs.
+
+```bash
+for mode in auto stream shortlist; do
+  "${bench[@]}" replay "$bin" "${b[@]}" --samples --memory --mode "$mode" \
+    > "$work/memory-scifact-bf16-$mode.json"
+done
+"${bench[@]}" replay "$bin" "${f[@]}" --samples --memory > "$work/memory-scifact-f32-auto.json"
+"${bench[@]}" replay "$bin" "${g[@]}" --samples --memory > "$work/memory-scidocs-bf16-auto.json"
+```
+
 ## Check the rankings and the stored scores
 
 Recall@10 averages the fraction of each query's positive judgments in
