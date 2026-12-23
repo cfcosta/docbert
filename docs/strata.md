@@ -617,3 +617,48 @@ On SciDocs the semantic shortlist obtained Recall@10 of 0.065083 and
 nDCG@10 of 0.071273. Hybrid obtained 0.108967 and 0.105494 respectively.
 The speedup preserved these rankings. Corpus choice and the retrieval
 policy matter when interpreting the much higher SciFact values.
+
+## Fresh indexing on local storage
+
+The GPU benchmark for indexing in memory omits durable writes. Timing a
+real `docbert sync` revealed a separate cost. Each document used to
+commit its own LMDB manifest and reverse owners. At `ee70947b45e8` the
+indexer commits all manifests and ownership updates from a loaded batch
+in one transaction, after successful embedding. This keeps the same
+durability settings. It does not make the whole sync atomic. Tests cover
+repeated and shared chunks, replacement, and rollback after a later
+manifest fails.
+
+Use `a3f200d96f72` as A and `ee70947b45e8` as B. Each process starts
+with an empty data directory on local NVMe storage. Register the exact
+same source directory on both sides so paths and mtimes agree. Time the
+sync command including process start, model load, chunking, embedding,
+lexical and semantic indexing and persistence. Exclude collection
+registration and verification. Use BF16, the GTE snapshot and six Rayon
+threads as for the MCP comparison. The [runner](../scripts/bench-sync.py)
+uses Python 3.13 and `lmdb==3.0.0`.
+
+```bash
+# root/scifact contains the Markdown files created by bench-mcp.py prepare.
+mkdir -p "$work/nvme-tmp"
+TMPDIR="$work/nvme-tmp" python scripts/bench-sync.py "$old" "$bin" \
+  "$snapshot" "$archive" "$root/scifact" --pairs 4
+```
+
+| Session                                                     | A median (s) | B median (s) | Paired A/B | Wins |
+| ----------------------------------------------------------- | -----------: | -----------: | ---------: | ---: |
+| [During other builds](benchmarks/cuda/sync-io.json)         |        88.07 |        32.57 |     3.068× |  4/4 |
+| [Repeat with less disk activity](benchmarks/cuda/sync.json) |        43.72 |        18.38 |     2.392× |  4/4 |
+
+One baseline process in the first session took 220.78 s. Keep that
+session visible but use the second run when describing typical latency
+on this machine. These are independent medians and the median of paired
+ratios. Write latency depends on storage and other activity.
+
+All sixteen syncs matched on the full `plaid.idx` file and serialized
+key/value records for every named LMDB table, including 5,183 documents,
+5,183 manifests, 9,000 chunk ownership records and 9,000 embeddings.
+The checker hashes record lengths and contents in key order, ignoring
+physical page layout and transaction IDs. Tantivy segment bytes are
+outside this comparison. The MCP measurements check lexical results
+through hybrid search.

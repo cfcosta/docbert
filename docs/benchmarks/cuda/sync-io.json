@@ -1,0 +1,73 @@
+{
+  "dataset": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "dtype": "bf16",
+  "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+  "commands": {
+    "a": "b32fe95fdbc601d1bb6f3bdf0cee63e2d8b66cc6a3358c407cbd0de785575643",
+    "b": "f78e2c3e4a5dc5fcdc31628b46e9b82d1b1ed72292564815a8027dac38c32845"
+  },
+  "lmdb_version": "3.0.0",
+  "pairs": [
+    {
+      "a": 58.33251025195932,
+      "b": 28.871091788983904
+    },
+    {
+      "b": 20.60375445400132,
+      "a": 65.73566221701913
+    },
+    {
+      "a": 220.77644749602769,
+      "b": 36.273980405996554
+    },
+    {
+      "b": 37.48060357599752,
+      "a": 110.39949470601277
+    }
+  ],
+  "outputs": {
+    "config": {
+      "chunk_owners": {
+        "count": 9000,
+        "sha256": "d8a4dd195bd6418d94d68fa11d79e13d85793dd04a04b2ac097bb38649af9290"
+      },
+      "collection_merkle_snapshots": {
+        "count": 1,
+        "sha256": "e4c5959a0e7a7c2febfced66a5ab33ad3aadc18d501285ef9f39e3009c6186c4"
+      },
+      "collections": {
+        "count": 1,
+        "sha256": "d368784e4f6fe845b46a7672f18ca68848ce25e3b2eb6c4cf6e59a4be20027fb"
+      },
+      "contexts": {
+        "count": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "doc_chunks": {
+        "count": 5183,
+        "sha256": "087341b04a8b53d4950d86dec681b41c0e92a6969a77e260c4b788ef569b0de4"
+      },
+      "document_metadata": {
+        "count": 5183,
+        "sha256": "3f2616f65d1654afec95c7b540d993de0d63969e8bb2f7b319dbcb33fb62573b"
+      },
+      "settings": {
+        "count": 1,
+        "sha256": "f683b32cf6b400c2eae9f0a72d69c28eba2ebe4af507b8d692f515c7e716f836"
+      }
+    },
+    "embedding": {
+      "embeddings": {
+        "count": 9000,
+        "sha256": "c8b9c8ac5a1516a560f37dfbe2027130387a236c24e739ef2394e03aaac07c8e"
+      }
+    },
+    "index": "67516172c680b19d761d619369ce9221c28ffcc850432d295ca70615ce31f497"
+  },
+  "summary": {
+    "a_seconds": 88.06757846151595,
+    "b_seconds": 32.57253609749023,
+    "median_speedup": 3.067990069898916,
+    "wins": 4
+  }
+}
