@@ -1,0 +1,75 @@
+graph-memcheck
+========= COMPUTE-SANITIZER
+
+running 4 tests
+test query_graph::tests::packs_only_nonempty_right_padded_prefixes ... ok
+test query_graph::tests::replay_failure_recovers_on_the_same_input ... docbert: CUDA query graph disabled after failure: Operation Error: CUDA query worker stopped
+ok
+test query_graph::tests::replay_refreshes_inputs_and_never_overwrites_results ... ok
+test query_graph::tests::unsupported_settings_stay_eager ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 54 filtered out; finished in 11.84s
+
+========= ERROR SUMMARY: 0 errors
+
+graph-initcheck
+========= COMPUTE-SANITIZER
+
+running 4 tests
+test query_graph::tests::packs_only_nonempty_right_padded_prefixes ... ok
+test query_graph::tests::replay_failure_recovers_on_the_same_input ... docbert: CUDA query graph disabled after failure: Operation Error: CUDA query worker stopped
+ok
+test query_graph::tests::replay_refreshes_inputs_and_never_overwrites_results ... ok
+test query_graph::tests::unsupported_settings_stay_eager ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 54 filtered out; finished in 10.95s
+
+========= ERROR SUMMARY: 0 errors
+
+pack-memcheck
+========= COMPUTE-SANITIZER
+
+running 3 tests
+test embedding::cuda::tests::compact_transfer_matches_dense_bits_and_ward_order ... ok
+test embedding::cuda::tests::invalid_lengths_fail_and_noncontiguous_inputs_fall_back ... ok
+test embedding::cuda::tests::rejects_nonfinite_values_even_in_discarded_regions ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.18s
+
+========= ERROR SUMMARY: 0 errors
+
+pack-initcheck
+========= COMPUTE-SANITIZER
+
+running 3 tests
+test embedding::cuda::tests::compact_transfer_matches_dense_bits_and_ward_order ... ok
+test embedding::cuda::tests::invalid_lengths_fail_and_noncontiguous_inputs_fall_back ... ok
+test embedding::cuda::tests::rejects_nonfinite_values_even_in_discarded_regions ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.21s
+
+========= ERROR SUMMARY: 0 errors
+
+pack-racecheck
+========= COMPUTE-SANITIZER
+
+running 3 tests
+test embedding::cuda::tests::compact_transfer_matches_dense_bits_and_ward_order ... ok
+test embedding::cuda::tests::invalid_lengths_fail_and_noncontiguous_inputs_fall_back ... ok
+test embedding::cuda::tests::rejects_nonfinite_values_even_in_discarded_regions ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.97s
+
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+
+pack-synccheck
+========= COMPUTE-SANITIZER
+
+running 3 tests
+test embedding::cuda::tests::compact_transfer_matches_dense_bits_and_ward_order ... ok
+test embedding::cuda::tests::invalid_lengths_fail_and_noncontiguous_inputs_fall_back ... ok
+test embedding::cuda::tests::rejects_nonfinite_values_even_in_discarded_regions ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.18s
+
+========= ERROR SUMMARY: 0 errors

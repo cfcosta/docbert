@@ -997,6 +997,75 @@ compares every ID and F32 score bit in order. The [unchanged executable](benchma
 at ten hits gave 0.998× for total time. See [measured ports](strata.md)
 for changes evaluated against these baselines.
 
+## Query replay and the transfer to Ward pooling
+
+Two changes follow the original audit. The numerical reference for
+both is the corrected CUDA pipeline with the same model, dtype and
+matrix shapes. Agreement here does not erase the BF16 differences
+from upstream F32 measured above.
+
+### Query replay
+
+The [query worker](../crates/docbert-pylate/src/query_graph.rs) records
+a padded singleton BF16 forward pass on one thread. Its matching
+[attention path](../crates/docbert-pylate/src/modernbert.rs) requires
+the local window to cover the full 48 positions. Keys start at zero in
+a singleton batch. Only the end of that prefix changes. A fixed upper
+bound of 48 and an updated device offset let FlashAttention ignore the
+right padding. Keeping the padding as valid keys would change attention.
+Full-length queries keep the original unmasked path.
+
+The release example retains the results from an entire pass before it
+reads them. Compare lengths and every F32 bit on two consecutive passes
+and against the eager encoder. Across 1,300 distinct judged inputs,
+3,065,216 components matched. This catches stale IDs, stale key counts
+and output buffers overwritten by the next replay.
+
+The tests change text at the same length, vary lengths up to truncation,
+use Unicode, issue requests from different threads and read retained
+outputs after dropping the model. They also force capture failure and
+worker disconnection. The latter must retry the same query eagerly and
+leave replay disabled. The capture check requires at least 256 MiB
+free before recording. Actual memory use depends on the driver and
+allocator.
+
+The [live MCP check](benchmarks/cuda/embedding/checks/reload.json) kept
+eight requests in flight. It used two indexes of the same byte length
+with different rankings, removed the index and restored it. All 2,400
+successful responses matched the corresponding eager, streamed
+reference. The two calls while the index was absent failed as expected.
+There were 2,392 graph launches and eight full-width bypasses. The
+outstanding requests exercise worker handoff and shared model access.
+They do not measure parallel encoder throughput.
+
+### Transfer to the CPU
+
+The [kernel](../crates/docbert-core/src/embedding/pack.cu) reads every
+element of the original F32 tensors. The [host](../crates/docbert-core/src/embedding/cuda.rs)
+checks shape, layout, offset ranges and lengths. For valid length
+`n` and `0 ≤ i < j < n`, the dot product goes to position
+`i × (2n − i − 1) / 2 + (j − i − 1)` after the valid token vectors.
+This is the same order as the nested loops that supplied Ward.
+The CUDA code copies bits. The CPU still performs the distance
+subtraction and clamp in F32 before converting to F64 for linkage.
+
+The tests compare the transfer and pooled result against a separate
+row walk using asymmetric matrices, nonzero storage offsets, zero
+lengths, signed zero, subnormals and shapes up to 513 by 257. Special
+values outside the view must be ignored. Inside it, all 108 injections
+of NaN, positive infinity or negative infinity were rejected, including
+in padding, on the diagonal and below it. Invalid lengths are errors.
+Non-contiguous input takes the dense path. If allocation of either
+temporary buffer reports insufficient CUDA memory, the implementation
+also falls back to the dense transfer.
+
+[Compute Sanitizer 13.2](benchmarks/cuda/embedding/checks/sanitizer.txt)
+reported no memory or initialization errors in the four query tests or
+the three transfer tests. The transfer tests also passed racecheck
+and synccheck with no reported hazards. The worker failure diagnostic
+in the log comes from the deliberate disconnection test. These checks
+cover the fixtures above on one GPU.
+
 ## Timing and exact comparisons
 
 Save the release example binaries at each revision outside the target
