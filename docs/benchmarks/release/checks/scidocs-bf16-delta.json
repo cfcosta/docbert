@@ -1,0 +1,16 @@
+{
+  "semantic_search": {
+    "recall10_delta": 0.13005,
+    "recall10_bootstrap95": [0.11763333333333334, 0.14298333333333335],
+    "improved": 437,
+    "unchanged": 521,
+    "worse": 42
+  },
+  "search": {
+    "recall10_delta": 0.07604999999999999,
+    "recall10_bootstrap95": [0.06613333333333334, 0.08655],
+    "improved": 301,
+    "unchanged": 654,
+    "worse": 45
+  }
+}
