@@ -58,6 +58,9 @@ rankings and timings.
   larger corpus. This checks that automatic selection takes that path.
 - `same-index` uses two packages with the corrected scoring policy on
   one index. Both builds must reproduce all responses.
+- `original-index` keeps the historical BF16 data. A is the legacy
+  package. B forces the shortlist on the same files. Both builds must
+  return identical results, including all scores and metadata.
 - `shortlist` and `exhaustive` are single runs for the alternate
   policy. They supply the counterfactual rankings for each query.
 
@@ -159,12 +162,27 @@ g=("${l[@]}" "$work/large" --default-model --dataset scidocs)
   > "$work/old-large.json"
 "${bench[@]}" release "$bin" "${g[@]}" --samples --pairs 4 --baseline "$old" \
   --baseline-directory "$work/old-large" > "$work/scidocs-bf16-history.json"
+"${bench[@]}" replay "$bin" "${s[@]}" "$work/old" --default-model --samples \
+  --pairs 8 --baseline "$old" --baseline-mode original --mode shortlist \
+  > "$work/scifact-bf16-original-index.json"
+"${bench[@]}" replay "$bin" "${l[@]}" "$work/old-large" --default-model --dataset scidocs \
+  --samples --pairs 4 --baseline "$old" --baseline-mode original --mode shortlist \
+  > "$work/scidocs-bf16-original-index.json"
 ```
 
 For publication, use `gzip -9nc` on each completed replay or history
 file. Keep the preparation manifests in the fixture directories.
 The benchmark embeds the manifests in the reports. Use the offline
 checks above on the new reports. Retain any failed controls separately.
+
+For the [training control](../../cuda-audit.md#isolate-training-from-search),
+compare each historical arm A digest and ranking to the candidate
+running on that same index. The first check used single candidate
+replays on `old` in shortlist mode and `old-large` in automatic mode,
+pacing the client by 50 ms between requests. Only the answers count
+in that check. The paired commands above use the unpaced harness.
+Compare the rankings with those on the fresh candidate shortlist
+to count changes caused by indexing.
 
 Each process initializes an MCP session, calls `status`, then calls
 `semantic_search` followed by hybrid `search`. The client sends one

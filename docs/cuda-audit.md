@@ -783,6 +783,31 @@ Replace `cmp old.txt fixed.txt` with a comparison of each trace
 against its respective file above. The traces diverge after the
 first training disagreement.
 
+### Isolate training from search
+
+I kept both original BF16 indexes and ran the new server against them.
+It used the shortlist on each. For all **2,600** semantic and hybrid
+calls, the complete responses matched the historical executable,
+including order, scores, snippets and structured fields. The
+[shortlist check](benchmarks/release/checks/shortlist.json) records the
+hashes and the counts of unchanged database records.
+
+I then changed just the index used by the candidate, keeping the
+shortlist. The table counts queries whose answers changed. A different
+first hit or set also counts as a different ordered top ten.
+
+| Corpus  | Tool     | Queries | First hit | Top-ten set | Top-ten order | Recall higher / same / lower |
+| ------- | -------- | ------: | --------: | ----------: | ------------: | ---------------------------: |
+| SciFact | Semantic |     300 |         0 |           2 |            14 |                  0 / 300 / 0 |
+| SciFact | Hybrid   |     300 |         0 |           7 |            19 |                  0 / 300 / 0 |
+| SciDocs | Semantic |   1,000 |        37 |         253 |           613 |                  4 / 995 / 1 |
+| SciDocs | Hybrid   |   1,000 |        13 |         152 |           424 |                  2 / 994 / 4 |
+
+On these fixtures this isolates the numerical effect of training
+from the [change in candidate coverage](release-results.md#what-the-shortlist-misses).
+Keeping the original index is a diagnostic control. See the
+[upgrade instructions](release-results.md#upgrade) for existing stores.
+
 ### Failure handling at the index boundary
 
 Changes `5a2ef145d621` and `8708d7478528` reject mismatched lengths and

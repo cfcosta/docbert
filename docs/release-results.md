@@ -96,6 +96,9 @@ Semantic recall improved on four queries and fell on one. Hybrid
 improved on two and fell on four. The other queries had unchanged
 recall. The [index replay](cuda-audit.md#why-the-scidocs-index-changed)
 reproduced both files by changing how training resolves exact ties.
+On the original BF16 indexes the new server using the shortlist
+[matched all 2,600 responses](cuda-audit.md#isolate-training-from-search)
+from the old server across both corpora.
 
 The [first SciDocs run](benchmarks/release/scidocs-bf16-shared.json.gz)
 overlapped another GPU workload. Across those four pairs, the candidate's
