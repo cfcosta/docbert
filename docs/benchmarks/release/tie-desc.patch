@@ -1,0 +1,10 @@
+--- a/crates/docbert-core/src/search.rs
++++ b/crates/docbert-core/src/search.rs
+@@ -403,2 +403,3 @@
+             .unwrap_or(std::cmp::Ordering::Equal)
++            .then_with(|| b.doc_num_id.cmp(&a.doc_num_id))
+     });
+@@ -589,2 +590,3 @@
+             .unwrap_or(std::cmp::Ordering::Equal)
++            .then_with(|| b.doc_num_id.cmp(&a.doc_num_id))
+     });
