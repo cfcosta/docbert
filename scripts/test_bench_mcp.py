@@ -6,6 +6,7 @@ import struct
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,6 +16,11 @@ spec = importlib.util.spec_from_file_location(
 )
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
+spec = importlib.util.spec_from_file_location(
+    "check_mcp_results", Path(__file__).with_name("check-mcp-results.py")
+)
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
 
 
 class Fixtures(unittest.TestCase):
@@ -145,3 +151,67 @@ class Comparisons(unittest.TestCase):
                 self.assertEqual(row["elapsed_ns"], [(2 * i + j + 1) * 1000])
         with self.assertRaisesRegex(ValueError, "responses changed"):
             self.compare("aaab")
+
+    def test_recompute_release_and_equal_output_runs(self):
+        self.args.samples = True
+        corpus = {"p", "q", "r"}
+        judgments = {str(i): ["p", "q"] for i in range(20)}
+        answers = {key: ["r", "p"] for key in judgments}
+
+        def run(i):
+            ns = [i * t for t in range(20, 0, -1)]
+            return {
+                "search": {
+                    "digest": "same",
+                    "ranked": answers,
+                    "queries": 20,
+                    "hits": 40,
+                    **bench.evaluate(answers, judgments),
+                    "elapsed_ns": ns,
+                    "p50": i * 10.5 / 1e6,
+                    "p95": i * 20 / 1e6,
+                    "total_ms": i * 210 / 1e6,
+                    "first_ms": 9,
+                }
+            }
+
+        with (
+            patch.object(bench, "replay", side_effect=map(run, [3, 2, 4, 1])),
+            redirect_stderr(io.StringIO()),
+        ):
+            report = bench.paired(self.args, {}, {}, {})
+        check.verify(report, corpus, judgments)
+        for key in ("recall10", "ndcg10", "hits", "queries"):
+            changed = deepcopy(report)
+            changed["responses"]["search"][key] += 0.001
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                check.verify(changed, corpus, judgments)
+        for key in ("wins", "median_speedup", "a", "b"):
+            changed = deepcopy(report)
+            changed["summary"]["search"]["p50"][key] += 1
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check.verify(changed, corpus, judgments)
+        changed = deepcopy(report)
+        changed["pairs"][0]["b"]["search"]["elapsed_ns"].pop()
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            check.verify(changed, corpus, judgments)
+        for docs in (["p", "p"], ["r", "mutated"], ["p"], ["p", "r"]):
+            changed = deepcopy(report)
+            changed["responses"]["search"]["ranked"]["5"] = docs
+            with self.subTest(docs=docs), self.assertRaises(ValueError):
+                check.verify(changed, corpus, judgments)
+
+        self.args.action = "release"
+        with (
+            patch.object(bench, "replay", side_effect=map(run, [3, 2, 4, 1])),
+            redirect_stderr(io.StringIO()),
+        ):
+            report = bench.paired(self.args, {}, {}, {})
+        for key in ("dataset", "model_files", "dtype", "device", "docs"):
+            report[key] = "test"
+        report["prepared_by"] = report["commands"]["b"]
+        report["baseline"] = deepcopy(report)
+        check.verify(report, corpus, judgments)
+        report["summary"]["search"]["p50"]["median_speedup"] = 1
+        with self.assertRaisesRegex(ValueError, "different policies"):
+            check.verify(report, corpus, judgments)
