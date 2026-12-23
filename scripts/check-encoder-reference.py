@@ -178,18 +178,39 @@ def maxsim(outputs, lengths):
     return scores.masked_fill(pad[None, :, None, :], -torch.inf).amax(-1).sum(-1)
 
 
+def export(binary, args, batches):
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "output.safetensors"
+        subprocess.run(
+            [binary, args.snapshot, args.mode, path], input=batches, check=True
+        )
+        return load_file(path)
+
+
 def check(args):
     out = args.directory
     if read(out / "snapshot.json") != fingerprint(args.snapshot):
         raise ValueError("snapshot changed since oracle generation")
     batches = (out / "inputs.json").read_bytes()
     ref = load_file(out / "oracle.safetensors")
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "output.safetensors"
-        subprocess.run(
-            [args.binary, args.snapshot, args.mode, path], input=batches, check=True
-        )
-        actual = load_file(path)
+    if args.reference_binary:
+        original = export(args.reference_binary, args, batches)
+        for batch in json.loads(batches):
+            name = batch["name"]
+            if (
+                original[name].shape != ref[name].shape
+                or original[name].dtype != torch.float32
+            ):
+                raise ValueError(f"{name} incompatible reference output")
+            key = name + ".lengths"
+            if batch["query"]:
+                # Neither Rust API exposes query lengths. The independent
+                # tokenizer determines which rows must be exactly zero.
+                original[key] = ref[key]
+            elif not torch.equal(original[key], ref[key]):
+                raise ValueError(f"{name} wrong reference lengths or order")
+        ref = original
+    actual = export(args.binary, args, batches)
     results = {}
     for batch in json.loads(batches):
         name = batch["name"]
@@ -223,6 +244,8 @@ def check(args):
     else:
         lengths = ref["documents.lengths"]
         expected, got = maxsim(ref, lengths), maxsim(actual, lengths)
+    if args.reference_binary:
+        extra["comparison"] = "encoder binaries at fixed precision"
     max_delta = (expected - got).abs().max().item()
     changes = (expected.argmax(1) != got.argmax(1)).sum().item()
     print(
@@ -256,6 +279,11 @@ if __name__ == "__main__":
     compare = actions.add_parser("check")
     compare.add_argument("binary", type=Path)
     compare.add_argument("mode", choices=["cpu", "cuda-f32", "cuda-bf16", "cuda-f16"])
+    compare.add_argument(
+        "--reference-binary",
+        type=Path,
+        help="compare directly to a second exporter, retaining the independent shape and length checks",
+    )
     compare.add_argument("--min-cos", type=float, required=True)
     compare.add_argument("--max-score-delta", type=float, default=1e-4)
     options = parser.parse_args()

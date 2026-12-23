@@ -199,13 +199,18 @@ def compare(workload, batches, ref, actual, results):
             "mean_cos": sum(row["tokens"] * row["mean_cos"] for row in rows) / tokens,
             "max_abs": max(row["max_abs"] for row in rows),
         }
-    digest = hashlib.sha256()
-    for batch in batches:
-        name = batch["name"]
-        digest.update(ref[name + ".lengths"].numpy().tobytes())
-        digest.update(actual[name].numpy().tobytes())
+
+    def digest(outputs):
+        hasher = hashlib.sha256()
+        for batch in batches:
+            name = batch["name"]
+            hasher.update(ref[name + ".lengths"].numpy().tobytes())
+            hasher.update(outputs[name].numpy().tobytes())
+        return hasher.hexdigest()
+
     report = metrics(workload, expected, got)
-    report["embedding_sha256"] = digest.hexdigest()
+    report["reference_embedding_sha256"] = digest(ref)
+    report["embedding_sha256"] = digest(actual)
     return expected, got, summary, report
 
 
