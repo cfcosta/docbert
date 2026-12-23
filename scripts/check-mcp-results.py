@@ -87,6 +87,12 @@ def verify(report, corpus, judgments):
         for side, arm in (("a", baseline), ("b", report)):
             if arm["prepared_by"] != report["commands"][side]:
                 raise ValueError("index prepared by another executable")
+    elif report.get("modes", {}).get("a") == "original" and (
+        "pairs" not in report
+        or report["modes"]["b"] != "shortlist"
+        or report["prepared_by"] != report["commands"]["a"]
+    ):
+        raise ValueError("expected a paired shortlist replay on the original index")
     if "pairs" not in report:
         if historical or not responses:
             raise ValueError("incomplete run")

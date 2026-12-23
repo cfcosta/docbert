@@ -204,7 +204,8 @@ def replay(args, env, exe, mode, queries, judgments):
         DOCBERT_PLAID_CACHE_MIB="0" if mode == "stream" else "512",
     )
     # The original revision predates the policy and dispatch diagnostics.
-    # It may only be used as the historical arm of a release comparison.
+    # Only the baseline can use it. A same-index replay still checks
+    # every response against the candidate's forced shortlist.
     if mode in ("auto", "original"):
         del env["DOCBERT_PLAID_SEARCH"]
         del env["DOCBERT_PLAID_CACHE_MIB"]
@@ -511,7 +512,9 @@ def main():
         "--baseline", type=Path, help="binary for A (defaults to the same binary)"
     )
     parser.add_argument(
-        "--baseline-mode", choices=modes, help="mode for A (defaults to the same mode)"
+        "--baseline-mode",
+        choices=(*modes, "original"),
+        help="mode for A. Use original with --mode shortlist on the pre-audit index",
     )
     parser.add_argument(
         "--baseline-directory",
@@ -525,6 +528,11 @@ def main():
         parser.error("--cache-mib needs a nonnegative budget and an auto replay")
     if args.memory and (args.action != "replay" or args.pairs):
         parser.error("--memory requires a separate replay without --pairs")
+    original = args.baseline_mode == "original"
+    if original and (
+        args.action != "replay" or not args.baseline or args.mode != "shortlist"
+    ):
+        parser.error("original requires replay with --baseline and --mode shortlist")
     if args.action == "release":
         if (
             not args.baseline
@@ -588,6 +596,8 @@ def main():
     if args.action == "prepare":
         prepare(args, corpus, env)
     report = fixture(args, args.directory, corpus, preparing=args.action == "prepare")
+    if original and report["prepared_by"] != digest(args.baseline):
+        raise ValueError("use the index prepared by the original executable")
     if args.cache_mib is not None:
         report["auto_cache_mib"] = args.cache_mib
     args.fits = (

@@ -235,6 +235,15 @@ class Comparisons(unittest.TestCase):
             ):
                 self.compare(digests)
 
+    def test_original_shortlist_requires_exact_responses_on_one_index(self):
+        self.args.baseline_mode = "original"
+        self.args.mode = "shortlist"
+        report = self.compare("aaaa")
+        self.assertEqual(report["modes"], {"a": "original", "b": "shortlist"})
+        self.assertEqual(report["summary"]["search"]["p50"]["median_speedup"], 1)
+        with self.assertRaisesRegex(ValueError, "responses changed"):
+            self.compare("abba")
+
     def test_release_keeps_arm_results_separate_and_checks_repeats(self):
         self.args.action = "release"
         data = self.compare("abba")
@@ -289,6 +298,19 @@ class Comparisons(unittest.TestCase):
         ):
             report = bench.paired(self.args, {}, {}, {})
         check.verify(report, corpus, judgments)
+        original = deepcopy(report)
+        original.update(
+            modes={"a": "original", "b": "shortlist"},
+            prepared_by="original",
+            commands={"a": "original", "b": "new"},
+        )
+        check.verify(original, corpus, judgments)
+        for mutation in (
+            {"prepared_by": "new"},
+            {"modes": {"a": "original", "b": "auto"}},
+        ):
+            with self.assertRaisesRegex(ValueError, "original index"):
+                check.verify({**original, **mutation}, corpus, judgments)
         report.update(collection="sample", dtype="bf16", index="new")
         a, b = check.release_rows("verified", report)
         self.assertEqual((a["cache_mib"], b["cache_mib"]), (512, 512))
