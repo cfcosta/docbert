@@ -26,6 +26,51 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
+class CpuPolicy(unittest.TestCase):
+    def test_check_dispatch_on_a_cuda_eligible_index(self):
+        args = SimpleNamespace(exe=Path(__file__), count=5, tools=["search"], fits=True)
+        data = {
+            "index": "index",
+            "layout": {"cache_bound_bytes": 512 << 20},
+            "device": "cuda",
+            "dtype": "f32",
+        }
+
+        def run(digest, latency):
+            return {
+                "search": {
+                    "queries": 5,
+                    "hits": 50,
+                    "digest": digest,
+                    "recall10": 1,
+                    "ndcg10": 1,
+                    "p50": latency,
+                }
+            }
+
+        def compare(other):
+            with patch.object(
+                bench, "replay", side_effect=[run("a", 1), run(other, 2)]
+            ) as replay:
+                result = bench.cpu_policy(args, {}, {}, {}, data)
+                self.assertEqual(
+                    [c.args[3] for c in replay.call_args_list], ["auto", "shortlist"]
+                )
+                return result
+
+        result = compare("a")
+        self.assertFalse(args.fits)
+        self.assertEqual(result["device"], "cpu")
+        self.assertEqual(result["prepared_device"], "cuda")
+        self.assertNotIn("p50", result["search"])
+        with self.assertRaisesRegex(ValueError, "responses differ"):
+            compare("b")
+        for size in (0, (512 << 20) + 1):
+            data["layout"]["cache_bound_bytes"] = size
+            with self.assertRaisesRegex(ValueError, "fits"):
+                compare("a")
+
+
 class Memory(unittest.TestCase):
     @patch.object(bench.subprocess, "check_output")
     def test_measure_only_the_server_on_one_device(self, smi):

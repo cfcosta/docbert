@@ -2,6 +2,8 @@
 
 Run prepare once with a fresh directory and an offline model snapshot.
 Reuse the same files and model for all subsequent runs.
+Use cpu-policy with a CPU-only executable and a small F32 CUDA fixture
+to compare automatic dispatch and a forced shortlist without timing claims.
 """
 
 import argparse
@@ -428,9 +430,40 @@ def paired(args, env, queries, judgments):
     return result
 
 
+def cpu_policy(args, env, queries, judgments, data):
+    """The same small index that qualifies on CUDA must still shortlist on CPU."""
+    if not 0 < data["layout"]["cache_bound_bytes"] <= 512 << 20:
+        raise ValueError("expected an index that fits the default CUDA budget")
+    args.fits = False
+    result = {
+        "index": data["index"],
+        "executable": digest(args.exe),
+        "device": "cpu",
+        "prepared_device": data["device"],
+        "dtype": data["dtype"],
+        "mode": "auto",
+        "checked_against": "shortlist",
+        "queries": args.count,
+    }
+    for mode in ("auto", "shortlist"):
+        run = replay(args, env, args.exe, mode, queries, judgments)
+        for tool in args.tools:
+            summary = {
+                k: run[tool][k]
+                for k in ("queries", "hits", "digest", "recall10", "ndcg10")
+            }
+            if result.setdefault(tool, summary) != summary:
+                raise ValueError(
+                    f"{tool} CPU responses differ between auto and shortlist"
+                )
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "replay", "release"))
+    parser.add_argument(
+        "action", choices=("prepare", "replay", "release", "cpu-policy")
+    )
     parser.add_argument("exe", type=Path)
     parser.add_argument("model", type=Path)
     parser.add_argument("archive", type=Path)
@@ -520,6 +553,13 @@ def main():
         parser.error("use a positive even number of pairs for comparisons")
     if args.action == "prepare" and (args.pairs or args.samples):
         parser.error("collect samples and pairs during replay or release")
+    cpu = args.action == "cpu-policy"
+    if cpu and (
+        args.pairs or args.samples or args.dtype != "f32" or args.mode != "auto"
+    ):
+        parser.error(
+            "cpu-policy needs --dtype f32 without pairs, samples or mode overrides"
+        )
     if not args.model.is_dir():
         parser.error("use a local model snapshot")
     args.model = args.model.resolve()
@@ -540,7 +580,10 @@ def main():
         env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
     for exe in {args.exe, (args.baseline or args.exe).resolve()}:
         doctor = json.loads(subprocess.check_output([exe, "doctor", "--json"], env=env))
-        if doctor["selected_device"] != "cuda" or not doctor["cuda"]["usable"]:
+        if cpu:
+            if doctor["selected_device"] != "cpu" or doctor["cuda"]["compiled"]:
+                raise RuntimeError("requires a CPU-only executable")
+        elif doctor["selected_device"] != "cuda" or not doctor["cuda"]["usable"]:
             raise RuntimeError("requires CUDA")
     if args.action == "prepare":
         prepare(args, corpus, env)
@@ -564,7 +607,9 @@ def main():
         report["comparison"] = (
             "different indexes and ranking policies, stable responses within each arm"
         )
-    if args.pairs:
+    if cpu:
+        report = cpu_policy(args, env, queries, judgments, report)
+    elif args.pairs:
         report.update(paired(args, env, queries, judgments))
     else:
         report["command"] = digest(args.exe)
