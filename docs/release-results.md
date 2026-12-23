@@ -195,6 +195,14 @@ Automatic warm p50 was 5.60 ms semantic and 7.40 ms hybrid. One
 [streamed exhaustive run](benchmarks/release/scidocs-bf16-exhaustive.json.gz)
 took 48.93 and 49.81 ms. These modes give different answers.
 
+The [CPU control](benchmarks/release/checks/cpu-policy.json) used the
+same 396.69 MiB SciFact F32 index that qualifies on CUDA. The CPU
+package took the shortlist on every request. Automatic and forced
+shortlist modes returned identical responses for all 300 semantic and
+300 hybrid queries. Recall@10 was 58.76% and 75.04%, respectively.
+The CUDA F32 shortlist had the same recall, though its full semantic
+response digest differed from the CPU digest.
+
 ### Measured GPU memory
 
 [Separate memory replays](benchmarks/release/checks/memory.json)

@@ -1,0 +1,24 @@
+{
+  "index": "dbb1a3859d468c5c057820c948862d59df2a11c61c044c7fcf400692e825859c",
+  "executable": "72de40bfa24d92d429ed418ba52e90809df03cd41e0ad10bef755284c51813e2",
+  "device": "cpu",
+  "prepared_device": "cuda",
+  "dtype": "f32",
+  "mode": "auto",
+  "checked_against": "shortlist",
+  "queries": 300,
+  "semantic_search": {
+    "queries": 300,
+    "hits": 3000,
+    "digest": "e91815e4cac6918416a0db2a83c9f345e2ac860c869764e301445cbb6bd8aa89",
+    "recall10": 0.5875555555555556,
+    "ndcg10": 0.531163179697039
+  },
+  "search": {
+    "queries": 300,
+    "hits": 3000,
+    "digest": "34a95b03db86f554b3c1ca214b5e1be56b5ceabb1297a7986c73126269eec99b",
+    "recall10": 0.7504444444444445,
+    "ndcg10": 0.6520582764279035
+  }
+}

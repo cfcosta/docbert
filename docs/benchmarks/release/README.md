@@ -1,6 +1,6 @@
 # Reproducing the MCP measurements
 
-The reports in this directory come from installed `docbert-cuda`
+The timed replays in this directory use installed `docbert-cuda`
 packages. The [build manifest](builds.json) pins the host, lockfiles,
 package revisions and executable digests. Report names identify the
 corpus and the **encoder** dtype. PLAID stores two-bit residuals for
@@ -201,6 +201,20 @@ processes. Pairs alternate AB and BA. Query timings are warm, serial,
 on a shared desktop, with no concurrency or sustained throughput claim.
 An `--memory` pass invokes `nvidia-smi` outside the timed calls. Run
 it without `--pairs` and keep it separate from performance results.
+
+### CPU selection control
+
+Run the [CPU control](checks/cpu-policy.json) on the small SciFact
+index built with CUDA F32. The checker requires a CPU-only binary
+and a fixture small enough for automatic exhaustive scoring on CUDA.
+It checks each dispatch and compares complete responses between CPU
+automatic mode and a forced shortlist. It omits timing comparisons.
+
+```bash
+nix --no-eval-cache build --max-jobs 2 --cores 4 \
+  --out-link "$work/bin-cpu" "path:$work/b4d6c3e84a72#docbert"
+"${bench[@]}" cpu-policy "$work/bin-cpu/bin/docbert" "${f[@]}" > "$work/cpu-policy.json"
+```
 
 ### Memory measurements
 
