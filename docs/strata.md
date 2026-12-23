@@ -430,6 +430,49 @@ and 0.991×). There is no evidence of a meaningful exhaustive speedup.
 Both the BF16-derived and F32-derived fixtures preserved every ordered
 ID and score bit for all 300 queries at 10, 80 and 800 requested hits.
 
+### Vectorize the query to centroid comparison on the host
+
+At `1a4081e1e434`, transpose up to 16 query vectors at a time. This
+lets the compiler process independent dots in parallel, with the same
+sequence of F32 multiplies and adds within each dot. Disassembly on
+the Ryzen 9 7950X3D showed four packed multiply and add pairs. Preserve
+the old scalar path below eight queries or eight centers. Neither path
+changes the precision or uses an approximate probe score. An exhaustive
+search bypasses this table entirely.
+
+Compare to the parent revision. Use the BF16 one-chunk fixture and
+`bench-cuda.py retrieval` as above. For CPU, put `--cpu-replay` before
+`retrieval`, omit `--features cuda` from both builds and use eight pairs.
+For MCP, use the local-path fixtures and `--baseline "$old"` with
+`--mode shortlist --pairs 6` on SciFact or `--pairs 4` on SciDocs.
+Controls compare B to itself. Tables give warm median ms per query.
+
+| Workload                                                               |  A p50 |  B p50 | Paired p50 A/B | Wins |
+| ---------------------------------------------------------------------- | -----: | -----: | -------------: | ---: |
+| [CPU 10](benchmarks/cuda/dot16cpu-10.json)                             |  5.235 |  4.957 |         1.053× |  8/8 |
+| [CPU 80](benchmarks/cuda/dot16cpu-80.json)                             | 13.537 | 13.330 |         1.014× |  7/8 |
+| [CPU control 10](benchmarks/cuda/dot16cpuctl-10.json)                  |  4.874 |  4.833 |         1.012× |  5/8 |
+| [CPU control 80](benchmarks/cuda/dot16cpuctl-80.json)                  | 13.470 | 13.418 |         1.004× |  4/8 |
+| [CUDA 10](benchmarks/cuda/dot16-10.json)                               |  1.384 |  1.381 |         1.000× | 6/12 |
+| [CUDA 80](benchmarks/cuda/dot16-80.json)                               |  2.629 |  2.609 |         1.004× | 7/12 |
+| [CUDA 800](benchmarks/cuda/dot16-800.json)                             |  4.658 |  4.630 |         1.012× | 8/12 |
+| [CUDA control 80](benchmarks/cuda/dot16ctl-80.json)                    |  2.649 |  2.659 |         1.002× | 7/12 |
+| [SciFact MCP semantic](benchmarks/cuda/mcp-dot16.json)                 |  4.666 |  4.369 |         1.059× |  6/6 |
+| SciFact MCP hybrid                                                     |  6.463 |  6.327 |         1.016× |  5/6 |
+| [SciDocs MCP semantic](benchmarks/cuda/mcp-scidocs-dot16.json)         |  6.329 |  6.103 |         1.029× |  4/4 |
+| SciDocs MCP hybrid                                                     |  8.267 |  8.016 |         1.027× |  4/4 |
+| [SciFact MCP control semantic](benchmarks/cuda/mcp-dot16-control.json) |  4.086 |  4.144 |         1.028× |  5/6 |
+| SciFact MCP control hybrid                                             |  5.878 |  5.970 |         0.991× |  2/6 |
+
+The CPU 10-hit replay and the SciFact semantic MCP run showed the
+clearest gains. The CUDA replay alone was nearly flat. In particular,
+the small SciDocs ratios are similar in size to the SciFact semantic
+control. Retain the independent-lane calculation for shortlist
+work without promising the same gain in every configuration. The Rust
+tests compare 240 matrices to scalar dots, including tail lanes, and
+include a case where contracting a multiply and add changes the result.
+Every pair checked all ordered ID and score bits or the full MCP output.
+
 ## Keep a bounded decoded index on CUDA
 
 Strata's [text-encoder memory modes](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/image/te/qwen3vl_te.cu#L200-L211)
