@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "scripts"))
+from latency import percentiles_ms
 from scifact import DATASETS, read_archive
 
 MODEL = json.loads((ROOT / "docs/benchmarks/release/builds.json").read_text())["model"]
@@ -52,7 +53,8 @@ def summarize(report):
             if run["sha256"] != report["dump_sha256"]:
                 raise ValueError("changed output")
             if len(run["ns"]) != 2 or any(
-                len(ts) != n or any(x <= 0 for x in ts) for ts in run["ns"]
+                len(ts) != n or any(type(x) is not int or x <= 0 for x in ts)
+                for ts in run["ns"]
             ):
                 raise ValueError("missing or invalid sample")
     summary = {}
@@ -68,6 +70,22 @@ def summarize(report):
                 "median_speedup": statistics.median(ratios),
                 "wins": sum(r > 1 for r in ratios),
             }
+        # A median of process maxima would hide the slowest request.
+        summary[name]["latency"] = {
+            side: percentiles_ms(
+                (t for pair in pairs for t in pair[side]["ns"][pass_id]), ns=True
+            )
+            for side in "ab"
+        }
+        summary[name]["p99_wins"] = sum(
+            percentiles_ms(pair["a"]["ns"][pass_id], ns=True)["p99_ms"]
+            > percentiles_ms(pair["b"]["ns"][pass_id], ns=True)["p99_ms"]
+            for pair in pairs
+        )
+    summary["initial"]["first_calls"] = {
+        side: percentiles_ms((pair[side]["ns"][0][0] for pair in pairs), ns=True)
+        for side in "ab"
+    }
     return summary
 
 
@@ -162,7 +180,7 @@ def main():
             evidence = report["lengths"], report["dump_sha256"]
             if fixtures.setdefault(report["dataset"], evidence) != evidence:
                 raise ValueError(f"cross-run output mismatch in {path}")
-            print(path.name, len(report["pairs"]), report["summary"]["warm"]["p50_ms"])
+            print(path.name, len(report["pairs"]), report["summary"]["warm"]["latency"])
             if not report["control"]:
                 print("Sustained lead", [sustained_lead(p) for p in report["pairs"]])
 

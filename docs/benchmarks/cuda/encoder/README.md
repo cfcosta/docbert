@@ -7,33 +7,49 @@ for that package and the [Strata review](../../../strata.md) for earlier work.
 ## One graph for padded singleton queries
 
 The next change worth integrating is CUDA graph replay for a warm
-single-query encoder. It reduced median latency on both corpora.
-Graph capture made the first call slower in every trial.
+single-query encoder. It reduced p50 and p99 on both corpora. The
+slowest SciFact call took longer with replay. Capturing the graph also
+made the first call slower in every trial.
 
-| Test queries                            | Stock p50 | Graph p50 | Paired A/B |  Wins | Stock p95 | Graph p95 |  Wins |
-| --------------------------------------- | --------: | --------: | ---------: | ----: | --------: | --------: | ----: |
-| [SciFact, 300](scifact-graph.json.gz)   |  1.991 ms |  1.739 ms |     1.145× | 12/12 |  2.316 ms |  2.079 ms | 12/12 |
-| [SciDocs, 1,000](scidocs-graph.json.gz) |  1.986 ms |  1.764 ms |     1.134× | 12/12 |  2.319 ms |  2.084 ms | 11/12 |
+### Warm latency
 
-The table uses the second pass. On the same executable, running the
-stock encoder on both sides gave paired median p50 ratios of
-[1.010× on SciFact](scifact-control.json.gz) and
-[1.001× on SciDocs](scidocs-control.json.gz).
-The graph saved about 0.22–0.25 ms per median query. The timer includes
-tokenization, GPU work, an independent result tensor and synchronization.
-It excludes model loading, readback for comparison, retrieval and MCP.
+Each cell shows **stock → replay** in milliseconds, pooling all individual
+calls in the second pass. For controls, both sides use stock. The timer
+includes tokenization, GPU work, independent output storage and
+synchronization. It excludes model loading, readback for comparison,
+retrieval and MCP.
 
-| First pass | Stock first call | Graph first call | Stock total | Graph total | Sustained lead, median (range) |
-| ---------- | ---------------: | ---------------: | ----------: | ----------: | -----------------------------: |
-| SciFact    |          2.14 ms |          5.97 ms |   625.10 ms |   554.01 ms |              14 queries (7–29) |
-| SciDocs    |          2.11 ms |          6.11 ms | 2,061.00 ms | 1,821.32 ms |             16 queries (8–592) |
+| Test queries                               | Calls per arm |           p50 |           p99 |           p100 |
+| ------------------------------------------ | ------------: | ------------: | ------------: | -------------: |
+| [SciFact](scifact-graph.json.gz)           |         3,600 | 2.000 → 1.758 | 2.401 → 2.213 |  3.094 → 6.013 |
+| [SciDocs](scidocs-graph.json.gz)           |        12,000 | 1.994 → 1.758 | 2.602 → 2.348 | 24.666 → 4.232 |
+| [SciFact control](scifact-control.json.gz) |         3,600 | 2.078 → 2.012 | 4.345 → 2.470 |  8.846 → 8.304 |
+| [SciDocs control](scidocs-control.json.gz) |        12,000 | 1.965 → 1.964 | 2.378 → 2.401 |  3.046 → 2.771 |
+
+Replay saved about 0.24 ms per median query. In each corpus, 12/12
+process pairs improved at p50 and 11/12 at p99. Paired p50 speedups
+were 1.145× and 1.134×, against 1.010× and 1.001× in the two controls.
+The control arms had different outliers even with identical code.
+The p100 in each column is an observation on a shared desktop.
+It establishes no upper bound on future requests.
+
+### Capture cost
+
+The first call after the stock warmup includes capture in the replay arm.
+Each arm has 12 first calls, so p99 and p100 select the same observation.
+
+| First call, ms |           p50 |           p99 |          p100 | Sustained lead, median (range) |
+| -------------- | ------------: | ------------: | ------------: | -----------------------------: |
+| SciFact        | 2.137 → 5.970 | 2.496 → 7.695 | 2.496 → 7.695 |              14 queries (7–29) |
+| SciDocs        | 2.112 → 6.109 | 2.505 → 7.478 | 2.505 → 7.478 |             16 queries (8–592) |
 
 Both sides warm the stock encoder once before timing. The first graph
 call includes warming constant parameters, capturing, instantiating and
 launching the graph. For each pair, sum the timed calls in query order.
 The sustained lead starts at the first prefix from which the graph stays
 ahead for the rest of that pass. One SciDocs pair took 592 queries.
-This is sensitive to desktop activity and query order.
+This is sensitive to desktop activity and query order. The reports retain
+the entire initial pass and the warm pass separately.
 
 ### Why this works
 
@@ -73,10 +89,11 @@ fails immediately on an unsupported configuration or driver error.
   pass ends. All 124,800 timed calls across both comparisons and controls
   passed. The runner checks the eight checkpoint files, archive hash,
   graph dispatch, corpus lengths, byte count and output digest.
-- Use the median of per-process medians and the median of per-process
-  p95 values (sorted index `floor(0.95 × count)`, zero-based). Paired
-  speedups use the median of the twelve A/B ratios. First calls and
-  summed times are also medians across processes.
+- For each arm and pass, pool individual call times. Report the median
+  (p50), nearest-rank p99 (one-based rank `ceil(0.99 × n)`) and slowest
+  observed call (p100). For pair counts and speedups, compare the same
+  statistic within each process pair and take the median of the twelve
+  A/B ratios. The JSON also retains the earlier per-process summaries.
 - An extra 104 inputs covered every output length from 3 to 48, including
   repeated lengths, Unicode, blank and overlong text. Compute Sanitizer
   13.2 memcheck found zero errors. Deliberately omitting the input ID
