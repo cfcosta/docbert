@@ -1,0 +1,58 @@
+{
+  "unique_tests": {
+    "cpu": {
+      "default": 746,
+      "ignored_libraries": 9,
+      "ignored_secondary_model": 1,
+      "ignored_mcp_refresh": 1
+    },
+    "cuda": {
+      "default": 749,
+      "ignored_libraries": 56,
+      "ignored_secondary_model": 1,
+      "ignored_mcp_refresh": 1
+    },
+    "python_scripts": 40
+  },
+  "secondary_model": "lightonai/answerai-colbert-small-v1@e507cd12947a2b4b52201d150967df3c19a90590",
+  "clippy_warnings_denied": ["cpu", "cuda-release"],
+  "installed_cli_mcp_query_graph_requested": {
+    "cpu-f32": {
+      "device": "cpu",
+      "compiled_with_cuda": false,
+      "cli": 6,
+      "mcp": 3
+    },
+    "cuda-bf16": {
+      "device": "cuda",
+      "compiled_with_cuda": true,
+      "cli": 6,
+      "mcp": 3
+    },
+    "cuda-f32": {
+      "device": "cuda",
+      "compiled_with_cuda": true,
+      "cli": 6,
+      "mcp": 3
+    },
+    "hidden": {
+      "device": "cpu",
+      "compiled_with_cuda": true,
+      "cli": 0,
+      "mcp": 3
+    }
+  },
+  "sanitizer_13.2": {
+    "graph": ["memcheck", "initcheck"],
+    "transfer": ["memcheck", "initcheck", "racecheck", "synccheck"],
+    "errors": 0,
+    "hazards": 0
+  },
+  "checks": {
+    "dual_projection_row_counts": 14337,
+    "dual_projection_uninterrupted_repeat_pairs": 160,
+    "dual_projection_repeat_mismatches": 0,
+    "archived_mcp_csvs_reproduced": ["scifact", "scidocs"],
+    "cpu_oracle_same_result_twice": true
+  }
+}

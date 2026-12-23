@@ -1,0 +1,40 @@
+{
+  "query_graph": {
+    "launches": 2392,
+    "bypasses": 8
+  },
+  "window": 8,
+  "binary_sha256": "cfea06b1c5c4d4b26d770bc97280ac449cc8e9b84620d445d52069cbec2ba167",
+  "collection": "scifact",
+  "dtype": "bf16",
+  "queries": 300,
+  "bytes": 29481468,
+  "streamed": {
+    "historical": {
+      "index": "b625de21a5475abc9f6663f8f6ae5bfdf8599ba27b5a1d885d79af678423e5f6",
+      "responses": {
+        "semantic_search": "36185c44a38a810449e75399ff5a2f2f8b7b852663d81109d9bf2232a1b41869",
+        "search": "f54829b22adafbb24fda29ff4b3509d9863b730fe769789bdc236c23c2340a76"
+      }
+    },
+    "fresh": {
+      "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+      "responses": {
+        "semantic_search": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+        "search": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d"
+      }
+    }
+  },
+  "changed_responses_by_tool": {
+    "semantic_search": 300,
+    "search": 55
+  },
+  "changed_top_tens_by_tool": {
+    "semantic_search": 17,
+    "search": 19
+  },
+  "live_order": ["fresh", "historical", "fresh", "missing", "restored"],
+  "matched_responses": 2400,
+  "missing_index_errors": 2,
+  "snapshots": 4
+}
