@@ -30,6 +30,7 @@ class Fixtures(unittest.TestCase):
         self.root = Path(tmp.name)
         self.args = SimpleNamespace(
             dataset="scifact",
+            default_model=False,
             dtype="bf16",
             model=self.root / "model",
             exe=Path(__file__),
@@ -77,6 +78,20 @@ class Fixtures(unittest.TestCase):
         self.index.write_bytes(self.index.read_bytes()[:-1])
         with self.assertRaisesRegex(ValueError, "token counts"):
             bench.index_layout(self.index)
+
+    def test_default_model_identity_is_bound_to_the_fixture(self):
+        alias = self.root / bench.DEFAULT_MODEL
+        alias.parent.mkdir()
+        alias.symlink_to(self.args.model, target_is_directory=True)
+        self.args.default_model = True
+        with self.assertRaisesRegex(ValueError, "fixture changed"):
+            self.fixture()
+        self.assertEqual(self.fixture(preparing=True)["model_id"], bench.DEFAULT_MODEL)
+        self.assertEqual(self.fixture()["model_id"], bench.DEFAULT_MODEL)
+        alias.unlink()
+        alias.symlink_to(self.root / "data", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "model alias changed"):
+            self.fixture()
 
 
 class Comparisons(unittest.TestCase):

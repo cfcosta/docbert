@@ -21,6 +21,9 @@ from pathlib import Path
 
 from scifact import DATASETS, read_archive
 
+DEFAULT_MODEL = "lightonai/GTE-ModernColBERT-v1"
+DEFAULT_REVISION = "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639"
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -75,6 +78,12 @@ def fixture(args, directory, corpus, *, preparing=False):
         "index": digest(index),
         "layout": index_layout(index),
     }
+    if args.default_model:
+        # The literal model ID is part of every chunk key. A symlink
+        # lets the unmodified default name resolve offline on any host.
+        if not (directory / DEFAULT_MODEL).samefile(args.model):
+            raise ValueError("the default model alias changed")
+        data["model_id"] = DEFAULT_MODEL
     manifest = directory / "fixture.json"
     if preparing:
         data["prepared_by"] = digest(args.exe)
@@ -89,6 +98,10 @@ def fixture(args, directory, corpus, *, preparing=False):
 
 def prepare(args, corpus, env):
     args.directory.mkdir(parents=True, exist_ok=False)
+    if args.default_model:
+        alias = args.directory / DEFAULT_MODEL
+        alias.parent.mkdir()
+        alias.symlink_to(args.model, target_is_directory=True)
     root = args.directory / args.dataset
     root.mkdir()
     for key, text in corpus.items():
@@ -97,12 +110,14 @@ def prepare(args, corpus, env):
         (root / f"{key}.md").write_text(text, encoding="utf8")
     subprocess.run(
         [args.exe, "collection", "add", root, "--name", args.dataset],
+        cwd=args.directory,
         env=env,
         check=True,
         stdout=sys.stderr,
     )
     sync = subprocess.run(
         [args.exe, "sync"],
+        cwd=args.directory,
         env=env,
         check=False,
         stdout=subprocess.PIPE,
@@ -114,6 +129,7 @@ def prepare(args, corpus, env):
         sync.returncode
         or f"device=cuda, dtype={args.dtype}" not in sync.stdout
         or "Sync complete" not in sync.stdout
+        or (args.default_model and "Using document_length 300" not in sync.stdout)
     ):
         raise ValueError("expected a successful CUDA sync at the requested precision")
 
@@ -183,6 +199,7 @@ def replay(args, env, exe, mode, queries, judgments):
         tempfile.TemporaryFile(mode="w+t") as log,
         subprocess.Popen(
             [exe, "mcp"],
+            cwd=Path(env["DOCBERT_DATA_DIR"]).parent,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=log,
@@ -206,7 +223,9 @@ def replay(args, env, exe, mode, queries, judgments):
             status = request(
                 server, 1, "tools/call", {"name": "status", "arguments": {}}
             )["structuredContent"]
-            if status["documents"] != DATASETS[args.dataset][1]:
+            if status["documents"] != DATASETS[args.dataset][1] or (
+                args.default_model and status["model"] != DEFAULT_MODEL
+            ):
                 raise ValueError(status)
             seq = 1
             for tool in args.tools:
@@ -394,6 +413,11 @@ def main():
     )
     parser.add_argument("--dataset", choices=DATASETS, default="scifact")
     parser.add_argument(
+        "--default-model",
+        action="store_true",
+        help="use the built-in GTE model ID with the pinned local snapshot",
+    )
+    parser.add_argument(
         "--samples",
         action="store_true",
         help="include ranked document IDs and individual warm timings in sorted query ID order",
@@ -451,6 +475,9 @@ def main():
         parser.error("collect samples and pairs during replay or release")
     if not args.model.is_dir():
         parser.error("use a local model snapshot")
+    args.model = args.model.resolve()
+    if args.default_model and args.model.name != DEFAULT_REVISION:
+        parser.error(f"--default-model requires snapshot {DEFAULT_REVISION}")
     args.exe = args.exe.resolve()
     args.directory = args.directory.resolve()
     corpus, queries, judgments = read_archive(args.archive, args.dataset)
@@ -461,6 +488,9 @@ def main():
         DOCBERT_EMBEDDING_DTYPE=args.dtype,
         HF_HUB_OFFLINE="1",
     )
+    if args.default_model:
+        del env["DOCBERT_MODEL"]
+        env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
     for exe in {args.exe, (args.baseline or args.exe).resolve()}:
         doctor = json.loads(subprocess.check_output([exe, "doctor", "--json"], env=env))
         if doctor["selected_device"] != "cuda" or not doctor["cuda"]["usable"]:
