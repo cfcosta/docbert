@@ -41,6 +41,12 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
   use the [Nix CUDA package](../README.md#with-nix). Confirm the
   selected backend with `docbert doctor`.
 
+[Upgrade check](benchmarks/release/checks/refresh.json) on a copy of
+the old SciFact store. Refreshing all roots reproduced the fresh
+candidate's 9,000 embedding records, 5,183 chunk manifests, 9,000
+ownership lists and 29,481,468-byte PLAID index. All 300 semantic and
+300 hybrid responses matched. The test left the original store intact.
+
 ## How to read the measurements
 
 The [historical package](benchmarks/release/scifact-bf16-history.json.gz)
@@ -240,3 +246,21 @@ All **42,967,000** scores passed. All **1,600** ordered top tens
 matched. The two SciFact runs reuse the same 300 queries. This checks
 the semantic scorer for stored data independently of encoder precision
 and the hybrid ranking algorithm.
+
+## Validation scope
+
+The [validation record](benchmarks/release/checks/validation.json)
+covers x86-64 Linux on one GPU model. The CPU workspace passed 745 tests
+plus all 11 normally ignored tests. The CUDA 13.2 workspace passed 797,
+including GPU tests. The [two longer projection checks](cuda-audit.md#verify-the-cuda-132-library-guard)
+ran separately. CUDA 12.9 passed 144 PLAID and 52 encoder library tests
+with those same two exclusions. CPU and CUDA Clippy passed with warnings
+denied. The installed CPU, CUDA BF16 and CUDA F32 configurations each
+passed three stdio integration tests.
+
+On the same three prepared indexes, a separate Cargo build using
+cuBLASLt 130401 reproduced all six complete response digests from the
+Nix package using 130403. Rebuilding a fresh index on another GPU,
+library or model revision can still change low bits, ties and rankings.
+The flake evaluated for the declared platforms. Other architectures,
+Metal and the release workflow's musl binaries were not runtime tested.

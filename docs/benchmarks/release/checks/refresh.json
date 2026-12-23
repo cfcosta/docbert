@@ -1,0 +1,30 @@
+{
+  "source_index": "b625de21a5475abc9f6663f8f6ae5bfdf8599ba27b5a1d885d79af678423e5f6",
+  "refreshed_by": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010",
+  "command": "docbert rebuild --refresh-embeddings",
+  "matches_fresh": {
+    "embeddings": {
+      "sha256": "d3852386f4e67e5bb3d7039647764ce52b8f160ba6dd9afd3f44e35d7d401e6e",
+      "count": 9000,
+      "bytes": 208089472
+    },
+    "doc_chunks": {
+      "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7",
+      "count": 5183,
+      "bytes": 299000
+    },
+    "chunk_owners": {
+      "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf",
+      "count": 9000,
+      "bytes": 216024
+    },
+    "plaid": {
+      "sha256": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+      "bytes": 29481468
+    }
+  },
+  "responses": {
+    "semantic_search": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+    "search": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d"
+  }
+}

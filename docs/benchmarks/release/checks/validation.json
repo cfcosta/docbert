@@ -1,0 +1,112 @@
+{
+  "rust_source": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
+  "cpu_workspace": {
+    "passed": 745,
+    "ignored": 11,
+    "filtered": 0
+  },
+  "cpu_ignored_only": {
+    "passed": 11,
+    "ignored": 0,
+    "filtered": 745
+  },
+  "cuda_13_2_workspace_with_ignored": {
+    "passed": 797,
+    "ignored": 0,
+    "filtered": 2
+  },
+  "separately_measured_cuda_tests": [
+    "cutlass_geglu::tests::every_eligible_dual_gemm_row_count_matches_candle",
+    "cutlass_geglu::tests::measure_dual_geglu_document_batches"
+  ],
+  "clippy_with_warnings_denied": ["CPU all targets", "CUDA release all targets"],
+  "cuda_12_9_library_with_ignored": {
+    "pylate_passed": 52,
+    "pylate_filtered": 2,
+    "plaid_passed": 144
+  },
+  "packaged_stdio": {
+    "cpu": {
+      "passed": 3,
+      "repeated_queries": [
+        {
+          "source": "bread.md",
+          "score": 11.265488624572754
+        },
+        {
+          "source": "astronomy.md",
+          "score": 9.535650253295898
+        },
+        {
+          "source": "bread.md",
+          "score": 11.265488624572754
+        }
+      ]
+    },
+    "bf16": {
+      "passed": 3,
+      "repeated_queries": [
+        {
+          "source": "bread.md",
+          "score": 11.260846138000488
+        },
+        {
+          "source": "astronomy.md",
+          "score": 9.506736755371094
+        },
+        {
+          "source": "bread.md",
+          "score": 11.260846138000488
+        }
+      ]
+    },
+    "f32": {
+      "passed": 3,
+      "repeated_queries": [
+        {
+          "source": "bread.md",
+          "score": 11.265487670898438
+        },
+        {
+          "source": "astronomy.md",
+          "score": 9.535650253295898
+        },
+        {
+          "source": "bread.md",
+          "score": 11.265487670898438
+        }
+      ]
+    }
+  },
+  "package_smoke": {
+    "rejected_web_exit_code": 2,
+    "mcp_help": true,
+    "completions": ["bash", "fish", "zsh"]
+  },
+  "version_bump_dry_run": ["patch", "minor", "major"],
+  "replay_default_on_same_index": {
+    "cargo_executable_sha256": "d380e2a13ef438ad5309bfd889b4609a56f9d6f04e96e0bb348b36d5e0636c10",
+    "cargo_cublas_lt": 130401,
+    "package_cublas_lt": 130403,
+    "matches": [
+      {
+        "fixture": "scifact-bf16",
+        "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+        "semantic_search": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+        "search": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d"
+      },
+      {
+        "fixture": "scifact-f32",
+        "index": "dbb1a3859d468c5c057820c948862d59df2a11c61c044c7fcf400692e825859c",
+        "semantic_search": "595ee8cc0d3676219f2167fe3386bb1321c60bf9285cf9453d168afbb577875d",
+        "search": "790b4722b631004d5b6342d32e8f3feb93297369d2458fd8f7ee35f7c6a62ef5"
+      },
+      {
+        "fixture": "scidocs-bf16",
+        "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+        "semantic_search": "75ce861c21503738945e4f5bf4861d891e17d96102c9bf03a36d1380e1de4003",
+        "search": "f45ca765e645aea16c0992c19e68fae7bd5b990289e9922ddf45d97263fbe31c"
+      }
+    ]
+  }
+}
