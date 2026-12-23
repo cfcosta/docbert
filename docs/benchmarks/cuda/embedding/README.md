@@ -59,3 +59,65 @@ Control comparisons run identical code on both sides. All comparisons
 used one GPU workload at a time on a shared desktop. Variations in CPU
 load and scheduling are part of the observations. Do not combine ratios
 from the encoder, transfer and end-to-end measurements.
+
+## Query embedding
+
+We tested the [public encoder](../../../../crates/docbert-pylate/examples/query_replay.rs)
+on GTE-ModernColBERT-v1 in BF16 on a 12 GiB RTX 3080 Ti. Each side loads
+the checkpoint in a fresh process, warms up once with eager encoding,
+then encodes one query at a time in sorted judgment order, twice. The
+timer covers tokenization, submission and waiting for a complete result
+on the GPU. Reading the vectors back for verification happens afterward.
+There is no index, scoring or MCP in this test.
+
+### Warm queries
+
+The second pass measures reuse. Each row has 12 alternating process
+pairs. Counts are per arm. Triples give **p50 / p99 / p100 in ms**.
+The first run and repeat compare eager encoding with replay. The
+controls use eager encoding twice. Wins count pairs where B had a
+lower p50 or p99, respectively.
+
+| Dataset and run                                    |  Calls |                      A |                      B | Paired speedup | p50 wins | p99 wins |
+| -------------------------------------------------- | -----: | ---------------------: | ---------------------: | -------------: | -------: | -------: |
+| [SciFact first](encoder/scifact-replay.json.gz)    |  3,600 |  1.970 / 2.198 / 3.122 |  1.744 / 2.296 / 6.746 |         1.133× |    12/12 |    11/12 |
+| [SciFact repeat](encoder/scifact-repeat.json.gz)   |  3,600 | 1.960 / 2.371 / 10.810 |  1.725 / 2.169 / 5.797 |         1.136× |    12/12 |    12/12 |
+| [SciFact control](encoder/scifact-control.json.gz) |  3,600 | 2.051 / 5.782 / 14.455 | 2.025 / 4.957 / 14.454 |         1.011× |     9/12 |     9/12 |
+| [SciDocs first](encoder/scidocs-replay.json.gz)    | 12,000 |  2.015 / 4.386 / 9.265 |  1.757 / 2.743 / 5.239 |         1.135× |    12/12 |    10/12 |
+| [SciDocs repeat](encoder/scidocs-repeat.json.gz)   | 12,000 |  2.007 / 2.289 / 7.590 | 1.759 / 6.100 / 16.941 |         1.138× |    12/12 |     8/12 |
+| [SciDocs control](encoder/scidocs-control.json.gz) | 12,000 |  1.980 / 2.340 / 3.958 | 1.987 / 3.271 / 19.874 |         0.996× |     4/12 |     6/12 |
+
+Replay cut pooled p50 by **11.5–12.8%** across the four comparisons.
+All 48 paired medians improved. Pooled p99 and p100 improved in two
+comparisons and regressed in two. A slow process can contribute many
+of the slowest calls, even when most process pairs win at p99. The
+control also showed large swings in the tail. Host load increased
+during the repeats, particularly on SciDocs. Keep both runs when
+citing this result.
+
+### Capture and payback
+
+The first timed query includes enabling the worker, warming its path,
+capturing the graph and launching it. The model is already loaded.
+Each side has 12 observations. Times are **p50 / p99 / p100 in ms**.
+
+| Dataset and run |      Eager first call |       Replay first call | Lower total on pass one | Median query where replay stayed ahead |
+| --------------- | --------------------: | ----------------------: | ----------------------: | -------------------------------------: |
+| SciFact first   | 2.105 / 2.349 / 2.349 | 7.703 / 17.705 / 17.705 |                   12/12 |                                     27 |
+| SciFact repeat  | 2.096 / 2.343 / 2.343 | 7.720 / 10.087 / 10.087 |                   12/12 |                                     27 |
+| SciDocs first   | 2.084 / 2.350 / 2.350 |   7.656 / 8.423 / 8.423 |                   11/12 |                                     24 |
+| SciDocs repeat  | 2.185 / 2.524 / 2.524 | 7.899 / 25.773 / 25.773 |                   10/12 |                                   25.5 |
+
+For each pair, sum the individual times in order through the first
+pass. Find the first query after which the cumulative replay time
+stays below eager time through the end. The final column includes only
+pairs that reached this point. Three SciDocs pairs never did. The
+observed crossings ranged from query 14 to query 140. This is why the
+flag suits a long-lived server better than an isolated command.
+
+One query on each dataset filled all 48 positions and took the eager
+path. The public API checked the exact launch count after each call.
+Every pass reproduced the saved lengths and 3,065,216 F32 components
+across 1,300 distinct inputs. The two experiments use the same queries
+on every pass. The [F32 reference](checks/reference.json) measures
+differences due to encoder arithmetic independently of graph reuse.
