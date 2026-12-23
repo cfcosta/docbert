@@ -1,0 +1,199 @@
+--- a/crates/docbert-pylate/src/rope_cuda.rs
++++ b/crates/docbert-pylate/src/rope_cuda.rs
+@@ -145,5 +145,5 @@
+     // Dispatch covers FlashAttention head widths and aligned storage views.
+     // The scalar kernel itself accepts any positive even head width.
+-    if q.device().is_cuda()
++    if false && q.device().is_cuda()
+         && batch > 0
+         && tokens > 0
+--- a/crates/docbert-pylate/src/residual_norm_cuda.rs
++++ b/crates/docbert-pylate/src/residual_norm_cuda.rs
+@@ -120,5 +120,5 @@
+     let cols = x.dim(D::Minus1)?;
+     let weight = norm.weight();
+-    if x.device().is_cuda()
++    if false && x.device().is_cuda()
+         && (1..=1024).contains(&cols)
+         && x.elem_count() > 0
+--- a/crates/docbert-pylate/src/softmax_cuda.rs
++++ b/crates/docbert-pylate/src/softmax_cuda.rs
+@@ -40,5 +40,5 @@
+     scale: f32,
+ ) -> Result<Option<Tensor>> {
+-    if scores.device().is_cuda()
++    if false && scores.device().is_cuda()
+         && scores.device().same_device(mask.device())
+         && scores.dtype() == DType::F32
+--- a/crates/docbert-pylate/build.rs
++++ b/crates/docbert-pylate/build.rs
+@@ -38,5 +38,5 @@
+         assert!(status.success(), "compiling {kernel} failed");
+     }
+-    #[cfg(feature = "cuda")]
++    #[cfg(any())]
+     {
+         println!("cargo::rerun-if-changed=src/kernels/cutlass_geglu.cu");
+--- a/crates/docbert-pylate/src/lib.rs
++++ b/crates/docbert-pylate/src/lib.rs
+@@ -1,9 +1,5 @@
+ pub mod builder;
+-#[cfg(feature = "cuda")]
+-mod cutlass_geglu;
+ mod encoder_norm;
+ pub mod error;
+-#[cfg(feature = "cuda")]
+-mod geglu_cuda;
+ pub mod model;
+ pub mod modernbert;
+--- a/crates/docbert-pylate/src/modernbert.rs
++++ b/crates/docbert-pylate/src/modernbert.rs
+@@ -382,5 +382,5 @@
+             self.attention_head_size,
+         ))?;
+-        let part = |i| qkv.narrow(2, i, 1)?.squeeze(2);
++        let part = |i| qkv.narrow(2, i, 1)?.squeeze(2)?.contiguous();
+         Ok((part(0)?, part(1)?, part(2)?))
+     }
+@@ -560,7 +560,4 @@
+ impl Module for ModernBertMLP {
+     fn forward(&self, xs: &Tensor) -> Result<Tensor> {
+-        #[cfg(feature = "cuda")]
+-        let xs = crate::cutlass_geglu::project_geglu(xs, &self.wi)?;
+-        #[cfg(not(feature = "cuda"))]
+         let xs = {
+             let xs = xs.apply(&self.wi)?.chunk(2, D::Minus1)?;
+--- a/crates/docbert-plaid/src/kmeans.rs
++++ b/crates/docbert-plaid/src/kmeans.rs
+@@ -540,5 +540,18 @@
+     #[cfg(feature = "cuda")]
+     if dot.device().is_cuda() && dot.dtype() == DType::F32 {
+-        return Ok(dot.apply_op2_no_bwd(squared_norms, &cuda::Assign)?);
++        let scores = dot.affine(-2.0, 0.0)?.broadcast_add(squared_norms)?;
++        let (rows, k) = scores.dims2()?;
++        let scores = scores.flatten_all()?.to_vec1::<f32>()?;
++        assert!(scores.iter().all(|v| v.is_finite()));
++        let ids = scores.chunks_exact(k).map(|row| {
++            let mut best = 0;
++            for i in 1..k {
++                if row[i] < row[best] {
++                    best = i;
++                }
++            }
++            best as u32
++        }).collect::<Vec<_>>();
++        return Ok(Tensor::from_vec(ids, rows, dot.device())?);
+     }
+     let scores = dot.affine(-2.0, 0.0)?.broadcast_add(squared_norms)?;
+--- a/crates/docbert-plaid/src/codec.rs
++++ b/crates/docbert-plaid/src/codec.rs
+@@ -27,5 +27,5 @@
+ //! unpacked), matching the paper's §4.5 packed-index layout.
+
+-#[cfg(feature = "cuda")]
++#[cfg(any())]
+ mod cuda;
+
+@@ -486,10 +486,10 @@
+         )?;
+         enum Packer {
+-            #[cfg(feature = "cuda")]
++            #[cfg(any())]
+             Cuda(cuda::Pack),
+             Candle(Tensor),
+         }
+         let packer = match device {
+-            #[cfg(feature = "cuda")]
++            #[cfg(any())]
+             Device::Cuda(_) => Packer::Cuda(cuda::Pack {
+                 cutoffs: cutoffs_dev.clone(),
+@@ -517,5 +517,5 @@
+             let assignments = assign_as_tensor(&tile, &centroids_dev)?;
+             let packed = match &packer {
+-                #[cfg(feature = "cuda")]
++                #[cfg(any())]
+                 Packer::Cuda(pack) => tile.contiguous()?.apply_op3_no_bwd(
+                     &centroids_dev,
+--- a/crates/docbert-plaid/src/search.rs
++++ b/crates/docbert-plaid/src/search.rs
+@@ -468,5 +468,5 @@
+     }
+     #[cfg(feature = "cuda")]
+-    if let Some(scores) =
++    if false && let Some(scores) =
+         centroid::score_if_large(&candidate_idxs, index, qc_scores, n_q, mask)?
+     {
+@@ -695,6 +695,6 @@
+             Backend::Cpu => decode_on_cpu(&chunk_ctx, &mut chunk_offsets)?,
+             #[cfg(feature = "cuda")]
+-            Backend::Cuda(decoder) => {
+-                decoder.decode(&chunk_ctx, &mut chunk_offsets)?
++            Backend::Cuda(_) => {
++                decode_with_candle(&chunk_ctx, &mut chunk_offsets)?
+             }
+         };
+@@ -706,5 +706,5 @@
+             Backend::Cpu => reduce_on_host(&scores, &chunk_offsets)?,
+             #[cfg(feature = "cuda")]
+-            Backend::Cuda(_) => maxsim::reduce(&scores, &chunk_offsets)?,
++            Backend::Cuda(_) => reduce_on_host(&scores, &chunk_offsets)?,
+         };
+         out.extend(chunk_candidates.iter().copied().zip(totals));
+@@ -805,5 +805,5 @@
+ /// Original Candle reference. U8 index_select on CUDA interprets 255
+ /// as a padding sentinel. Widen bytes to U32 here so all slots survive.
+-#[cfg(test)]
++#[cfg(any(test, feature = "cuda"))]
+ fn decode_with_candle(
+     ctx: &DecodeCtx<'_>,
+--- a/crates/docbert-plaid/src/search/resident.rs
++++ b/crates/docbert-plaid/src/search/resident.rs
+@@ -8,9 +8,7 @@
+     Index,
+     SearchResult,
+-    cuda::Decoder,
+     decode_chunk_capacity,
+     default_device,
+     document_batches,
+-    maxsim,
+     rank,
+ };
+@@ -19,5 +17,5 @@
+ struct Chunk {
+     rows: Tensor,
+-    segments: maxsim::Segments,
++    offsets: Vec<usize>,
+ }
+
+@@ -86,5 +84,4 @@
+         };
+         let table = DecodeTable::new(&index.codec);
+-        let decoder = Decoder::new(index, &table, device)?;
+         let mut chunks = Vec::new();
+         for (ids, count) in batches() {
+@@ -98,7 +95,6 @@
+             };
+             let mut offsets = vec![0];
+-            let rows = decoder.decode(&ctx, &mut offsets)?;
+-            let segments = maxsim::Segments::new(&offsets, count, device)?;
+-            chunks.push(Chunk { rows, segments });
++            let rows = super::decode_with_candle(&ctx, &mut offsets)?;
++            chunks.push(Chunk { rows, offsets });
+         }
+         let doc_ids = docs.into_iter().map(|i| index.doc_ids[i]).collect();
+@@ -140,11 +136,10 @@
+         .t()?
+         .contiguous()?;
+-        let mut results = Vec::with_capacity(self.chunks.len());
++        let mut results = Vec::with_capacity(self.doc_ids.len());
+         for chunk in &self.chunks {
+             let scores = chunk.rows.matmul(&q)?;
+-            results.push(chunk.segments.totals(&scores)?);
+-        }
+-        // A single synchronized transfer for all chunks.
+-        let scores = maxsim::read(&Tensor::cat(&results, 0)?)?;
++            results.extend(super::reduce_on_host(&scores, &chunk.offsets)?);
++        }
++        let scores = results;
+         let hits = self
+             .doc_ids

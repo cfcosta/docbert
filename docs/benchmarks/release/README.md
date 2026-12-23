@@ -241,6 +241,87 @@ python -B scripts/check-mcp-scores.py "$scorer" "$work/scidocs.zip" "$work/large
   "$work"/scidocs-bf16-{auto,exhaustive}.json
 ```
 
+## Disable the custom kernels
+
+The [unfused control](../../cuda-audit.md#whole-pipeline-without-the-custom-kernels)
+uses a separate package. Keep the patched source out of the main
+checkout. The binary check counts the thirteen PTX entry points and
+the dual projection wrapper in the candidate. The control must contain
+none of them. The check is specific to these Linux builds.
+
+```bash
+mkdir "$work/unfused"
+git archive b4d6c3e84a72 | tar -xf - -C "$work/unfused"
+git -C "$work/unfused" apply "$PWD/docs/benchmarks/cuda/unfused.patch"
+nix --no-eval-cache build --max-jobs 2 --cores 4 \
+  --out-link "$work/bin-unfused" "path:$work/unfused#docbert-cuda"
+ref="$work/bin-unfused/bin/docbert"
+sha256sum docs/benchmarks/cuda/unfused.patch "$ref"
+names='\.visible \.entry (apply_geglu_|assign_l2_f32|scaled_softmax_|pack_residuals_|decode_residuals_|apply_rotary_pair_|add_and_normalize_|centroid_maxsim_|maxsim_)[a-z0-9_]*|apply_docbert_dual_geglu'
+LC_ALL=C grep -aEo "$names" "$bin" | sort -u > "$work/entries"
+test "$(wc -l < "$work/entries")" -eq 14
+status=0
+LC_ALL=C grep -aEo "$names" "$ref" || status=$?
+test "$status" -eq 1
+```
+
+Use Python 3.13 with `lmdb==3.0.0` for the database checks. The two
+source roots differ. Compare the three path-independent tables,
+including every key, value and record count. The hash covers the LMDB
+cursor order. Each key and value is prefixed by its length as a
+little-endian u64. Check the complete PLAID file separately.
+
+```bash
+for dtype in bf16 f32; do
+  other="$work/unfused-$dtype"
+  "${bench[@]}" prepare "$ref" "${s[@]}" "$other" --default-model --dtype "$dtype" \
+    > "$other.json"
+  cmp "$other/data/plaid.idx" "$work/$dtype/data/plaid.idx"
+  PYTHONPATH=scripts python -B - "$other" "$work/$dtype" <<'PY'
+import runpy, sys
+from pathlib import Path
+tables = runpy.run_path("scripts/bench-sync.py")["tables"]
+left, right = [Path(p) / "data" for p in sys.argv[1:]]
+for file, names in [("config.db", ["doc_chunks", "chunk_owners"]),
+                    ("embeddings.db", ["embeddings"])]:
+    a, b = tables(left / file), tables(right / file)
+    for name in names:
+        if a[name] != b[name] or not a[name]["count"]:
+            raise ValueError(name)
+        print(name, a[name])
+PY
+  primary=("${s[@]}" "$work/$dtype" --default-model --dtype "$dtype")
+  "${bench[@]}" replay "$bin" "${primary[@]}" --samples --pairs 4 --baseline "$ref" \
+    > "$work/scifact-$dtype-unfused.json"
+  "${bench[@]}" replay "$ref" "${primary[@]}" --samples --mode shortlist \
+    > "$work/reference-$dtype-shortlist.json"
+done
+"${bench[@]}" replay "$ref" "${g[@]}" --samples > "$work/reference-large.json"
+```
+
+The paired replays require identical responses to every query in
+each fresh process. Compare the single shortlist controls with
+the original candidate runs using the two response digests.
+
+```bash
+check_responses() {
+  python3 -B - "$1" "$2" <<'PY'
+import json, sys
+def fingerprints(path):
+    with open(path) as file:
+        run = json.load(file)
+    return run["index"], [run["responses"][t]["digest"] for t in ("semantic_search", "search")]
+if fingerprints(sys.argv[1]) != fingerprints(sys.argv[2]):
+    raise ValueError("different index or responses")
+PY
+}
+for dtype in bf16 f32; do
+  check_responses "$work/reference-$dtype-shortlist.json" "$work/scifact-$dtype-shortlist.json"
+  check_responses "$work/scifact-$dtype-unfused.json" "$work/scifact-$dtype-resident.json"
+done
+check_responses "$work/reference-large.json" "$work/scidocs-bf16-auto.json"
+```
+
 ## Check fresh indexing
 
 Use `lmdb==3.0.0` in the same Python environment. Put the temporary

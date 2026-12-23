@@ -44,6 +44,13 @@
       "features": ["cuda"],
       "binary_sha256": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010"
     },
+    "unfused_diagnostic": {
+      "revision": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
+      "patch": "docs/benchmarks/cuda/unfused.patch",
+      "patch_sha256": "4156cd4fc55af33083d8f9dfa05133fd7650c848a69c2a7a493bd44644d9c9bf",
+      "features": ["cuda"],
+      "binary_sha256": "a97d2ef9a84c3180f9120c2c86afe5468869fa0d9195abf67b3c5e8df5a0e294"
+    },
     "cpu": {
       "revision": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
       "features": [],

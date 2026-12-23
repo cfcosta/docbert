@@ -482,6 +482,35 @@ for tool in memcheck initcheck synccheck racecheck; do
 done
 ```
 
+### Whole pipeline without the custom kernels
+
+The [diagnostic patch](benchmarks/cuda/unfused.patch) targets
+`b4d6c3e84a72`. Apply it in a disposable tree. It disables all nine
+DocBERT CUDA translation units in the installed executable, including
+both the centroid and document reductions in `maxsim.cu`. The release
+and reference use the same precision, corrected attention windows,
+FlashAttention eligibility, pooling, storage format and search policy.
+
+- The encoder copies contiguous Q, K and V tensors and runs separate
+  Candle operations for rotary embedding, residual addition and
+  normalization, GeGLU, scaling, masking and softmax.
+- PLAID uses Candle for GEMM, distance arithmetic and packing. Rust
+  checks finite distances and scans left to right for the first
+  minimum. This avoids relying on a library's tie convention.
+- The decoder widens bytes to U32 before looking up residuals with
+  Candle. Both search paths keep the F32 dot products on the device.
+  Rust reduces the centroid interactions and the document scores on
+  the host, including the cached case.
+
+The [reproduction steps](benchmarks/release/README.md#disable-the-custom-kernels)
+check the executable, compare fresh stored vectors and codebooks, then
+isolate query processing on one index. This is a differential test
+against the original operations at fixed precision. It shares Candle,
+cuBLAS, the model loader and the attention policy with the candidate.
+Use the [independent encoder](#independent-encoder-reference) and
+[CPU scorer](benchmarks/release/README.md#check-the-rankings-and-the-stored-scores)
+to test the shared computations separately.
+
 ### F32 scaled and masked softmax
 
 In `b4d6c3e84a72`, one warp keeps a row of attention scores in registers
