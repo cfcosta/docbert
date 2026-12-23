@@ -3,6 +3,7 @@ use candle_core::{
     CpuStorage,
     CudaStorage,
     CustomOp2,
+    CustomOp3,
     Device,
     Layout,
     Result,
@@ -83,6 +84,20 @@ impl Segments {
         }
         Ok(scores.apply_op2_no_bwd(&self.offsets, &MaxSim)?)
     }
+
+    /// One row of the score matrix per centroid, one ID per token.
+    pub(super) fn centroid_totals(
+        &self,
+        scores: &Tensor,
+        ids: &Tensor,
+    ) -> crate::Result<Tensor> {
+        if ids.dims1()? != self.rows {
+            return Err(crate::PlaidError::InvalidIndex(
+                "MaxSim centroid ID count changed".into(),
+            ));
+        }
+        Ok(scores.apply_op3_no_bwd(&self.offsets, ids, &CentroidMaxSim)?)
+    }
 }
 
 pub(super) fn read(totals: &Tensor) -> crate::Result<Vec<f32>> {
@@ -125,69 +140,128 @@ impl CustomOp2 for MaxSim {
         offsets: &CudaStorage,
         ol: &Layout,
     ) -> Result<(CudaStorage, Shape)> {
-        let (rows, queries) = sl.shape().dims2()?;
-        let count = ol.shape().dims1()?;
-        let device = scores.device();
-        if count < 2
-            || count > u32::MAX as usize
-            || rows == 0
-            || queries == 0
-            || queries > i32::MAX as usize
-            || sl.shape().elem_count() > u32::MAX as usize
-            || !sl.is_contiguous()
-            || !ol.is_contiguous()
-            || device.id() != offsets.device().id()
-        {
-            candle_core::bail!("unsupported CUDA MaxSim layout")
-        }
-        let (CudaStorageSlice::F32(scores), CudaStorageSlice::U32(offsets)) =
-            (&scores.slice, &offsets.slice)
-        else {
-            candle_core::bail!(
-                "CUDA MaxSim requires F32 scores and U32 offsets"
-            )
-        };
-        let function = device.get_or_load_custom_func(
-            "maxsim_f32",
-            "docbert_segmented_maxsim",
-            include_str!(concat!(env!("OUT_DIR"), "/maxsim.ptx")),
-        )?;
-        let scores =
-            scores.slice(sl.start_offset()..sl.start_offset() + rows * queries);
-        let offsets =
-            offsets.slice(ol.start_offset()..ol.start_offset() + count);
-        // Lane zero of every in-range warp writes exactly one total.
-        let mut out = unsafe { device.alloc::<f32>(count - 1)? };
-        let (rows, nq, docs) =
-            (rows as u32, queries as u32, (count - 1) as u32);
-        let mut launch = function.builder();
-        launch
-            .arg(&scores)
-            .arg(&offsets)
-            .arg(&mut out)
-            .arg(&rows)
-            .arg(&nq)
-            .arg(&docs);
-        // Four full warps per block. Row bounds are checked on device.
-        // The matrix fits u32, and rounding queries up to 32 cannot wrap.
-        unsafe {
-            launch.launch(LaunchConfig {
-                grid_dim: (docs.div_ceil(4), 1, 1),
-                block_dim: (128, 1, 1),
-                shared_mem_bytes: 0,
-            })
-        }
-        .w()?;
-        #[cfg(test)]
-        DISPATCHES.set(DISPATCHES.get() + 1);
-        Ok((
-            CudaStorage {
-                slice: CudaStorageSlice::F32(out),
-                device: device.clone(),
-            },
-            Shape::from(count - 1),
-        ))
+        launch(scores, sl, offsets, ol, None)
     }
+}
+
+struct CentroidMaxSim;
+
+impl CustomOp3 for CentroidMaxSim {
+    fn name(&self) -> &'static str {
+        "docbert_centroid_maxsim"
+    }
+
+    fn cpu_fwd(
+        &self,
+        _: &CpuStorage,
+        _: &Layout,
+        _: &CpuStorage,
+        _: &Layout,
+        _: &CpuStorage,
+        _: &Layout,
+    ) -> Result<(CpuStorage, Shape)> {
+        candle_core::bail!("CUDA centroid MaxSim requires CUDA storage")
+    }
+
+    fn cuda_fwd(
+        &self,
+        scores: &CudaStorage,
+        sl: &Layout,
+        offsets: &CudaStorage,
+        ol: &Layout,
+        ids: &CudaStorage,
+        il: &Layout,
+    ) -> Result<(CudaStorage, Shape)> {
+        launch(scores, sl, offsets, ol, Some((ids, il)))
+    }
+}
+
+fn launch(
+    scores: &CudaStorage,
+    sl: &Layout,
+    offsets: &CudaStorage,
+    ol: &Layout,
+    indexed: Option<(&CudaStorage, &Layout)>,
+) -> Result<(CudaStorage, Shape)> {
+    let (matrix_rows, queries) = sl.shape().dims2()?;
+    let count = ol.shape().dims1()?;
+    let device = scores.device();
+    if count < 2
+        || count > u32::MAX as usize
+        || matrix_rows == 0
+        || queries == 0
+        || queries > i32::MAX as usize
+        || sl.shape().elem_count() > u32::MAX as usize
+        || !sl.is_contiguous()
+        || !ol.is_contiguous()
+        || device.id() != offsets.device().id()
+    {
+        candle_core::bail!("unsupported CUDA MaxSim layout")
+    }
+    let (CudaStorageSlice::F32(scores), CudaStorageSlice::U32(offsets)) =
+        (&scores.slice, &offsets.slice)
+    else {
+        candle_core::bail!("CUDA MaxSim requires F32 scores and U32 offsets")
+    };
+    let (rows, ids, kernel) = if let Some((ids, il)) = indexed {
+        let len = il.shape().dims1()?;
+        if len == 0
+            || len > u32::MAX as usize
+            || !il.is_contiguous()
+            || device.id() != ids.device().id()
+        {
+            candle_core::bail!("unsupported CUDA centroid ID layout")
+        }
+        let CudaStorageSlice::U32(ids) = &ids.slice else {
+            candle_core::bail!("CUDA centroid MaxSim requires U32 IDs")
+        };
+        let view = ids.slice(il.start_offset()..il.start_offset() + len);
+        (len, Some(view), "centroid_maxsim_f32")
+    } else {
+        (matrix_rows, None, "maxsim_f32")
+    };
+    let function = device.get_or_load_custom_func(
+        kernel,
+        "docbert_segmented_maxsim",
+        include_str!(concat!(env!("OUT_DIR"), "/maxsim.ptx")),
+    )?;
+    let scores = scores
+        .slice(sl.start_offset()..sl.start_offset() + matrix_rows * queries);
+    let offsets = offsets.slice(ol.start_offset()..ol.start_offset() + count);
+    // Lane zero of every in-range warp writes exactly one total.
+    let mut out = unsafe { device.alloc::<f32>(count - 1)? };
+    let (rows, nq, docs) = (rows as u32, queries as u32, (count - 1) as u32);
+    let mut launch = function.builder();
+    launch
+        .arg(&scores)
+        .arg(&offsets)
+        .arg(&mut out)
+        .arg(&rows)
+        .arg(&nq)
+        .arg(&docs);
+    let centers = matrix_rows as u32;
+    if let Some(ids) = &ids {
+        launch.arg(ids).arg(&centers);
+    }
+    // Four full warps per block. Row bounds are checked on device.
+    // The matrix fits u32, and rounding queries up to 32 cannot wrap.
+    unsafe {
+        launch.launch(LaunchConfig {
+            grid_dim: (docs.div_ceil(4), 1, 1),
+            block_dim: (128, 1, 1),
+            shared_mem_bytes: 0,
+        })
+    }
+    .w()?;
+    #[cfg(test)]
+    DISPATCHES.set(DISPATCHES.get() + 1);
+    Ok((
+        CudaStorage {
+            slice: CudaStorageSlice::F32(out),
+            device: device.clone(),
+        },
+        Shape::from(count - 1),
+    ))
 }
 
 #[cfg(test)]
@@ -278,6 +352,31 @@ mod tests {
         assert_eq!(&result[..3], &[-6., 0., -4.]);
         assert!(result[3].is_nan());
         assert!(scores.t()?.apply_op2_no_bwd(&offsets, &MaxSim).is_err());
+
+        let ids = Tensor::from_slice(&[99u32, 2, 0, 1, 99], 5, &device)?
+            .narrow(0, 1, 3)?;
+        let result = scores
+            .apply_op3_no_bwd(&offsets, &ids, &CentroidMaxSim)?
+            .to_vec1::<f32>()?;
+        assert_eq!(&result[..3], &[-4., 0., -6.]);
+        assert!(result[3].is_nan());
+        assert!(
+            scores
+                .t()?
+                .apply_op3_no_bwd(&offsets, &ids, &CentroidMaxSim)
+                .is_err()
+        );
+        assert!(
+            scores
+                .apply_op3_no_bwd(
+                    &offsets,
+                    &ids.to_dtype(candle_core::DType::F32)?,
+                    &CentroidMaxSim
+                )
+                .is_err()
+        );
+        let segments = Segments::new(&[0, 2], 2, &device)?;
+        assert!(segments.centroid_totals(&scores, &ids).is_err());
         Ok(())
     }
 }

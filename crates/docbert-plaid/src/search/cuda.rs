@@ -61,31 +61,7 @@ impl Decoder {
         let rows = ctx.total_tokens;
         let stride = index.codec.packed_bytes();
         let docs = ctx.candidate_idxs;
-        // Exhaustive and consecutive candidates already occupy one
-        // contiguous run. Only gather scattered IDs in shortlist order.
-        let (ids, bytes) = if !docs.is_empty()
-            && docs.windows(2).all(|w| w[1] == w[0] + 1)
-        {
-            let start = index.doc_offsets[docs[0]];
-            let end = index.doc_offsets[docs[docs.len() - 1] + 1];
-            offsets
-                .extend(docs.iter().map(|&i| index.doc_offsets[i + 1] - start));
-            (
-                Cow::Borrowed(&index.doc_centroid_ids[start..end]),
-                Cow::Borrowed(
-                    &index.doc_residual_bytes[start * stride..end * stride],
-                ),
-            )
-        } else {
-            let mut ids = Vec::with_capacity(rows);
-            let mut bytes = Vec::with_capacity(rows * stride);
-            for &i in docs {
-                ids.extend_from_slice(index.doc_centroid_ids(i));
-                bytes.extend_from_slice(index.doc_residual_bytes(i));
-                offsets.push(ids.len());
-            }
-            (Cow::Owned(ids), Cow::Owned(bytes))
-        };
+        let (ids, bytes) = candidate_rows(index, docs, rows, offsets, stride);
         if ids
             .iter()
             .any(|&i| i as usize >= index.codec.num_centroids())
@@ -98,6 +74,40 @@ impl Decoder {
         let bytes = Tensor::from_slice(&bytes, (rows, stride), ctx.device)?;
         let decoded = self.centers.apply_op3_no_bwd(&ids, &bytes, self)?;
         l2_normalize_rows(&decoded)
+    }
+}
+
+/// A stride of zero requests just the centroid IDs for shortlisting.
+pub(super) fn candidate_rows<'a>(
+    index: &'a Index,
+    docs: &[usize],
+    rows: usize,
+    offsets: &mut Vec<usize>,
+    stride: usize,
+) -> (Cow<'a, [u32]>, Cow<'a, [u8]>) {
+    // Exhaustive and consecutive candidates already occupy one
+    // contiguous run. Only gather scattered IDs in shortlist order.
+    if !docs.is_empty() && docs.windows(2).all(|w| w[1] == w[0] + 1) {
+        let start = index.doc_offsets[docs[0]];
+        let end = index.doc_offsets[docs[docs.len() - 1] + 1];
+        offsets.extend(docs.iter().map(|&i| index.doc_offsets[i + 1] - start));
+        (
+            Cow::Borrowed(&index.doc_centroid_ids[start..end]),
+            Cow::Borrowed(
+                &index.doc_residual_bytes[start * stride..end * stride],
+            ),
+        )
+    } else {
+        let mut ids = Vec::with_capacity(rows);
+        let mut bytes = Vec::with_capacity(rows * stride);
+        for &i in docs {
+            ids.extend_from_slice(index.doc_centroid_ids(i));
+            if stride != 0 {
+                bytes.extend_from_slice(index.doc_residual_bytes(i));
+            }
+            offsets.push(ids.len());
+        }
+        (Cow::Owned(ids), Cow::Owned(bytes))
     }
 }
 

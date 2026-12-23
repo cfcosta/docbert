@@ -35,6 +35,8 @@
 use candle_core::{Device, Tensor};
 
 #[cfg(feature = "cuda")]
+mod centroid;
+#[cfg(feature = "cuda")]
 mod cuda;
 #[cfg(feature = "cuda")]
 mod maxsim;
@@ -420,6 +422,13 @@ fn shortlist_by_approx_score(
 ) -> Result<Vec<usize>> {
     if candidate_idxs.len() <= limit {
         return Ok(candidate_idxs);
+    }
+    #[cfg(feature = "cuda")]
+    if let Some(scores) =
+        centroid::score_if_large(&candidate_idxs, index, qc_scores, n_q, mask)?
+    {
+        let approx = candidate_idxs.into_iter().zip(scores).collect();
+        return Ok(top_indices(approx, limit));
     }
     let mut best = vec![f32::NEG_INFINITY; n_q];
     let approx: Vec<(usize, f32)> = candidate_idxs
