@@ -29,24 +29,25 @@ width. In particular, 64 is not a hard limit on the number of chunks.
 
 ## A separate opportunity after encoding
 
-For fresh indexing, try copying only the valid vectors and the
-strict upper triangle of the token similarity matrix to the CPU.
+The [subsequent implementation and measurements](../embedding/README.md)
+follow the estimate below. Copy only the valid vectors and the strict
+upper triangle of the token similarity matrix to the CPU.
 This applies the principle of [selecting needed rows in Strata](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L1778-L1796)
-after the existing matrix products. See [the transfer](../../../../crates/docbert-core/src/embedding.rs#L147-L184)
-and [Ward pooling's reads](../../../../crates/docbert-core/src/token_pool.rs#L197-L209).
+after the existing matrix products. See [the transfer](../../../../crates/docbert-core/src/embedding/cuda.rs)
+and [Ward pooling's reads](../../../../crates/docbert-core/src/token_pool.rs).
 
-| Corpus  | Current F32 payload | Selected values | Reduction |
-| ------- | ------------------: | --------------: | --------: |
-| SciFact |            4.30 GiB |        1.41 GiB |     67.2% |
-| SciDocs |           16.92 GiB |        4.99 GiB |     70.5% |
+| Corpus  | Dense F32 payload | Selected values | Reduction |
+| ------- | ----------------: | --------------: | --------: |
+| SciFact |          4.30 GiB |        1.41 GiB |     67.2% |
+| SciDocs |         16.92 GiB |        4.99 GiB |     70.5% |
 
 The [byte counts](shapes.json) sum over all submissions. With `b` chunks
-padded to `w` tokens, the current two arrays need `4 × b × w × (128 + w)`
-bytes. For each chunk of valid length `n`, the proposed arrays need
+padded to `w` tokens, the two dense arrays need `4 × b × w × (128 + w)`
+bytes. For each chunk of valid length `n`, the packed arrays need
 `4 × (128 × n + n × (n − 1) / 2)` bytes. These are payload estimates,
 excluding metadata, device packing, CPU unpacking and synchronization.
-They give **no measured speedup**. This could help indexing only.
-It would leave encoder execution time unchanged.
+The byte counts alone cannot predict a speedup. The change affects the
+indexing pipeline after the encoder.
 
 A trial should preserve the original dot-product shapes and precision,
 the full finite-value checks, the order of distances consumed by Ward

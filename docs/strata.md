@@ -1,7 +1,8 @@
 # Strata techniques for DocBERT
 
-This review uses [Niko1221/Strata at dcdffb052c29](https://github.com/Niko1221/Strata/tree/dcdffb052c29d7268b7ada8e3e761ba32f438170)
-on 2026-12-22. The review covers the model families advertised in the
+The first pass used [Niko1221/Strata at dcdffb052c29](https://github.com/Niko1221/Strata/tree/dcdffb052c29d7268b7ada8e3e761ba32f438170)
+on 2026-12-22. The [December 23 update](#changes-through-b931c3063458)
+covers the next 165 commits. The review covers the model families advertised in the
 [model list](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/README.md#models),
 the build targets and matching source paths. The timings below are from
 DocBERT on one RTX 3080 Ti. Strata's generative models were inspected
@@ -10,9 +11,9 @@ at source level. Their token rates would measure a different workload.
 See the [release results](release-results.md) for installed package
 comparisons and the latency and retrieval quality of the default
 configuration. The stage comparisons below use their own baselines.
-The [December 23 encoder follow-up](benchmarks/cuda/encoder/README.md)
-measures a query graph and tests additional document optimizations.
-These are experimental results on the same GPU.
+The [December 23 encoder experiments](benchmarks/cuda/encoder/README.md)
+led to [two changes in the CUDA package](benchmarks/cuda/embedding/README.md).
+We measured those changes separately on the same GPU.
 
 ## How to accept a change
 
@@ -137,7 +138,9 @@ and code that the standard installer never selects.
   [DFly](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/hy4flash_gguf/dfly.cu). Streaming, index
   pools and cached rows are useful patterns for large indexes. Hybrid
   latent attention, n-gram lookups, latent experts and drafting need
-  corresponding trained weights. DeepSeek V4.1-Flash is [retired](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/DEEPSEEK41.md).
+  corresponding trained weights. The original DeepSeek V4.1-Flash
+  [was retired](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/docs/DEEPSEEK41.md).
+  See the separate 1214 implementation below.
 
 ### Vision, image conditioning and shared runtime
 
@@ -189,17 +192,60 @@ Four other patterns recur across these families.
    provide no guarantee against DocBERT's sequential F32 dots. Keep those
    dots intact and verify every score bit.
 
-## Which encoder change to try next
+## Changes through b931c3063458
 
-Start with [Strata's graph replay](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L2274-L2306)
-for repeated single-query GTE embeddings in BF16. Keep the existing
-48-row shape, update the input IDs, mask and key length in device
-buffers, and return an independent result. The [query prototype](benchmarks/cuda/encoder/README.md)
+On December 23 I checked the [upstream change list](https://github.com/Niko1221/Strata/compare/dcdffb052c29d7268b7ada8e3e761ba32f438170...b931c30634583e5db46bb8ef95433b13d588c249).
+Git reported 570 paths with `git diff --no-renames --name-status`,
+including 293 under `engine/`. I checked the [updated model list](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/README.md#models)
+and followed the changes relevant to CUDA inference, staging and
+correctness. The original Q4Lite examples used for query replay and
+row selection did not change.
+
+- **DeepSeek-V4.1-Flash-1214** has a new [optional build target](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/CMakeLists.txt#L1441-L1446).
+  Its [text engine](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/dsv41/ds4_model.cu#L807-L847) streams
+  expert weights through a ring of slots and overlaps chunks using
+  pinned buffers. GTE's weights fit on this card and there are no routed
+  experts. Its [vision encoder](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/dsv41/ds4_vision.cu#L989-L1049)
+  splits projections and attention into bounded tiles. The RMS
+  normalization, SiLU gate and precision choices would change GTE's
+  outputs. Even an apparently harmless change in projection shape
+  [failed the embedding check](benchmarks/cuda/encoder/documents.md).
+- **Glimmer** gained an optional BF16 vision path. It can [retain
+  weights](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_vision_cuda.cu#L1283-L1366)
+  or [alternate two buffers](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_vision_cuda.cu#L1566-L1623)
+  and fence the copies with CUDA events. The [attention and MLP](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_vision_cuda.cu#L1634-L1729)
+  use image positions, their own rounding boundaries and a different
+  activation. The [SM 86 tiles](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_tiled_sm86.cuh#L1-L22)
+  target quantized weights. Sharing the GPU architecture does not
+  establish numerical equivalence. Its [batched output copy](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_engine.cu#L7843-L7898)
+  groups results before a single wait. DocBERT now follows that
+  principle in the transfer to pooling.
+- **NemoChonk** [waits before overwriting a pinned embedding buffer](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/nemochonk/ncx/ncx_main.cu#L1380-L1390).
+  This is the key constraint on a potential next step. To overlap
+  readback with the next batch, each buffer needs separate ownership
+  until both CUDA and the CPU consumer finish. The existing pipeline
+  already overlaps CPU pooling and storage with the next encode.
+  Start by measuring the remaining readback cost before adding buffers.
+- **Shared runtime** fixes track [output state per captured graph](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/include/strata/core/verify_bitplane_state.hpp#L1-L12)
+  and [scratch per device](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/include/strata/core/per_device_scratch.hpp#L1-L38).
+  DocBERT binds a single graph to its model and worker and copies each
+  result before reuse. Reusing a graph keyed only by sequence length
+  across models could capture stale weight or output pointers.
+  Intel [Qwen4 INT8 tests](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/sycl/src/prefill/qwen4_gguf_i8_parity.cpp),
+  Metal paths and HIP dispatch changes give no CUDA BF16 timings.
+
+## Query replay and document indexing
+
+[Strata's graph replay](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L2274-L2306)
+applies to repeated single-query GTE embeddings in BF16. DocBERT keeps
+the existing 48-row shape, updates the input IDs, mask and key length
+in device buffers, and returns an independent result. The
+[query prototype](benchmarks/cuda/encoder/README.md)
 records warm p50, p99 and p100, first-call costs, controls and exact
 output checks. Replay improved p50 in 46/48 process pairs. The slowest
-SciFact call took longer on both attempts. Test this behind an opt-in
-switch first. Verify fallback, memory use, model reloads and full MCP
-latency before enabling it by default.
+SciFact call took longer on both attempts. The [MCP setting](mcp.md#cuda-query-replay)
+is opt-in. The [package study](benchmarks/cuda/embedding/README.md)
+separates first use, warm encoding, tool latency and memory.
 
 For [document embedding](benchmarks/cuda/encoder/documents.md), keep
 the current projection shape. Shrinking the projection changed 99,493
@@ -208,8 +254,9 @@ reuse and rotary specialization preserved the checked outputs, but
 their timing advantage was small relative to the controls. Only
 2 of 141 SciFact batches and 6 of 587 SciDocs batches could reuse
 an earlier graph under the [tested shape rule](benchmarks/cuda/encoder/shapes.md).
-The next indexing experiment is to transfer only the values consumed
-by pooling, after the unchanged matrix products.
+The [CUDA transfer kernel](../crates/docbert-core/src/embedding/pack.cu)
+selects the values consumed by pooling after the unchanged matrix
+products. It still checks every value for NaNs and infinities.
 
 ## Read Q, K and V from one projection
 

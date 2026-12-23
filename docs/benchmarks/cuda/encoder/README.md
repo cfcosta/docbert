@@ -1,18 +1,20 @@
 # CUDA encoder experiments, 2026-12-23
 
-These are isolated experiments on the BF16 GTE encoder. No change here
-affects the installed MCP server. See the [release measurements](../../../release-results.md)
-for that package and the [Strata review](../../../strata.md) for earlier work.
+These are the original isolated experiments on the BF16 GTE encoder.
+For the subsequent implementation, see [query replay and indexing](../embedding/README.md).
+See the [release measurements](../../../release-results.md) for the installed
+packages and the [Strata review](../../../strata.md) for earlier work.
 For bulk encoding, see the [document kernel trials](documents.md)
 and [batch shapes in fresh indexes](shapes.md).
 
 ## One graph for padded singleton queries
 
-Try CUDA graph replay behind an opt-in switch for the warm single-query
-encoder. Replay lowered p50 in **46 of 48** process pairs across two
+In the prototype, CUDA graph replay lowered the warm single-query
+encoder p50 in **46 of 48** process pairs across two
 corpora and two rounds. It saved 0.18–0.25 ms per median query. The
 slowest SciFact call took longer with replay in both rounds, and the
-first call usually cost more. No production switch exists yet.
+first call usually cost more. These results motivated the
+[opt-in setting](../../../mcp.md#cuda-query-replay).
 
 ### Warm latency in the first round
 
@@ -91,11 +93,11 @@ Each replay copies the output into independent storage before trimming.
 
 This uses one per-thread stream and one model in one process. A trial
 on a separate explicit stream hit `CUDA_ERROR_STREAM_CAPTURE_ISOLATION`.
-A production port needs ownership of the stream, buffers and model for
-the graph lifetime, a fallback when capture fails, and tests for model
-reloads, concurrent requests and memory pressure. Measure the impact on
-the MCP cache budget and full tool latency before enabling it. The probe
-fails immediately on an unsupported configuration or driver error.
+The probe fails immediately on an unsupported configuration or driver
+error. The [implementation](../../../../crates/docbert-pylate/src/query_graph.rs)
+keeps the stream, buffers and model references on one worker and retries
+the original request eagerly on failure. Its performance and error
+handling need separate measurements.
 
 ### Correctness and sampling
 
