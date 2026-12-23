@@ -1,0 +1,31 @@
+{
+  "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+  "dtype": "bf16",
+  "queries": 300,
+  "scores": 2700000,
+  "max_abs_cpu_cuda": 1.9073486328125e-5,
+  "max_abs_shortlist_full_cuda": 7.62939453125e-6,
+  "different_cpu_top1": [],
+  "different_cpu_top10_order": [],
+  "different_cpu_top10_set": [],
+  "recall_losses_shortlist_full_cpu_ranks": {
+    "1175": {
+      "31272411": [5, 14, 14]
+    },
+    "13": {
+      "1606628": [10, 20, 20]
+    },
+    "132": {
+      "7975937": [5, 11, 11]
+    },
+    "275": {
+      "14241418": [10, 13, 13]
+    },
+    "690": {
+      "18750453": [8, 17, 17]
+    },
+    "830": {
+      "1897324": [6, 16, 16]
+    }
+  }
+}
