@@ -1,0 +1,46 @@
+--- a/crates/docbert-pylate/src/modernbert.rs
++++ b/crates/docbert-pylate/src/modernbert.rs
+@@ -1136,5 +1136,17 @@
+                 .narrow(1, 0, width);
+         }
+-        let xs = xs.apply(&self.word_embeddings)?;
++        let width = xs.dim(1)?;
++        let total = valid_lens.iter().sum::<usize>();
++        let mut take = Vec::with_capacity(total);
++        let mut scatter = Vec::with_capacity(valid_lens.len()*width);
++        for (i, &len) in valid_lens.iter().enumerate() {
++            let first = (i*width) as u32;
++            let dst = take.len() as u32;
++            take.extend(first..first + len as u32);
++            scatter.extend(dst..dst + len as u32);
++            scatter.resize(scatter.len()+width-len, total as u32);
++        }
++        let ids = Tensor::from_vec(take, total, xs.device())?;
++        let xs = xs.flatten_all()?.index_select(&ids, 0)?.apply(&self.word_embeddings)?;
+         let (seqlens, max_seq_len) =
+             cumulative_seqlens(valid_lens, xs.device())?;
+@@ -1143,5 +1155,5 @@
+         let window = flash_window(max_seq_len, self.local_attention_size);
+         let mut packed_xs =
+-            pack_varlen_bsd(&xs, valid_lens)?.apply(&self.norm)?;
++            xs.apply(&self.norm)?;
+         let mut pending = None;
+         for layer in self.layers.iter() {
+@@ -1172,11 +1184,10 @@
+                 None => packed_xs.apply(&self.final_norm)?,
+             };
+-            // Zero padding remains positive zero under the zero-bias CUDA norm.
+-            return unpack_varlen_bsd(
+-                &normalized,
+-                valid_lens,
+-                max_seq_len,
+-                xs.device(),
+-            );
++            assert_eq!(width, max_seq_len);
++            let dim = normalized.dim(1)?;
++            let zero = Tensor::zeros((1, dim), normalized.dtype(), xs.device())?;
++            let rows = Tensor::from_vec(scatter, valid_lens.len()*width, xs.device())?;
++            return Tensor::cat(&[&normalized, &zero], 0)?.index_select(&rows, 0)?
++                .reshape((valid_lens.len(), width, dim));
+         }
+         if let Some(pending) = pending {

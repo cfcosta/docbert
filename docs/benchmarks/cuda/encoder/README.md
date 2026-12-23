@@ -3,6 +3,8 @@
 These are isolated experiments on the BF16 GTE encoder. No change here
 affects the installed MCP server. See the [release measurements](../../../release-results.md)
 for that package and the [Strata review](../../../strata.md) for earlier work.
+For bulk encoding, see the [document kernel trials](documents.md)
+and [batch shapes in fresh indexes](shapes.md).
 
 ## One graph for padded singleton queries
 

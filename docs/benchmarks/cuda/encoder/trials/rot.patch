@@ -1,0 +1,30 @@
+--- a/crates/docbert-pylate/src/kernels/rope_pair.cu
++++ b/crates/docbert-pylate/src/kernels/rope_pair.cu
+@@ -26,10 +26,21 @@
+     unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+     if (i >= count / 2) return;
+-    unsigned int row = i / (dim / 2), col = i % (dim / 2);
+-    unsigned int a = row * dim + col, b = a + dim / 2;
+-    // Query tables broadcast across batches; packed inputs have batch size one.
+-    unsigned int token = row / heads;
+-    unsigned int gap = token * token_gap;
+-    unsigned int cs = (token % tokens) * (dim / 2) + col;
++    unsigned int a, b, gap, cs;
++    if (dim == 64 && heads == 12 && count / 768u == tokens) {
++        // One warp per head. Packed tokens already carry gathered angles.
++        const unsigned int lane = i % 32u;
++        const unsigned int token = i / 384u;
++        a = (i / 32u) * 64u + lane;
++        b = a + 32u;
++        gap = token * token_gap;
++        cs = token * 32u + lane;
++    } else {
++        const unsigned int row = i / (dim / 2), col = i % (dim / 2);
++        const unsigned int token = row / heads;
++        a = row * dim + col;
++        b = a + dim / 2;
++        gap = token * token_gap;
++        cs = (token % tokens) * (dim / 2) + col;
++    }
+     unsigned short c = cos[cs], s = sin[cs];
+     unsigned short q0 = q[a + gap], q1 = q[b + gap], k0 = k[a + gap], k1 = k[b + gap];

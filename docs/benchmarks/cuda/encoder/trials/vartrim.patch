@@ -1,0 +1,9 @@
+--- a/crates/docbert-pylate/src/model.rs
++++ b/crates/docbert-pylate/src/model.rs
+@@ -902,5 +902,5 @@
+             {
+                 let seq_len = batch.token_ids.dim(1)?;
+-                if batch.valid_lens.iter().all(|&len| len == seq_len) {
++                if batch.valid_lens.iter().all(|&len| len == seq_len) && seq_len == self.query_length {
+                     model.forward_unmasked(&batch.token_ids)?
+                 } else {

@@ -1,0 +1,15 @@
+--- a/crates/docbert-pylate/src/model.rs
++++ b/crates/docbert-pylate/src/model.rs
+@@ -1136,5 +1136,11 @@
+         ));
+
+-        let padding_params = if is_query {
++        let trim = is_query
++            && !self.do_query_expansion
++            && texts.len() == 1
++            && self.device.is_cuda()
++            && self.dtype == DType::BF16
++            && matches!(self.model, BaseModel::ModernBert(_));
++        let padding_params = if is_query && !trim {
+             PaddingParams {
+                 strategy: PaddingStrategy::Fixed(max_length),

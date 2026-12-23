@@ -1,0 +1,105 @@
+--- a/crates/docbert-pylate/src/model.rs
++++ b/crates/docbert-pylate/src/model.rs
+@@ -830,4 +830,48 @@
+                 batch_start = batch_end;
+             }
++            #[cfg(feature = "cuda")]
++            if self.device.is_cuda() && self.dtype == DType::BF16 && self.batch_worker.is_none() {
++                if let BaseModel::ModernBert(model) = &self.model {
++                    if batch_sizes.iter().scan(0usize, |start, &size| {
++                        let ragged = sorted_encodings[*start].get_ids().len()
++                            != sorted_encodings[*start + size - 1].get_ids().len();
++                        *start += size;
++                        Some(ragged)
++                    }).all(|ragged| ragged) {
++                        let mut offsets = Vec::with_capacity(inverse_len);
++                        let mut pos = 0u32;
++                        let mut inputs = sorted_encodings.as_slice();
++                        for &size in &batch_sizes {
++                            let (part, rest) = inputs.split_at(size);
++                            inputs = rest;
++                            let mut ids = Vec::new();
++                            let mut lengths = Vec::new();
++                            for enc in part {
++                                let tokens = enc.get_ids();
++                                offsets.push(pos);
++                                pos += tokens.len() as u32;
++                                ids.extend_from_slice(tokens);
++                                lengths.push(tokens.len());
++                            }
++                            let len = ids.len();
++                            let ids = Tensor::from_vec(ids, len, &self.device)?;
++                            let hidden = model.probe_packed(&ids, &lengths)?;
++                            all_embeddings.push(normalize_l2(&self.project(&hidden)?)?);
++                        }
++                        let width = lengths.iter().copied().max().unwrap() as usize;
++                        let dim = all_embeddings[0].dim(1)?;
++                        let mut gather = Vec::with_capacity(inverse_len * width);
++                        for (&source, &len) in inverse.iter().zip(&lengths) {
++                            let first = offsets[source as usize];
++                            gather.extend(first..first + len);
++                            gather.resize(gather.len() + width - len as usize, pos);
++                        }
++                        all_embeddings.push(Tensor::zeros((1, dim), DType::F32, &self.device)?);
++                        let rows = Tensor::from_vec(gather, inverse_len * width, &self.device)?;
++                        let out = Tensor::cat(&all_embeddings, 0)?.index_select(&rows, 0)?;
++                        return Ok((out.reshape((inverse_len, width, dim))?, lengths));
++                    }
++                }
++            }
+             let mut remaining_encodings = sorted_encodings.as_mut_slice();
+             for pair in batch_sizes.chunks(2) {
+--- a/crates/docbert-pylate/src/modernbert.rs
++++ b/crates/docbert-pylate/src/modernbert.rs
+@@ -1191,2 +1191,51 @@
+         xs.apply(&self.final_norm)
++    }
++
++    #[cfg(feature = "cuda")]
++    pub(crate) fn probe_packed(
++        &self,
++        xs: &Tensor,
++        valid_lens: &[usize],
++    ) -> Result<Tensor> {
++        assert!(self.can_use_flash());
++        assert_eq!(xs.dims1()?, valid_lens.iter().sum::<usize>());
++        let xs = xs.apply(&self.word_embeddings)?;
++        let (seqlens, max_seq_len) =
++            cumulative_seqlens(valid_lens, xs.device())?;
++        let positions =
++            self.cached_packed_positions(valid_lens, xs.device())?;
++        let window = flash_window(max_seq_len, self.local_attention_size);
++        let mut packed_xs =
++            xs.apply(&self.norm)?;
++        let mut pending = None;
++        for layer in self.layers.iter() {
++            let effective_window =
++                window.filter(|_| layer.uses_local_attention);
++            let (residual, mlp_out) = layer.forward_varlen_packed_input(
++                &packed_xs,
++                pending.as_ref(),
++                valid_lens,
++                &positions,
++                &seqlens,
++                max_seq_len,
++                effective_window,
++            )?;
++            packed_xs = residual;
++            pending = Some(mlp_out);
++        }
++        if packed_xs.device().is_cuda() && packed_xs.dtype() == DType::BF16 {
++            let normalized = match pending {
++                Some(pending) => {
++                    crate::residual_norm_cuda::add_and_normalize(
++                        &packed_xs,
++                        &pending,
++                        &self.final_norm,
++                    )?
++                    .1
++                }
++                None => packed_xs.apply(&self.final_norm)?,
++            };
++            return Ok(normalized);
++        }
++        unreachable!()
+     }

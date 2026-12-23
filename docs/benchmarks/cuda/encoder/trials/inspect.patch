@@ -1,0 +1,34 @@
+--- a/crates/docbert-pylate/src/model.rs
++++ b/crates/docbert-pylate/src/model.rs
+@@ -1034,4 +1034,31 @@
+         };
+         let projected_embeddings = self.project(&token_embeddings)?;
++        if has_padding {
++            let width = batch.max_valid_len;
++            let positions: Vec<u32> = batch.valid_lens.iter().enumerate()
++                .flat_map(|(i, &n)| (0..n).map(move |j| (i * width + j) as u32)).collect();
++            let total = positions.len();
++            let map = Tensor::from_vec(positions, total, &self.device)?;
++            let packed = token_embeddings.flatten_to(1)?.index_select(&map, 0)?;
++            let stock = projected_embeddings.flatten_to(1)?.index_select(&map, 0)?;
++            let trial = self.project(&packed)?;
++            let normalized = normalize_l2(&projected_embeddings)?.flatten_to(1)?.index_select(&map, 0)?;
++            let norm_same = normalize_l2(&stock)?;
++            let norm_trial = normalize_l2(&trial)?;
++            let analyze = |a: &Tensor,b:&Tensor| -> candle_core::Result<(usize,usize)>{
++                let dim = a.dim(1)?;
++                let a = a.flatten_all()?.to_vec1::<f32>()?;
++                let b = b.flatten_all()?.to_vec1::<f32>()?;
++                assert_eq!(a.len(), b.len());
++                let n = a.iter().zip(&b).filter(|(x,y)|x.to_bits()!=y.to_bits()).count();
++                let rows = a.chunks(dim).zip(b.chunks(dim))
++                    .filter(|(x,y)|x.iter().zip(*y).any(|(x,y)|x.to_bits()!=y.to_bits())).count();
++                Ok((n,rows))
++            };
++            eprintln!("{}",serde_json::json!({"rows":total,"padded":width*batch.valid_lens.len(),
++               "projection":analyze(&stock,&trial)?,
++               "same_projection_norm":analyze(&normalized,&norm_same)?,
++               "trial_norm":analyze(&normalized,&norm_trial)?}));
++        }
+         self.finalize_embeddings(
+             &projected_embeddings,
