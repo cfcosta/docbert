@@ -1,0 +1,171 @@
+"""Compare GTE BF16 queries with one CUDA graph in a disposable build."""
+
+import argparse
+import gzip
+import hashlib
+import json
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts"))
+from scifact import DATASETS, read_archive
+
+MODEL = json.loads((ROOT / "docs/benchmarks/release/builds.json").read_text())["model"]
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def stats(times):
+    ordered = sorted(times)
+    return {
+        "first_ms": times[0] / 1e6,
+        "p50_ms": statistics.median(times) / 1e6,
+        "p95_ms": ordered[len(times) * 95 // 100] / 1e6,
+        "total_ms": sum(times) / 1e6,
+    }
+
+
+def summarize(report):
+    dataset = report["dataset"]
+    digest, _, n, _ = DATASETS[dataset]
+    if (report["archive"], report["model"]) != (digest, MODEL["model"]):
+        raise ValueError("unexpected fixture")
+    lengths = report["lengths"]
+    if len(lengths) != n or not all(1 <= x <= 48 for x in lengths):
+        raise ValueError("invalid query lengths")
+    pairs = report["pairs"]
+    if len(pairs) < 2 or len(pairs) % 2:
+        raise ValueError("need an even number of pairs")
+    for i, pair in enumerate(pairs):
+        if "".join(pair) != ("ab", "ba")[i % 2]:
+            raise ValueError("incorrect process order")
+        for side, run in pair.items():
+            if run["graph"] != (side == "b" and not report["control"]):
+                raise ValueError("unexpected graph dispatch")
+            if run["sha256"] != report["dump_sha256"]:
+                raise ValueError("changed output")
+            if len(run["ns"]) != 2 or any(
+                len(ts) != n or any(x <= 0 for x in ts) for ts in run["ns"]
+            ):
+                raise ValueError("missing or invalid sample")
+    summary = {}
+    for pass_id, name in enumerate(("initial", "warm")):
+        a, b = ([stats(p[side]["ns"][pass_id]) for p in pairs] for side in "ab")
+        summary[name] = {}
+        for metric in a[0]:
+            x, y = ([row[metric] for row in arm] for arm in (a, b))
+            ratios = [u / v for u, v in zip(x, y, strict=True)]
+            summary[name][metric] = {
+                "a": statistics.median(x),
+                "b": statistics.median(y),
+                "median_speedup": statistics.median(ratios),
+                "wins": sum(r > 1 for r in ratios),
+            }
+    return summary
+
+
+def sustained_lead(pair):
+    """First prefix after which the graph stays ahead through the last query."""
+    a, b = (pair[side]["ns"][0] for side in "ab")
+    saved = last_behind = 0
+    for i, (stock, replay) in enumerate(zip(a, b, strict=True), 1):
+        saved += stock - replay
+        if saved <= 0:
+            last_behind = i
+    return last_behind + 1 if last_behind < len(a) else None
+
+
+def measure(args):
+    if args.pairs < 2 or args.pairs % 2:
+        raise ValueError("need an even number of pairs")
+    for name, expected in MODEL["model_files"].items():
+        if sha256(args.model / name) != expected:
+            raise ValueError(f"unexpected {name}")
+    _, queries, judgments = read_archive(args.archive, args.dataset)
+    texts = [queries[k] for k in sorted(judgments)]
+    report = {
+        "dataset": args.dataset,
+        "archive": DATASETS[args.dataset][0],
+        "model": MODEL["model"],
+        "executable": sha256(args.binary),
+        "control": args.control,
+        "pairs": [],
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path, dump = Path(tmp) / "texts.json", Path(tmp) / "out.bin"
+        path.write_text(json.dumps(texts))
+        for i in range(args.pairs):
+            pair = {}
+            for side in ("ab", "ba")[i % 2]:
+                graph = side == "b" and not args.control
+                mode = "graph" if graph else "eager"
+                run = json.loads(
+                    subprocess.check_output([args.binary, args.model, path, mode, dump])
+                )
+                lengths = run.pop("lengths")
+                if report.setdefault("lengths", lengths) != lengths:
+                    raise ValueError("changed lengths")
+                if dump.stat().st_size != 4 * (len(texts) + 128 * sum(lengths)):
+                    raise ValueError("incorrect output size")
+                run["sha256"] = sha256(dump)
+                dump.unlink()
+                if (
+                    run["graph"] != graph
+                    or report.setdefault("dump_sha256", run["sha256"]) != run["sha256"]
+                ):
+                    raise ValueError(f"dispatch or output mismatch in pair {i + 1}")
+                pair[side] = run
+            report["pairs"].append(pair)
+            print(
+                args.dataset,
+                i + 1,
+                {s: stats(r["ns"][1])["p50_ms"] for s, r in pair.items()},
+                file=sys.stderr,
+                flush=True,
+            )
+    report["summary"] = summarize(report)
+    args.out.write_bytes(
+        gzip.compress(json.dumps(report, separators=(",", ":")).encode(), mtime=0)
+    )
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    run = modes.add_parser("run")
+    run.add_argument("binary", type=Path)
+    run.add_argument("model", type=Path)
+    run.add_argument("dataset", choices=DATASETS)
+    run.add_argument("archive", type=Path)
+    run.add_argument("out", type=Path)
+    run.add_argument("--pairs", type=int, default=12)
+    run.add_argument("--control", action="store_true")
+    verify = modes.add_parser("verify")
+    verify.add_argument("reports", nargs="+", type=Path)
+    args = parser.parse_args()
+    if args.mode == "run":
+        print(json.dumps(measure(args)["summary"], indent=2))
+    else:
+        fixtures = {}
+        for path in args.reports:
+            report = json.loads(gzip.decompress(path.read_bytes()))
+            if report["summary"] != summarize(report):
+                raise ValueError(f"summary mismatch in {path}")
+            evidence = report["lengths"], report["dump_sha256"]
+            if fixtures.setdefault(report["dataset"], evidence) != evidence:
+                raise ValueError(f"cross-run output mismatch in {path}")
+            print(path.name, len(report["pairs"]), report["summary"]["warm"]["p50_ms"])
+            if not report["control"]:
+                print("Sustained lead", [sustained_lead(p) for p in report["pairs"]])
+
+
+if __name__ == "__main__":
+    main()
