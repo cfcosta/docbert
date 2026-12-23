@@ -380,6 +380,12 @@ and restoration. Both tools returned the expected error while the
 index was missing. This test covers Linux file replacement between
 queries. The [other databases commit separately](storage.md#plaid-index-and-cuda-cache).
 
+I also kept MCP connected during [real CLI updates](benchmarks/release/README.md#sync-while-mcp-stays-connected)
+to a five-note collection. After indexing, adding, editing, refreshing
+and deleting, all 660 live searches agreed with newly started servers
+across 11 sessions on CPU and CUDA. In a separate F32 trial one
+dispatch could not be classified. Its response also matched.
+
 ## Fresh indexing
 
 On the same SciFact files, [six paired fresh syncs](benchmarks/release/checks/sync.json)

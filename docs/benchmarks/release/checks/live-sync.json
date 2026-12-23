@@ -1,0 +1,154 @@
+{
+  "fixture": {
+    "collection": "notes",
+    "initial": {
+      "bread.md": "Mix sourdough starter with water, flour and salt. Let the dough rise before baking the bread.",
+      "ocean.md": "Marine biologists study fish populations and coral reefs along the coast.",
+      "astronomy.md": "Jupiter is a gas giant with several moons that orbit the planet.",
+      "storage.md": "The database stores records on disk and maintains an index of keys for fast queries.",
+      "music.md": "The orchestra played a symphony with strings, brass and woodwind instruments."
+    },
+    "science_md": {
+      "add": "A rigid airship called a zeppelin used hydrogen gas for buoyancy. The airship carried passengers between continents.",
+      "replace": "A space telescope in orbit collects ultraviolet light from distant galaxies."
+    },
+    "lines_per_file": 5,
+    "queries": ["hydrogen zeppelin airship", "ultraviolet telescope orbit"],
+    "tools": ["bm25_search", "semantic_search", "search"],
+    "limit": 10,
+    "snapshots": ["initial", "add", "replace", "refresh", "delete"]
+  },
+  "runs": {
+    "cpu-f32": {
+      "binary_sha256": "72de40bfa24d92d429ed418ba52e90809df03cd41e0ad10bef755284c51813e2",
+      "sessions_with_dispatch_logs": 1,
+      "live_searches_per_session": 60,
+      "live_status_counts_per_session": 10,
+      "matched_fresh_process_each_time": true,
+      "live_snapshots_per_session": 0,
+      "live_shortlists_per_session": 40,
+      "live_resident_per_session": 0,
+      "versions": [
+        {
+          "phase": "initial",
+          "documents": 5,
+          "index": "9f26a4bc0befdb2cfff39d3c8323fefe719ec367c3984aa41c1bf7b01321d4bd",
+          "responses": "a269db5da66cb4e2fbf4d6c7876112b7ece35035360f3b165e4375c0ff5e2a9e"
+        },
+        {
+          "phase": "add",
+          "documents": 6,
+          "index": "2854eb0d9b226907605ff6bc1be6c12ae52f4ed0e766e982d50a866442b02ab3",
+          "responses": "5460f86287333ad6fca9f00874105b58de07aaef24a6d313518b2f06021377be"
+        },
+        {
+          "phase": "replace",
+          "documents": 6,
+          "index": "0797cc6afa7d23a64ba4fe7fb6a46ed283e8b25ce48322c992d27f431b549660",
+          "responses": "9ae9f2b2d4b8586c7da200a2f339d2287cb734c7f24e802ca24396b5fa2c005f"
+        },
+        {
+          "phase": "refresh",
+          "documents": 6,
+          "index": "475955743080c60fd63b655ac7c1859daac2b550f38846134f4969cf822c154f",
+          "responses": "cc7bbb08436647908a05c7fd786d153e9eb3c87e84ab202a732c38a20a26b164"
+        },
+        {
+          "phase": "delete",
+          "documents": 5,
+          "index": "55b80f45d96a4872f9dae0ef8836adcaeeac2e765479f8742e76638a0531db4a",
+          "responses": "3a492f1632b9e217295461093fc164425a06d5a305f93b0b6fe43a1cabe45e55"
+        }
+      ]
+    },
+    "cuda-bf16": {
+      "binary_sha256": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010",
+      "sessions_with_dispatch_logs": 1,
+      "live_searches_per_session": 60,
+      "live_status_counts_per_session": 10,
+      "matched_fresh_process_each_time": true,
+      "live_snapshots_per_session": 5,
+      "live_shortlists_per_session": 0,
+      "live_resident_per_session": 40,
+      "versions": [
+        {
+          "phase": "initial",
+          "documents": 5,
+          "index": "f5e4a45ce95fcf9e1054c1df4fbd3b5be1a7ee628a0fa6f8e4b8629081e6c572",
+          "responses": "1c1fa7d65d753caf95153a2aab2ff5666779c01deb4c60f0e6f6f9315ae2e3c5"
+        },
+        {
+          "phase": "add",
+          "documents": 6,
+          "index": "500282dcff5605fb9249a682fa032cf85f454cf27f79a409946714f413ca25bb",
+          "responses": "a1eda6cce7678198f5199b839182fc9213925663f2442375e9f08a28091d094f"
+        },
+        {
+          "phase": "replace",
+          "documents": 6,
+          "index": "df2cd3f54c3602038634379633485e5c1e2bfffab1f97f667e8406ec8905d2ad",
+          "responses": "8ab3427992d07c920df3ece9c093839dbc8240b3243e7ad2f9b9b5ef53f508c3"
+        },
+        {
+          "phase": "refresh",
+          "documents": 6,
+          "index": "bcfc99a5171bc9873b37db5fd9dd3390ba9a2c2eb2828734add45ed1df7a30ad",
+          "responses": "2970cace0ba1ef4999a1951fcb547573de9678dfd56956f8f240527e40195826"
+        },
+        {
+          "phase": "delete",
+          "documents": 5,
+          "index": "b4fff0778204ff95e8833f096ed8a0b2e34d266957765754d9bb90817d69358f",
+          "responses": "e0e6709d2eb585d744907d47306ab1871704d5e6e17fbf38a420ba5abccccfdf"
+        }
+      ]
+    },
+    "cuda-f32": {
+      "binary_sha256": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010",
+      "sessions_with_dispatch_logs": 9,
+      "live_searches_per_session": 60,
+      "live_status_counts_per_session": 10,
+      "matched_fresh_process_each_time": true,
+      "live_snapshots_per_session": 5,
+      "live_shortlists_per_session": 0,
+      "live_resident_per_session": 40,
+      "versions": [
+        {
+          "phase": "initial",
+          "documents": 5,
+          "index": "4269b0e9260350cb3e04484971aa5b6fad2bf565eadcb7105492ca91787ac4aa",
+          "responses": "c0b47456d545a7f9f2038a79ab5c794158ec1ef425f61320d0f3af3465111362"
+        },
+        {
+          "phase": "add",
+          "documents": 6,
+          "index": "47d5b1ab0e3480b17a1901d8e1756e5a103fe5a4ff9ac78b85cf6eb925023482",
+          "responses": "2cfd0efa7c893cbb66f471a710d3f843dc54ef9762e65d5f19093519cfe93885"
+        },
+        {
+          "phase": "replace",
+          "documents": 6,
+          "index": "dd83bf2e5ab2d386ed3848c202c8237a140fab545c360a3f1daa7fdad6dab69b",
+          "responses": "3aba55044fbdd83072aa77c9b0696990e20049e85c844396dab119572fb5bfdf"
+        },
+        {
+          "phase": "refresh",
+          "documents": 6,
+          "index": "75222415e164b652187ded8d1895732f53740526ae44c24f6ce2fca53e2648ae",
+          "responses": "c32499e1ad9f03b7a90bf75c8da27b2dc57abab4fa58565a04cd78885b2592f6"
+        },
+        {
+          "phase": "delete",
+          "documents": 5,
+          "index": "eacefa29bfcb2f19fde9f0250d921f720a4927abe85ab67110a4a0c7761c0e86",
+          "responses": "e1afb0a3ee08ea849dca0710f6c58549e4859ce783d5111781446c724a82eb2a"
+        }
+      ],
+      "earlier_untraced_trial": {
+        "live_resident": 39,
+        "unclassified": 1,
+        "matched_fresh_process_each_time": true
+      }
+    }
+  }
+}

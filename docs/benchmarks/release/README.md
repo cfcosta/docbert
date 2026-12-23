@@ -357,6 +357,53 @@ the fresh bytes a second time while keeping the historical reference.
 The check failed on semantic query 1. The [CPU tests](../../../scripts/test_bench_mcp.py)
 also simulate a score-only error and a stale hit after removal.
 
+### Sync while MCP stays connected
+
+The [small live test](checks/live-sync.json) exercises the actual CLI
+writer. It uses the five notes from the [stdio test](../../../tests/mcp_stdio.rs).
+The record includes the exact inputs, index hashes and response hashes.
+The timed SciFact and SciDocs reports exclude this test.
+
+1. Use a new working directory and data directory for each session.
+   Link the GTE snapshot under the built-in model name as in
+   `bench-mcp.py prepare --default-model`. Use six Rayon threads, set
+   `DOCBERT_EMBEDDING_DTYPE` on both processes and leave both PLAID
+   settings unset. Write each string from `fixture.initial` followed
+   by a newline five times to its named file under `notes`.
+2. Register the absolute notes directory with `collection add` and
+   `--name notes`. Connect to `docbert mcp`. Require all six tools
+   and zero documents before the first sync.
+3. Run `sync`. Add `science.md` from `fixture.science_md.add`, then
+   replace its contents using `fixture.science_md.replace`. Use five
+   lines each time and run `sync` after each edit. Next run
+   `rebuild --refresh-embeddings`. Finally delete `science.md` from the
+   temporary collection and run `sync`.
+4. After each of these five commands, check the connected server,
+   a new server on the same data, then the connected server again.
+   At each check call `status`, then each tool in `fixture.tools` for
+   both queries in order, using `limit=10`. Compare the full six
+   results and the document count. Counts must be 5, 6, 6, 6, 5.
+   All tools should put `science.md` first for the first query after
+   addition and for the second query after replacement and refresh.
+   No result should include it after deletion.
+
+For each version, `responses` is SHA-256 of the UTF-8 bytes from
+`json.dumps(values, sort_keys=True, allow_nan=False)`. Use the document
+count as `values["documents"]` and the full JSON-RPC `result` objects
+under the tool names with zero-based query suffixes, e.g.
+`values["semantic_search1"]`. Compare the CLI-produced PLAID file
+separately. A fresh training run can produce a different index from
+an incremental edit with the same documents.
+
+All **660 live searches** and **110 document counts** matched the new
+servers across 11 sessions with complete dispatch logs. CPU F32 used
+40 shortlists. The CUDA BF16 session and nine CUDA F32 sessions used
+400 resident searches in total. The remaining 220 were keyword-only.
+Each CUDA session prepared five snapshots. In an earlier CUDA F32
+trial all results agreed, but the summary recorded 39 resident searches
+and no shortlist. I did not retain that trial's detailed dispatch log
+and cannot classify the remaining request.
+
 ## Check the rankings and the stored scores
 
 Recall@10 averages the fraction of each query's positive judgments in
