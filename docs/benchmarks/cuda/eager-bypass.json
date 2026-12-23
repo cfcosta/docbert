@@ -1,0 +1,105 @@
+{
+  "mode": "documents",
+  "args": [
+    "--model",
+    "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+    "--dtype",
+    "bf16",
+    "--docs",
+    "128",
+    "--batch-size",
+    "64",
+    "--repeats",
+    "5"
+  ],
+  "binaries": {
+    "a": "9b9b4d0161cf911324db417b8a35737a78fa781d3dae15965b69dc7c3c0e6586",
+    "b": "8c30730e59c85676010dc36b5689a918dd888b8506da731e783d8b1d230a73ff"
+  },
+  "pairs": [
+    {
+      "a": {
+        "wall_ms": 104.212127
+      },
+      "b": {
+        "wall_ms": 107.073454
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 104.913257
+      },
+      "a": {
+        "wall_ms": 104.985041
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 105.253213
+      },
+      "b": {
+        "wall_ms": 110.29629800000001
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 107.26144599999999
+      },
+      "a": {
+        "wall_ms": 110.946333
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 107.636988
+      },
+      "b": {
+        "wall_ms": 109.77230899999999
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 109.618582
+      },
+      "a": {
+        "wall_ms": 109.208987
+      }
+    },
+    {
+      "a": {
+        "wall_ms": 110.22868199999999
+      },
+      "b": {
+        "wall_ms": 109.333109
+      }
+    },
+    {
+      "b": {
+        "wall_ms": 109.30743
+      },
+      "a": {
+        "wall_ms": 107.614838
+      }
+    }
+  ],
+  "runtime": {
+    "device": "Cuda { gpu_id: 0 }",
+    "dtype": "bf16",
+    "batch_size": 64,
+    "parallel_batches": false,
+    "uniform": false,
+    "checked_samples": 5,
+    "docs": 128,
+    "total_valid_tokens": 17205,
+    "repeats": 5
+  },
+  "dump_sha256": "7bcd1c9cc3a3abf708652cc60183cfcec303389904d691407038bea21bdf4609",
+  "summary": {
+    "wall_ms": {
+      "a": 107.625913,
+      "b": 109.3202695,
+      "median_speedup": 0.9903893799082019,
+      "wins": 3
+    }
+  }
+}

@@ -1,0 +1,31 @@
+CUDA 13.2, all widths and fallback cases
+memcheck
+test softmax_cuda::tests::every_width_preserves_masked_affine_and_softmax_bits ... ok
+test softmax_cuda::tests::keeps_the_general_path_for_unsupported_attention ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 14.39s
+ERROR SUMMARY: 0 errors
+racecheck
+test softmax_cuda::tests::every_width_preserves_masked_affine_and_softmax_bits ... ok
+test softmax_cuda::tests::keeps_the_general_path_for_unsupported_attention ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 29.69s
+RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+initcheck
+test softmax_cuda::tests::every_width_preserves_masked_affine_and_softmax_bits ... ok
+test softmax_cuda::tests::keeps_the_general_path_for_unsupported_attention ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 22.35s
+ERROR SUMMARY: 0 errors
+synccheck
+test softmax_cuda::tests::every_width_preserves_masked_affine_and_softmax_bits ... ok
+test softmax_cuda::tests::keeps_the_general_path_for_unsupported_attention ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out; finished in 9.26s
+ERROR SUMMARY: 0 errors
+GTE dispatch
+test softmax_cuda::tests::all_layers_use_the_eager_kernel_for_f32_documents_and_queries ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 1.95s
+F32 exports with and without fusion (tensor elements, including length arrays)
+cuda-f32-ColBERT-Zero.safetensors 619281 same
+cuda-f32-GTE-ModernColBERT-v1.safetensors 421137 same
+cuda-f32-LateOn.safetensors 421137 same
+cuda-f32-expansion-130.safetensors 496657 same
+cuda-f32-expansion-96.safetensors 474897 same
+actual-eager-f32.safetensors 8784bb40fc11e1453d9d435bf91885b0d19549277627e1f07fa63ca383129483 True

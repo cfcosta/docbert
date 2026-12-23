@@ -243,6 +243,44 @@ entire 4,248,224-byte output, SHA-256
 `50476de52b5a115c7b49eb2176601abb2be3482dfdcfe4f0e377f8d9432e9b99`.
 No timings from the mismatched binary are included.
 
+## Fuse eager F32 attention operations
+
+The Qwen3.6 example above saves intermediate writes by fusing updates.
+For DocBERT's F32 eager path, keep one complete score row in a warp
+through scaling, mask addition and softmax. This saves two launches
+and two intermediate tensors per attention layer. We still materialize
+the QK matrix. Keeping the complete row preserves the original
+reduction order. The [arithmetic tests](cuda-audit.md#f32-scaled-and-masked-softmax)
+compare with the corrected eager implementation. BF16 FlashAttention
+bypasses this kernel.
+
+Compare the parent of `b4d6c3e84a72` with that change on CUDA 13.2,
+cuBLASLt 130401 and six Rayon threads, using the same GTE snapshot
+and [GeGLU guard](cuda-audit.md#verify-the-cuda-132-library-guard).
+Set `DOCBERT_EMBEDDING_DTYPE=f32` for the index example and pass
+`--dtype f32` to the encoder. Each document run encodes 64 inputs
+with 8,363 valid tokens three times after warmup. The query example
+measures 32 singletons. The index example builds three fresh databases
+of 128 chunks with a batch size of 64. All timed outputs matched.
+
+| Trial                                                                      |      A ms |    B ms | Paired A/B |  Wins |
+| -------------------------------------------------------------------------- | --------: | ------: | ---------: | ----: |
+| [F32 documents, batch 16](benchmarks/cuda/eager-d16.json)                  |   293.193 | 264.002 |     1.103× | 12/12 |
+| [F32 documents, batch 64](benchmarks/cuda/eager-d64.json)                  |   439.327 | 383.415 |     1.159× | 12/12 |
+| [F32 query p50](benchmarks/cuda/eager-q.json)                              |     4.557 |   4.410 |     1.026× |  9/12 |
+| F32 query p95                                                              |     5.572 |   5.467 |     0.998× |  5/12 |
+| [F32 encoding through index persistence](benchmarks/cuda/eager-index.json) | 1,102.665 | 983.439 |     1.121× | 12/12 |
+| PLAID portion of that run                                                  |    53.522 |  53.976 |     0.992× |  4/12 |
+| [Unchanged batch 64](benchmarks/cuda/eager-d64-control.json)               |   372.386 | 375.692 |     1.000× |  6/12 |
+| [Unchanged query p50](benchmarks/cuda/eager-q-control.json)                |     4.180 |   4.171 |     0.986× |  4/12 |
+| [BF16 bypass, 128 documents](benchmarks/cuda/eager-bypass.json)            |   107.626 | 109.320 |     0.990× |   3/8 |
+
+The repeatable win here is F32 document encoding. The index measurement
+includes pooling, LMDB, PLAID training and persistence. It excludes
+parsing and keyword indexing. Query and BF16 results do not establish a
+speedup. The two batch sizes pad to different lengths. The smaller
+batch was faster on these particular inputs.
+
 ## Pack PLAID residuals directly
 
 Strata [forms bytes before storing KV rows](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/kv_q4.cu#L72-L121)

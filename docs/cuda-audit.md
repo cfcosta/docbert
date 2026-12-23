@@ -429,16 +429,17 @@ assert the expected dispatch count to catch an accidental fallback. The
 source locations below are relative to the Cargo registry sources in the
 lockfile.
 
-| Kernel             | Original computation                                                                                 | What the comparison covers                                                                                                                                                                                                                                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `geglu.cu`         | `candle-kernels-0.11.1/src/unary.cu` GELU and `cuda_utils.cuh` BF16 `normcdfg`, followed by multiply | Round the normal CDF, GELU product and gate product separately. Keep signed zero. Scalar and paired loads cover all 65,280 finite BF16 patterns in shifted sweeps, special values, tails, odd offsets, strides, fallbacks and 4,133 × 1,152 model outputs. Reject a missing or unequal half before chunking.         |
-| `rope_pair.cu`     | `candle-nn-0.11.1/src/rotary_emb.rs` and `candle-kernels-0.11.1/src/reduce.cu` at `rope_thd`         | Rotate the two halves of each head. Round each BF16 product, then the subtraction or addition. Test Q and K separately, multiple batches, gathered tables, nonzero offsets, special values and the unaligned or unsupported fallback. Positions and angles are computed in F32 before casting sine and cosine.       |
-| `residual_norm.cu` | Candle BF16 addition then `candle-nn` LayerNorm with a zero bias and `reduce.cu` at `layernorm`      | Round the residual before reduction. Match F32 sums, squared sums, XOR shuffle order, epsilon, reciprocal square root and final multiply-add. Compare both outputs. Exercise widths 1–1,024 including 31, 32, 33, 768 and 1,023, offsets, cancellation, constant rows, three epsilons, extreme values and fallbacks. |
-| `cutlass_geglu.cu` | Full fused Wi projection with Candle/cuBLAS, then the checked GeGLU                                  | Alias the two Wi weight halves, accumulate in F32, round **each** projection to BF16 before gating. Check alignment, device, dtype, dimensions, bias, rank, reduced precision and toolkit fallback. Raw differential tests bypass dispatch explicitly.                                                               |
-| `assign.cu`        | Candle F32 GEMM, affine scale, center norm addition and first-minimum L2 assignment                  | Preserve the separate scale and add. Select the lowest column on an exact tie, including when tied columns are in different lanes. See the PLAID section below.                                                                                                                                                      |
-| `pack.cu`          | Scalar codec and previous Candle bucket count and packing                                            | 1, 2, 4 and 8 bits. Test exact boundaries, adjacent floats, duplicate cutoffs, last-byte padding, signed zero, subnormals and candidate offsets. Check IDs and every byte.                                                                                                                                           |
-| `decode.cu`        | Previous Candle U32 LUT gather, F32 centroid addition and L2 normalization                           | Compare every byte value including 255, all bit widths, 1 to 1,536 dimensions, odd views, repeated and reordered documents and invalid IDs.                                                                                                                                                                          |
-| `maxsim.cu`        | `reduce_on_host` over the same unpadded F32 GEMM                                                     | Check ordered maxima and F32 sum at 14 widths from 1 to 511 query tokens, empty and malformed segments, cancellation, overflow, offsets and nonwinning non-finite values.                                                                                                                                            |
+| Kernel              | Original computation                                                                                 | What the comparison covers                                                                                                                                                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `geglu.cu`          | `candle-kernels-0.11.1/src/unary.cu` GELU and `cuda_utils.cuh` BF16 `normcdfg`, followed by multiply | Round the normal CDF, GELU product and gate product separately. Keep signed zero. Scalar and paired loads cover all 65,280 finite BF16 patterns in shifted sweeps, special values, tails, odd offsets, strides, fallbacks and 4,133 × 1,152 model outputs. Reject a missing or unequal half before chunking.         |
+| `rope_pair.cu`      | `candle-nn-0.11.1/src/rotary_emb.rs` and `candle-kernels-0.11.1/src/reduce.cu` at `rope_thd`         | Rotate the two halves of each head. Round each BF16 product, then the subtraction or addition. Test Q and K separately, multiple batches, gathered tables, nonzero offsets, special values and the unaligned or unsupported fallback. Positions and angles are computed in F32 before casting sine and cosine.       |
+| `residual_norm.cu`  | Candle BF16 addition then `candle-nn` LayerNorm with a zero bias and `reduce.cu` at `layernorm`      | Round the residual before reduction. Match F32 sums, squared sums, XOR shuffle order, epsilon, reciprocal square root and final multiply-add. Compare both outputs. Exercise widths 1–1,024 including 31, 32, 33, 768 and 1,023, offsets, cancellation, constant rows, three epsilons, extreme values and fallbacks. |
+| `cutlass_geglu.cu`  | Full fused Wi projection with Candle/cuBLAS, then the checked GeGLU                                  | Alias the two Wi weight halves, accumulate in F32, round **each** projection to BF16 before gating. Check alignment, device, dtype, dimensions, bias, rank, reduced precision and toolkit fallback. Raw differential tests bypass dispatch explicitly.                                                               |
+| `scaled_softmax.cu` | Candle F32 affine with zero bias, broadcast addition, then `softmax_last_dim` in `reduce.cu`         | Match every output bit at all 512 supported key widths. Check fully masked rows, separate scaling and addition, the exact reduction tree and the reciprocal.                                                                                                                                                         |
+| `assign.cu`         | Candle F32 GEMM, affine scale, center norm addition and first-minimum L2 assignment                  | Preserve the separate scale and add. Select the lowest column on an exact tie, including when tied columns are in different lanes. See the PLAID section below.                                                                                                                                                      |
+| `pack.cu`           | Scalar codec and previous Candle bucket count and packing                                            | 1, 2, 4 and 8 bits. Test exact boundaries, adjacent floats, duplicate cutoffs, last-byte padding, signed zero, subnormals and candidate offsets. Check IDs and every byte.                                                                                                                                           |
+| `decode.cu`         | Previous Candle U32 LUT gather, F32 centroid addition and L2 normalization                           | Compare every byte value including 255, all bit widths, 1 to 1,536 dimensions, odd views, repeated and reordered documents and invalid IDs.                                                                                                                                                                          |
+| `maxsim.cu`         | `reduce_on_host` over the same unpadded F32 GEMM                                                     | Check ordered maxima and F32 sum at 14 widths from 1 to 511 query tokens, empty and malformed segments, cancellation, overflow, offsets and nonwinning non-finite values.                                                                                                                                            |
 
 Five of the six local dual-GEMM headers match NVIDIA's
 [example 45 at the pinned revision](https://github.com/NVIDIA/cutlass/tree/7d49e6c7e2f8896c47f586706e67e1fb215529dc/examples/45_dual_gemm).
@@ -477,6 +478,47 @@ for tool in memcheck initcheck synccheck racecheck; do
     --ignored --test-threads=1 geglu_cuda:: rope_cuda:: residual_norm_cuda::
 done
 ```
+
+### F32 scaled and masked softmax
+
+In `b4d6c3e84a72`, one warp keeps a row of attention scores in registers
+through scaling, mask addition and normalization. The oracle is the
+**corrected** eager path. Round the scaled QK result with a zero addend,
+then round again when adding the mask. Use the same per-lane columns
+and XOR reductions for the maximum and the sum. Keep `expf` and round
+the double reciprocal to F32 before the final multiply. This preserves
+the finite minimum used for blocked positions, including an entire
+blocked row in query expansion.
+
+Only contiguous CUDA F32 scores `[B,H,Q,K]` with a same-device contiguous
+F32 mask `[B,1,Q,K]`, 1–512 keys and 1–2,147,483,647 score elements
+qualify. Select 2, 4, 8 or 16 slots per lane. Keep Candle for other
+layouts and longer inputs, including the 519-key ColBERT-Zero case.
+
+[Checks and output digests](benchmarks/cuda/eager-checks.txt) cover
+45 rows at each key width, with scales 1/8 and 1/√80. All 11,819,520
+output values matched bit for bit. Inputs include subnormals, signed
+zero, offset views bounded by NaNs, partial blocks, fully blocked
+and partly blocked rows. Test the fallback separately. All 22 GTE
+layers dispatched for documents and for queries. GTE, LateOn,
+ColBERT-Zero and both expansion stress tests preserved F32 exports,
+including padding and lengths. The full SciFact F32 export kept its
+[reference digest](#full-corpus-test-on-scifact). See the
+[paired timings](strata.md#fuse-eager-f32-attention-operations).
+
+Run the ignored tests above with the GTE snapshot cached. To isolate
+the synthetic and fallback tests under Compute Sanitizer, use the
+same release test executable.
+
+```bash
+for tool in memcheck initcheck synccheck racecheck; do
+  compute-sanitizer --tool "$tool" --error-exitcode 99 "$tests" \
+    --ignored --test-threads=1 softmax_cuda::tests::every_width \
+    softmax_cuda::tests::keeps_the_general_path
+done
+```
+
+All four tools completed with zero reported errors or hazards.
 
 ### Dual GEMM coverage and exclusion tests
 

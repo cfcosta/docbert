@@ -1,0 +1,167 @@
+{
+  "mode": "queries",
+  "args": [
+    "--model",
+    "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+    "--dtype",
+    "f32",
+    "--docs",
+    "16",
+    "--batch-size",
+    "64",
+    "--repeats",
+    "1"
+  ],
+  "binaries": {
+    "a": "8c30730e59c85676010dc36b5689a918dd888b8506da731e783d8b1d230a73ff",
+    "b": "8c30730e59c85676010dc36b5689a918dd888b8506da731e783d8b1d230a73ff"
+  },
+  "pairs": [
+    {
+      "a": {
+        "query_ms_p50": 4.253339,
+        "query_ms_p95": 5.235896
+      },
+      "b": {
+        "query_ms_p50": 4.384264,
+        "query_ms_p95": 5.0936200000000005
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.265663,
+        "query_ms_p95": 5.0814770000000005
+      },
+      "a": {
+        "query_ms_p50": 4.216841,
+        "query_ms_p95": 4.845757
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 4.197293999999999,
+        "query_ms_p95": 4.865623
+      },
+      "b": {
+        "query_ms_p50": 4.164483,
+        "query_ms_p95": 4.861956
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.1630709999999995,
+        "query_ms_p95": 4.887925
+      },
+      "a": {
+        "query_ms_p50": 4.0805370000000005,
+        "query_ms_p95": 4.764785
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 4.156549,
+        "query_ms_p95": 5.127863
+      },
+      "b": {
+        "query_ms_p50": 4.267525,
+        "query_ms_p95": 5.15247
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.376199,
+        "query_ms_p95": 5.032845999999999
+      },
+      "a": {
+        "query_ms_p50": 4.290338,
+        "query_ms_p95": 5.366861
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 4.270391,
+        "query_ms_p95": 5.213614
+      },
+      "b": {
+        "query_ms_p50": 4.389684,
+        "query_ms_p95": 5.103688
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.1772670000000005,
+        "query_ms_p95": 5.114519
+      },
+      "a": {
+        "query_ms_p50": 4.110833,
+        "query_ms_p95": 4.89609
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 4.161759,
+        "query_ms_p95": 4.951534
+      },
+      "b": {
+        "query_ms_p50": 4.112506,
+        "query_ms_p95": 4.987221
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.076439000000001,
+        "query_ms_p95": 4.9396320000000005
+      },
+      "a": {
+        "query_ms_p50": 4.117526,
+        "query_ms_p95": 5.123545
+      }
+    },
+    {
+      "a": {
+        "query_ms_p50": 4.113568,
+        "query_ms_p95": 4.93356
+      },
+      "b": {
+        "query_ms_p50": 4.159363,
+        "query_ms_p95": 4.780424999999999
+      }
+    },
+    {
+      "b": {
+        "query_ms_p50": 4.112907,
+        "query_ms_p95": 4.830628
+      },
+      "a": {
+        "query_ms_p50": 4.2750699999999995,
+        "query_ms_p95": 5.135368000000001
+      }
+    }
+  ],
+  "runtime": {
+    "device": "Cuda { gpu_id: 0 }",
+    "dtype": "f32",
+    "batch_size": 64,
+    "parallel_batches": false,
+    "uniform": false,
+    "checked_samples": 32,
+    "docs": 16,
+    "total_valid_tokens": 2402,
+    "repeats": 1
+  },
+  "dump_sha256": "9efe85354c72fb4cbd27ac1ac37cfe7a33bbf995cc67d3dc2aa0f9c8678f204e",
+  "summary": {
+    "query_ms_p50": {
+      "a": 4.1795265,
+      "b": 4.1708750000000006,
+      "median_speedup": 0.9863254758474752,
+      "wins": 4
+    },
+    "query_ms_p95": {
+      "a": 5.037539499999999,
+      "b": 5.0100335,
+      "median_speedup": 1.01114638276105,
+      "wins": 7
+    }
+  }
+}
