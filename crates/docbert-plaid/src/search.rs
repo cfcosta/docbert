@@ -397,9 +397,39 @@ fn query_centroid_score_matrix(
     let n_q = query_tokens.len() / dim;
     let n_c = centroids.len() / dim;
     let mut out = vec![0.0f32; n_q * n_c];
-    for (ci, c) in centroids.chunks_exact(dim).enumerate() {
-        for (qi, q) in query_tokens.chunks_exact(dim).enumerate() {
-            out[ci * n_q + qi] = dot(q, c);
+    if n_q < 8 || n_c < 8 {
+        for (ci, c) in centroids.chunks_exact(dim).enumerate() {
+            for (qi, q) in query_tokens.chunks_exact(dim).enumerate() {
+                out[ci * n_q + qi] = dot(q, c);
+            }
+        }
+        return out;
+    }
+
+    // SIMD across independent queries. Each lane visits dimensions in
+    // the original order, with the same separate multiply and add as dot.
+    // Reuse a single transposed tile for all centers. Inactive lanes in
+    // the final tile never enter the score table.
+    const WIDTH: usize = 16;
+    let mut tile = vec![[0f32; WIDTH]; dim];
+    for (block, queries) in query_tokens.chunks(WIDTH * dim).enumerate() {
+        let first = block * WIDTH;
+        let count = queries.len() / dim;
+        for (lane, q) in queries.chunks_exact(dim).enumerate() {
+            for (row, &x) in tile.iter_mut().zip(q) {
+                row[lane] = x;
+            }
+        }
+        for (scores, center) in
+            out.chunks_exact_mut(n_q).zip(centroids.chunks_exact(dim))
+        {
+            let mut sums = [0f32; WIDTH];
+            for (row, &weight) in tile.iter().zip(center) {
+                for lane in 0..WIDTH {
+                    sums[lane] += row[lane] * weight;
+                }
+            }
+            scores[first..first + count].copy_from_slice(&sums[..count]);
         }
     }
     out
@@ -1551,6 +1581,59 @@ mod tests {
         // q0: max over {centroid 0} = 0.9; q1: max over {centroid 0} =
         // 0.0. Total 0.9.
         assert!((pruned - 0.9).abs() < 1e-5, "pruned was {pruned}");
+    }
+
+    #[test]
+    fn query_tiles_preserve_every_dot_including_unused_centers_and_tail_lanes()
+    {
+        let mut state = 1234_u32;
+        let mut values = |len| {
+            (0..len)
+                .map(|i| {
+                    state =
+                        state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    match i % 83 {
+                        0 => f32::from_bits(1),
+                        1 => -0.0,
+                        2 => 1e10,
+                        3 => -1e10,
+                        _ => (state as i32) as f32 / 1e9,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        for dim in [1, 7, 128, 129] {
+            for centers in [1, 7, 8, 17, 256] {
+                let c = values(centers * dim);
+                for queries in [1, 7, 8, 15, 16, 17, 31, 32, 33, 39, 48, 65] {
+                    let q = values(queries * dim);
+                    let scores = query_centroid_score_matrix(&q, &c, dim);
+                    assert_eq!(scores.len(), centers * queries);
+                    for (row, center) in
+                        scores.chunks_exact(queries).zip(c.chunks_exact(dim))
+                    {
+                        for (&value, query) in
+                            row.iter().zip(q.chunks_exact(dim))
+                        {
+                            assert_eq!(
+                                value.to_bits(),
+                                dot(query, center).to_bits()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn query_tiles_keep_rounding_before_addition() {
+        let x = 1.0 + f32::EPSILON;
+        let y = 1.0 - f32::EPSILON;
+        assert_ne!(x.mul_add(y, -1.), 0.);
+        let q = [-1., x].repeat(17);
+        let c = [1., y].repeat(8);
+        assert_eq!(query_centroid_score_matrix(&q, &c, 2), vec![0.; 17 * 8]);
     }
 
     #[test]
