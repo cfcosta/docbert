@@ -15,10 +15,12 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
 > the same 5,183 papers. The new build scores all 9,000 chunks on this
 > index, so rankings changed.
 >
-> Holding the scores and complete responses fixed, keeping decoded rows
-> on the GPU made warm exhaustive semantic search **3.70× faster**
-> than decoding them on each request. The default cache budget is
-> 512 MiB. Larger indexes and CPU search keep the PLAID shortlist.
+> On the original SciFact index with the same PLAID shortlist, both
+> servers returned identical responses. Median paired speedups were
+> **16.35× for semantic search** and **10.99× for hybrid** across
+> eight pairs on a shared desktop. Larger indexes and CPU search
+> keep the shortlist. CUDA scores all chunks automatically when
+> the decoded index fits the 512 MiB cache budget.
 
 ![SciFact warm median latency and Recall@10 before and after the update, split by semantic and hybrid search](benchmarks/release/scifact.svg)
 
@@ -126,6 +128,25 @@ Pair order alternates between AB and BA. All measured results,
 including scores, order, text and structured fields, matched between
 processes. Speedup is the median paired p50 ratio. The two medians
 alone can give a different ratio.
+
+### New server on the original indexes
+
+This test keeps the original BF16 files and the original ranking
+policy. I compared `13d1a8e144da` with `b4d6c3e84a72` using
+`DOCBERT_PLAID_SEARCH=shortlist` for the candidate. The ratios cover
+the complete MCP request, including the encoder, PLAID, metadata,
+document reads and reply. They include every server optimization.
+They do not measure the cost of a single CUDA kernel.
+
+| Corpus                                                            | Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
+| ----------------------------------------------------------------- | -------- | ------------: | -------------: | -------------: | -------------: | ---: |
+| [SciFact](benchmarks/release/scifact-bf16-original-index.json.gz) | Semantic |  69.71 → 5.53 | 105.93 → 11.11 |         16.35× |   12.35–19.57× |  8/8 |
+| SciFact                                                           | Hybrid   | 83.82 → 10.05 | 128.40 → 17.70 |         10.99× |    6.51–13.90× |  8/8 |
+
+These are shared desktop results. The range spans the smallest to
+largest ratios observed across pairs. The SciFact median first
+semantic request took 1,015 ms before and 1,057 ms after. The new
+server was faster on four of the eight first requests.
 
 ### Later search changes on corrected indexes
 
