@@ -78,6 +78,22 @@ def pooled(report, tool, side):
 def verify(report, corpus, judgments):
     historical = "baseline" in report
     responses = report["responses"]
+    if "query_graph" in report:
+        graph = report["query_graph"]
+        if "pairs" in report:
+            if graph.get("a") != {"launches": 0, "bypasses": 0}:
+                raise ValueError("graph activity in the eager baseline")
+            graph = graph["b"]
+        expected = len(responses) * (len(judgments) + 5)
+        if (
+            historical
+            or report.get("dtype") != "bf16"
+            or any(type(graph[k]) is not int for k in ("launches", "bypasses"))
+            or graph["launches"] <= 0
+            or graph["bypasses"] < 0
+            or graph["launches"] + graph["bypasses"] != expected
+        ):
+            raise ValueError("inconsistent query graph coverage")
     if historical:
         if report["modes"]["a"] != "original":
             raise ValueError("missing original build")

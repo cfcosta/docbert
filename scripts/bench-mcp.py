@@ -198,10 +198,26 @@ def snapshot_bytes(logs, count, budget_mib=512):
     return int(sizes[0]) if sizes else 0
 
 
-def replay(args, env, exe, mode, queries, judgments, *, capture=None):
+def graph_dispatch(logs, requests, enabled):
+    launches = logs.count("CUDA query graph replay")
+    bypasses = logs.count("CUDA query graph bypass")
+    if enabled:
+        if (
+            logs.count("CUDA query graph enabled") != 1
+            or not launches
+            or launches + bypasses != requests
+            or "CUDA query graph disabled" in logs
+        ):
+            raise ValueError(f"missing CUDA query graph dispatches. {logs[-1500:]}")
+    elif launches or bypasses or "CUDA query graph enabled" in logs:
+        raise ValueError("unexpected CUDA query graph activity")
+    return {"launches": launches, "bypasses": bypasses}
+
+
+def replay(args, env, exe, mode, queries, judgments, *, capture=None, graph=None):
     env = dict(
         env,
-        DOCBERT_LOG="warn,docbert_core::plaid=debug",
+        DOCBERT_LOG="warn,docbert_core::plaid=debug,docbert_core::model_manager=debug",
         DOCBERT_PLAID_SEARCH={"stream": "exhaustive"}.get(mode, mode),
         DOCBERT_PLAID_CACHE_MIB="0" if mode == "stream" else "512",
     )
@@ -345,6 +361,9 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None):
                 print(logs[-3000:], file=sys.stderr)
     if server.returncode:
         raise RuntimeError(logs[-3000:])
+    dispatch = graph_dispatch(logs, seq - 1, env.get("DOCBERT_CUDA_QUERY_GRAPH") == "1")
+    if graph is not None:
+        graph.update(dispatch)
     if mode == "original":
         if "PLAID exhaustive search" in logs or "PLAID shortlist search" in logs:
             raise ValueError("the original executable predates policy dispatch")
@@ -383,6 +402,8 @@ def paired(args, env, queries, judgments):
         "pairs": [],
         "responses": {},
     }
+    if args.query_graph:
+        result["query_graph"] = {}
     for i in range(args.pairs):
         pair = {}
         for side in "ab" if i % 2 == 0 else "ba":
@@ -397,7 +418,20 @@ def paired(args, env, queries, judgments):
                     side_env = dict(
                         env, DOCBERT_DATA_DIR=str(args.baseline_directory / "data")
                     )
-            run = replay(args, side_env, exes[side], modes[side], queries, judgments)
+            graph = None
+            if args.query_graph:
+                graph = {}
+                side_env = dict(
+                    side_env, DOCBERT_CUDA_QUERY_GRAPH="1" if side == "b" else "0"
+                )
+            run = replay(
+                args, side_env, exes[side], modes[side], queries, judgments, graph=graph
+            )
+            if (
+                graph is not None
+                and result["query_graph"].setdefault(side, graph) != graph
+            ):
+                raise ValueError("graph coverage changed between processes")
             pair[side] = {}
             for tool, row in run.items():
                 pair[side][tool] = {
@@ -558,6 +592,11 @@ def main():
         help="also check the CPU shortlist against this CUDA binary in cpu-policy",
     )
     parser.add_argument(
+        "--query-graph",
+        action="store_true",
+        help="require BF16 CUDA query replay in the candidate (B) or single process",
+    )
+    parser.add_argument(
         "--default-model",
         action="store_true",
         help="use the built-in GTE model ID with the pinned local snapshot",
@@ -602,6 +641,8 @@ def main():
         help="separate pre-audit fixture for the release action only",
     )
     args = parser.parse_args()
+    if args.query_graph and (args.action != "replay" or args.dtype != "bf16"):
+        parser.error("--query-graph requires a BF16 replay")
     if args.cache_mib is not None and (
         args.action != "replay" or args.mode != "auto" or args.cache_mib < 0
     ):
@@ -663,6 +704,7 @@ def main():
         DOCBERT_MODEL=str(args.model.resolve()),
         DOCBERT_DATA_DIR=str(args.directory / "data"),
         DOCBERT_EMBEDDING_DTYPE=args.dtype,
+        DOCBERT_CUDA_QUERY_GRAPH="1" if args.query_graph else "0",
         HF_HUB_OFFLINE="1",
     )
     if args.default_model:
@@ -708,7 +750,17 @@ def main():
         if args.action == "replay":
             report.update(
                 mode=args.mode,
-                responses=replay(args, env, args.exe, args.mode, queries, judgments),
+                responses=replay(
+                    args,
+                    env,
+                    args.exe,
+                    args.mode,
+                    queries,
+                    judgments,
+                    graph=report.setdefault("query_graph", {})
+                    if args.query_graph
+                    else None,
+                ),
             )
     for directory, data in checks:
         if data["index"] != digest(directory / "data/plaid.idx"):

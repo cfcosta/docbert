@@ -45,7 +45,35 @@ def publish(index, source, modified):
         raise ValueError("expected only the file identity to change")
 
 
-def check_live(server, index, sources, modified, reference, queries):
+def check_pending(server, seq, tool, batch, queries):
+    """Match each outstanding request to its own reference, in any reply order."""
+    pending = {}
+    for key, expected in batch:
+        number = next(seq)
+        pending[number] = (key, expected)
+        message = {
+            "jsonrpc": "2.0",
+            "id": number,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": {"query": queries[key], "limit": 10}},
+        }
+        server.stdin.write(json.dumps(message) + "\n")
+    server.stdin.flush()
+    while pending:
+        raw = server.stdout.readline()
+        if not raw:
+            raise ValueError("server closed with requests outstanding")
+        reply = json.loads(raw)
+        if "id" not in reply and "method" in reply:
+            continue
+        if reply.get("id") not in pending or "error" in reply:
+            raise ValueError(f"unexpected reply: {reply}")
+        key, expected = pending.pop(reply["id"])
+        if canonical(reply["result"]) != canonical(expected):
+            raise ValueError(f"queued {tool} {key} differed from streaming")
+
+
+def check_live(server, index, sources, modified, reference, queries, *, queued=False):
     request(
         server,
         0,
@@ -69,6 +97,10 @@ def check_live(server, index, sources, modified, reference, queries):
 
     def check(label):
         for tool, answers in reference[label].items():
+            if queued:
+                for batch in itertools.batched(answers.items(), 8):
+                    check_pending(server, seq, tool, batch, queries)
+                continue
             for key, expected in answers.items():
                 got = call(tool, queries[key])
                 if canonical(got) != canonical(expected):
@@ -105,6 +137,7 @@ def compare(args, root):
         tools=("semantic_search", "search"),
         cache_mib=None,
         memory=False,
+        pairs=0,
         samples=False,
     )
     inputs = {"fresh": args.fresh, "historical": args.historical}
@@ -135,7 +168,8 @@ def compare(args, root):
         DOCBERT_DATA_DIR=str(data),
         DOCBERT_EMBEDDING_DTYPE="bf16",
         HF_HUB_OFFLINE="1",
-        DOCBERT_LOG="warn,docbert_core::plaid=debug",
+        DOCBERT_CUDA_QUERY_GRAPH="0",
+        DOCBERT_LOG="warn,docbert_core::plaid=debug,docbert_core::model_manager=debug",
     )
     for key in (
         "DOCBERT_PLAID_SEARCH",
@@ -174,6 +208,8 @@ def compare(args, root):
     different = changed(canonical)
     if min(different.values()) == 0:
         raise ValueError("an unchanged response set cannot detect stale results")
+    if args.query_graph:
+        env["DOCBERT_CUDA_QUERY_GRAPH"] = "1"
     with (
         tempfile.TemporaryFile(mode="w+t") as log,
         subprocess.Popen(
@@ -188,7 +224,9 @@ def compare(args, root):
         ) as server,
     ):
         try:
-            check_live(server, index, sources, modified, reference, queries)
+            check_live(
+                server, index, sources, modified, reference, queries, queued=args.queued
+            )
         finally:
             server.stdin.close()
             try:
@@ -209,7 +247,10 @@ def compare(args, root):
         raise ValueError(
             f"unexpected dispatch, snapshots={snapshots}, log tail {logs[-500:]}"
         )
+    dispatch = bench["graph_dispatch"](logs, successful, args.query_graph)
     return {
+        **({"query_graph": dispatch} if args.query_graph else {}),
+        **({"window": 8} if args.queued else {}),
         "binary_sha256": digest(args.exe),
         "collection": settings.dataset,
         "dtype": settings.dtype,
@@ -229,6 +270,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("exe", "snapshot", "archive", "fresh", "historical"):
         parser.add_argument(name, type=Path)
+    parser.add_argument(
+        "--query-graph",
+        action="store_true",
+        help="compare CUDA graph replay with eager streamed responses",
+    )
+    parser.add_argument(
+        "--queued",
+        action="store_true",
+        help="send eight live requests before reading their replies",
+    )
     args = parser.parse_args()
     args.exe = args.exe.absolute()
     args.snapshot = args.snapshot.absolute()

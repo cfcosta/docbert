@@ -3,6 +3,8 @@
 import gzip
 import importlib.util
 import io
+import itertools
+import json
 import struct
 import tempfile
 import unittest
@@ -31,7 +33,50 @@ reload_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reload_check)
 
 
+class GraphDispatch(unittest.TestCase):
+    def test_reject_silent_fallback_and_activity_in_control(self):
+        messages = (
+            "CUDA query graph enabled\nCUDA query graph replay\nCUDA query graph bypass"
+        )
+        self.assertEqual(
+            bench.graph_dispatch(messages, 2, True), {"launches": 1, "bypasses": 1}
+        )
+        self.assertEqual(
+            bench.graph_dispatch("", 2, False), {"launches": 0, "bypasses": 0}
+        )
+        for logs in [
+            "",
+            messages + "\nCUDA query graph disabled",
+            messages.replace("replay", "bypass"),
+            messages.replace("bypass", "unknown"),
+        ]:
+            with self.assertRaisesRegex(ValueError, "missing CUDA"):
+                bench.graph_dispatch(logs, 2, True)
+        with self.assertRaisesRegex(ValueError, "unexpected CUDA"):
+            bench.graph_dispatch(messages, 2, False)
+
+
 class IndexReplacement(unittest.TestCase):
+    def test_pending_replies_follow_ids_and_require_each_id_once(self):
+        def run(ids, values):
+            log = "".join(
+                json.dumps({"id": i, "result": {"value": v}}) + "\n"
+                for i, v in zip(ids, values, strict=True)
+            )
+            server = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(log))
+            batch = [(k, {"value": k}) for k in "ab"]
+            reload_check.check_pending(
+                server, itertools.count(1), "search", batch, {"a": "x", "b": "y"}
+            )
+            return [
+                json.loads(line)["id"] for line in server.stdin.getvalue().splitlines()
+            ]
+
+        self.assertEqual(run([2, 1], "ba"), [1, 2])
+        for ids, values in (([1, 1], "ab"), ([2, 1], "ab"), ([1], "a")):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                run(ids, values)
+
     def test_reject_stale_scores_and_missing_index_hits(self):
         # Same paths on both sides. Even a score-only change must be visible.
         reference = {
@@ -387,6 +432,7 @@ class Comparisons(unittest.TestCase):
             tools=["search"],
             samples=False,
             action="replay",
+            query_graph=False,
             baseline_directory=Path("original"),
         )
 
@@ -414,6 +460,31 @@ class Comparisons(unittest.TestCase):
             redirect_stderr(io.StringIO()),
         ):
             return bench.paired(self.args, {}, {}, {})
+
+    def test_graph_only_runs_on_the_candidate(self):
+        self.args.query_graph = True
+        switches = []
+
+        def replay(args, env, *_, graph):
+            enabled = env["DOCBERT_CUDA_QUERY_GRAPH"]
+            switches.append(enabled)
+            graph.update(launches=int(enabled), bypasses=0)
+            return {
+                "search": {
+                    "digest": "same",
+                    "first_ms": 1,
+                    "p50": 1,
+                    "p95": 1,
+                    "total_ms": 1,
+                    "elapsed_ns": [1000000],
+                }
+            }
+
+        with patch.object(bench, "replay", replay), redirect_stderr(io.StringIO()):
+            run = bench.paired(self.args, {"DOCBERT_CUDA_QUERY_GRAPH": "1"}, {}, {})
+        self.assertEqual(switches, ["0", "1", "1", "0"])
+        self.assertEqual(run["query_graph"]["b"]["launches"], 1)
+        self.assertEqual(run["query_graph"]["a"]["launches"], 0)
 
     def test_replay_requires_identical_output_every_time(self):
         result = self.compare("aaaa")
@@ -506,6 +577,16 @@ class Comparisons(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "original index"):
                 check.verify({**original, **mutation}, corpus, judgments)
         report.update(collection="sample", dtype="bf16", index="new")
+        dispatch = {
+            "a": {"launches": 0, "bypasses": 0},
+            "b": {"launches": 24, "bypasses": 1},
+        }
+        check.verify(dict(report, query_graph=dispatch), corpus, judgments)
+        for side in ("a", "b"):
+            changed = deepcopy(dispatch)
+            changed[side]["launches"] += 1
+            with self.subTest(side=side), self.assertRaisesRegex(ValueError, "graph"):
+                check.verify(dict(report, query_graph=changed), corpus, judgments)
         a, b = check.release_rows("verified", report)
         self.assertEqual((a["pooled_samples"], b["pooled_samples"]), (40, 40))
         self.assertEqual(a["pooled_p100_ms"], 60 / 1e6)
