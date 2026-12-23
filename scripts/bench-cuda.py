@@ -3,6 +3,9 @@
 Usage: bench-cuda.py MODE BASELINE CANDIDATE PAIRS [benchmark arguments ...]
 MODE is plaid, documents, queries, index or retrieval. Redirect standard output to save the run.
 Both binaries must implement the same version of the benchmark interface.
+For document, query and retrieval runs with individual measurements,
+samples_ms retains the calls in order. latency pools them by arm for
+p50, nearest-rank p99 and p100. summary compares process statistics.
 For retrieval FIXTURE all resident, A decodes the full index on each search
 and B prepares it once per process. Use FIXTURE resident to test both warm.
 Use FIXTURE resident-80 or resident-800 to measure exhaustive top-k selection.
@@ -18,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from latency import percentiles_ms
 
 
 def sha256(path):
@@ -95,7 +100,25 @@ def run(exe, mode, flags, dump, cpu_replay=False):
             raise ValueError("invalid retrieval preparation data")
     elif mode == "retrieval" and flags[1].startswith("resident"):
         raise ValueError("no CUDA snapshot measurement")
-    return times, digest, runtime, setup
+    samples = None
+    if mode == "documents":
+        samples = result["wall_ms"]
+    elif mode in ("queries", "retrieval"):
+        samples = result.get("query_ms")  # Older binaries only report summaries.
+    if samples is not None:
+        distribution = percentiles_ms(samples)
+        if len(samples) != result["checked_samples"] or (
+            mode == "documents" and len(samples) != result["repeats"]
+        ):
+            raise ValueError("timings and checked samples disagree")
+        prefix = "wall_ms" if mode == "documents" else "query_ms"
+        for p in ("p50", "p99", "p100"):
+            field = f"{prefix}_{p}"
+            if field in result and not math.isclose(
+                result[field], distribution[f"{p}_ms"], rel_tol=1e-12
+            ):
+                raise ValueError(f"{field} disagrees with individual timings")
+    return times, digest, runtime, setup, samples
 
 
 def main():
@@ -171,10 +194,13 @@ def main():
         for i in range(args.pairs):
             order = "ab" if i % 2 == 0 else "ba"
             pair = {}
+            raw = {}
             for key in order:
-                times, digest, runtime, setup = run(
+                times, digest, runtime, setup, samples = run(
                     binaries[key], args.mode, commands[key], dump, args.cpu_replay
                 )
+                if samples is not None:
+                    raw[key] = samples
                 if setup is not None:
                     output.setdefault("preparation", {}).setdefault(key, []).append(
                         setup
@@ -189,6 +215,16 @@ def main():
                 pair[key] = times
             print(i + 1, order, pair, file=sys.stderr, flush=True)
             output["pairs"].append(pair)
+            if raw:
+                output.setdefault("samples_ms", []).append(raw)
+    if "samples_ms" in output:
+        samples = output["samples_ms"]
+        if len(samples) != args.pairs or any(len(p) != 2 for p in samples):
+            raise ValueError("incomplete latency samples across binaries")
+        output["latency"] = {
+            side: percentiles_ms(t for pair in samples for t in pair[side])
+            for side in "ab"
+        }
     summary = {}
     for metric in output["pairs"][0]["a"]:
         a = [p["a"][metric] for p in output["pairs"]]

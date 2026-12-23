@@ -16,6 +16,62 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 
+class Encoder(unittest.TestCase):
+    def compare(self, samples, mode="documents", count=3):
+        args = ["bench-cuda.py", mode, __file__, __file__, "2"]
+        inputs = iter(samples)
+
+        def encode(cmd):
+            cmd[3].write_bytes(b"same output")
+            times = next(inputs)
+            data = {"device": "cuda", "checked_samples": count, "repeats": count}
+            if mode == "documents":
+                data["wall_ms"] = times
+            else:
+                data.update(query_ms_p50=2, query_ms_p95=3)
+                if times is not None:
+                    data["query_ms"] = times
+            return json.dumps(data)
+
+        with (
+            patch.object(bench.subprocess, "check_output", side_effect=encode),
+            patch("sys.argv", args),
+            redirect_stdout(io.StringIO()) as report,
+            redirect_stderr(io.StringIO()),
+        ):
+            bench.main()
+        return json.loads(report.getvalue())
+
+    def test_slowest_call_survives_per_process_reduction(self):
+        report = self.compare([[1, 2, 50], [2, 3, 1], [1, 2, 3], [4, 5, 6]])
+        self.assertEqual(report["samples_ms"][1], {"b": [1, 2, 3], "a": [4, 5, 6]})
+        self.assertEqual(report["summary"]["wall_ms"]["a"], 3.5)
+        self.assertEqual(
+            report["latency"]["a"],
+            {"samples": 6, "p50_ms": 4.5, "p99_ms": 50, "p100_ms": 50},
+        )
+        self.assertEqual(report["latency"]["b"]["p100_ms"], 3)
+
+    def test_require_every_checked_sample(self):
+        for mode in ("documents", "queries"):
+            with (
+                self.subTest(mode=mode),
+                self.assertRaisesRegex(ValueError, "disagree"),
+            ):
+                self.compare([[1, 2, 3]] * 4, mode, count=4)
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "invalid"):
+                self.compare([[0, 2, 3]] * 4, mode)
+
+    def test_query_summaries_require_raw_samples_on_both_sides(self):
+        self.assertNotIn("latency", self.compare([None] * 4, "queries"))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.compare([[1, 2, 3], None, None, [1, 2, 3]], "queries")
+        report = self.compare([[1, 2, 3]] * 4, "queries")
+        self.assertEqual(report["latency"]["a"]["samples"], 6)
+        with self.assertRaisesRegex(ValueError, "query_ms_p50"):
+            self.compare([[1, 3, 3]] * 4, "queries")
+
+
 class Replay(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

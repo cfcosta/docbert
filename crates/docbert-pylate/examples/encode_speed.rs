@@ -19,7 +19,8 @@
 //! or capture all individual queries after stopping their timers. --exact requires matching shapes,
 //! lengths and every output bit (including padding and signed zeros).
 //!
-//! Prints a single JSON object to stdout.
+//! Prints raw samples in measurement order and their latency percentiles.
+//! The unit is one corpus for wall_ms and one request for query_ms.
 //!
 //! The parity corpus is 64 fixed documents. On CUDA, ModernBERT
 //! half-precision documents exercise the sorted varlen/flash path and
@@ -35,6 +36,21 @@ use docbert_pylate::ColBERT;
 
 const QUERY_COUNT: usize = 32;
 const MODEL_ID: &str = "lightonai/GTE-ModernColBERT-v1";
+
+fn add_timings(result: &mut serde_json::Value, name: &str, samples: &[f64]) {
+    let n = samples.len();
+    assert!(n > 0);
+    result[name] = serde_json::json!(samples);
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[(n - 1) / 2].midpoint(sorted[n / 2]);
+    result[format!("{name}_min")] = sorted[0].into();
+    result[format!("{name}_p50")] = median.into();
+    result[format!("{name}_p95")] = sorted[n * 95 / 100].into();
+    // Nearest-rank p99 and the actual maximum, even for small samples.
+    result[format!("{name}_p99")] = sorted[n - 1 - n / 100].into();
+    result[format!("{name}_p100")] = sorted[n - 1].into();
+}
 
 /// Deterministic xorshift so corpora are identical across runs/builds.
 struct Rng(u64);
@@ -460,7 +476,6 @@ fn main() {
     let mut result = serde_json::json!({
         "model": model_id,
         "device": format!("{:?}", device.location()),
-        "wall_ms": wall_ms,
         "dtype": format!("{:?}", model.dtype).to_ascii_lowercase(),
         "batch_size": batch_size,
         "docs": n_docs,
@@ -476,6 +491,7 @@ fn main() {
         "docs_per_sec_best": n_docs as f64 / (best / 1e3),
         "tokens_per_sec_best": total_tokens as f64 / (best / 1e3),
     });
+    add_timings(&mut result, "wall_ms", &wall_ms);
 
     if bench_queries {
         let queries = build_queries(QUERY_COUNT);
@@ -492,10 +508,7 @@ fn main() {
                 measured_queries.push(out);
             }
         }
-        q_ms.sort_by(f64::total_cmp);
-        result["query_ms_p95"] = q_ms[q_ms.len() * 95 / 100].into();
-        result["query_ms_p50"] = q_ms[q_ms.len() / 2].into();
-        result["query_ms_min"] = q_ms[0].into();
+        add_timings(&mut result, "query_ms", &q_ms);
     }
 
     if dump_path.is_some() || compare_path.is_some() {
@@ -558,6 +571,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentiles_preserve_order_and_include_the_slowest_call() {
+        let mut result = serde_json::json!({});
+        let samples: Vec<_> = (1..=100).rev().map(f64::from).collect();
+        add_timings(&mut result, "query_ms", &samples);
+        assert_eq!(result["query_ms"], serde_json::json!(samples));
+        assert_eq!(result["query_ms_p50"], 50.5);
+        assert_eq!(result["query_ms_p99"], 99.);
+        assert_eq!(result["query_ms_p100"], 100.);
+        add_timings(&mut result, "wall_ms", &[1.5]);
+        assert_eq!(result["wall_ms_p50"], 1.5);
+        assert_eq!(result["wall_ms_p99"], 1.5);
+        assert_eq!(result["wall_ms_p100"], 1.5);
+    }
 
     #[test]
     fn exact_comparison_includes_padding_and_lengths() {

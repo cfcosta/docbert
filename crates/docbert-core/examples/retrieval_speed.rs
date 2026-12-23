@@ -171,7 +171,9 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
     }
     assert!(n_hits > 0, "no results for any query");
     fs::write(dump, serde_json::to_vec(&results)?)?;
-    times.sort_by(f64::total_cmp);
+    let mut sorted = times.clone();
+    sorted.sort_by(f64::total_cmp);
+    let n = sorted.len();
     println!(
         "{}",
         json!({
@@ -179,8 +181,11 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
             "rows":index.num_tokens(), "docs":index.num_documents(), "centroids":index.params.k_centroids,
             "bits":index.params.nbits, "checked_samples":queries.len(),
             "prepare_ms":prepare_ms, "first_ms":first_ms, "resident_bytes":bytes,
-            "hits":n_hits, "query_ms_p50":times[times.len()/2],
-            "query_ms_p95":times[times.len()*95/100], "search_ms":times.iter().sum::<f64>(),
+            "hits":n_hits, "query_ms":times,
+            "query_ms_p50":sorted[(n-1)/2].midpoint(sorted[n/2]),
+            "query_ms_p95":sorted[n*95/100],
+            "query_ms_p99":sorted[n-1-n/100], "query_ms_p100":sorted[n-1],
+            "search_ms":sorted.iter().sum::<f64>(),
         })
     );
     Ok(())
