@@ -24,18 +24,18 @@ class Replay(unittest.TestCase):
         for name in ("plaid.idx", "queries.json"):
             (self.fixture / name).write_bytes(b"fixture")
 
-    def compare(self, *, cpu=False, device="cuda", outputs=b"aaaa", cache=0):
+    def compare(self, *, cpu=False, device="cuda", outputs=b"aaaa", cache=0, mode="80"):
         args = ["bench-cuda.py"]
         if cpu:
             args.append("--cpu-replay")
-        args.extend(["retrieval", __file__, __file__, "2", str(self.fixture), "80"])
+        args.extend(["retrieval", __file__, __file__, "2", str(self.fixture), mode])
         samples = iter(outputs)
 
         def replay(cmd):
             _, action, dump, directory, k = cmd
             self.assertEqual(action, "replay-cpu" if cpu else "replay")
             self.assertEqual(Path(directory), self.fixture)
-            self.assertEqual(k, "80")
+            self.assertEqual(k, mode)
             dump.write_bytes(bytes([next(samples)]))
             return json.dumps(
                 {
@@ -76,3 +76,13 @@ class Replay(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "output changed"),
             ):
                 self.compare(outputs=samples)
+
+    def test_limited_exhaustive_replays_still_require_the_cuda_snapshot(self):
+        for mode in ("resident-80", "resident-800"):
+            with self.subTest(mode=mode):
+                report = self.compare(mode=mode, cache=128)
+                self.assertEqual(report["args"][1], mode)
+                with self.assertRaisesRegex(ValueError, "snapshot dispatch"):
+                    self.compare(mode=mode)
+                with self.assertRaises(SystemExit):
+                    self.compare(mode=mode, cpu=True, device="cpu")

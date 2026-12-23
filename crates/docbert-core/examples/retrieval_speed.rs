@@ -1,7 +1,7 @@
 //! Replay the same queries and persisted index through PLAID.
 //!
 //!   retrieval_speed prepare MODEL INPUTS.json NEW_DIRECTORY
-//!   retrieval_speed replay DUMP.json DIRECTORY TOP_K|all|resident
+//!   retrieval_speed replay DUMP.json DIRECTORY TOP_K|all|resident|resident-80|resident-800
 //!   retrieval_speed replay-cpu DUMP.json DIRECTORY TOP_K|all
 //!
 //! INPUTS.json comes from scripts/check-encoder-reference.py. Each
@@ -106,17 +106,17 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
         })
         .collect();
     assert!(!queries.is_empty());
-    let exhaustive = matches!(k, "all" | "resident");
-    let params = if exhaustive {
-        SearchParams::exhaustive(index.num_documents())
-    } else {
-        SearchParams::paper_defaults(k.parse()?)
+    let params = match k {
+        "all" | "resident" => SearchParams::exhaustive(index.num_documents()),
+        "resident-80" => SearchParams::exhaustive(80),
+        "resident-800" => SearchParams::exhaustive(800),
+        _ => SearchParams::paper_defaults(k.parse()?),
     };
     let device = default_device();
     device.synchronize()?;
     let start = Instant::now();
     #[cfg(feature = "cuda")]
-    let resident = if k == "resident" {
+    let resident = if k.starts_with("resident") {
         Some(
             docbert_plaid::search::ResidentIndex::try_new(&index, 512 << 20)?
                 .ok_or("CUDA snapshot exceeds the 512 MiB replay budget")?,
@@ -153,8 +153,8 @@ fn replay(dump: &str, directory: &Path, k: &str) -> Result<()> {
         let hits = run(query)?;
         device.synchronize()?;
         times.push(start.elapsed().as_secs_f64() * 1e3);
-        if exhaustive {
-            assert_eq!(hits.len(), index.num_documents());
+        if k == "all" || k.starts_with("resident") {
+            assert_eq!(hits.len(), params.top_k.min(index.num_documents()));
         }
         n_hits += hits.len();
         results.push(
@@ -191,7 +191,7 @@ fn main() -> Result<()> {
     if let [action, dump, directory, k] = args.as_slice()
         && action == "replay-cpu"
     {
-        if !default_device().is_cpu() || k == "resident" {
+        if !default_device().is_cpu() || k.starts_with("resident") {
             return Err(
                 "replay-cpu requires CPU scoring without a CUDA cache".into()
             );
@@ -202,6 +202,6 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [action, model, inputs, output] if action == "prepare" => prepare(model, inputs, Path::new(output)),
         [action, dump, directory,k] if action == "replay" => replay(dump, Path::new(directory), k),
-        _ => Err("expected prepare MODEL INPUTS NEW_DIRECTORY or replay DUMP DIRECTORY TOP_K|all|resident".into()),
+        _ => Err("expected prepare MODEL INPUTS NEW_DIRECTORY, replay DUMP DIRECTORY TOP_K|all|resident|resident-80|resident-800 or replay-cpu DUMP DIRECTORY TOP_K|all".into()),
     }
 }

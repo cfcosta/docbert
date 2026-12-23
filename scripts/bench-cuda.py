@@ -5,6 +5,7 @@ MODE is plaid, documents, queries, index or retrieval. Redirect standard output 
 Both binaries must implement the same version of the benchmark interface.
 For retrieval FIXTURE all resident, A decodes the full index on each search
 and B prepares it once per process. Use FIXTURE resident to test both warm.
+Use FIXTURE resident-80 or resident-800 to measure exhaustive top-k selection.
 Pass --cpu-replay before retrieval to compare two CPU builds on a CUDA fixture.
 """
 
@@ -88,11 +89,11 @@ def run(exe, mode, flags, dump, cpu_replay=False):
     setup = None
     if mode == "retrieval" and "resident_bytes" in result:
         setup = {k: result[k] for k in ("resident_bytes", "prepare_ms", "first_ms")}
-        if (setup["resident_bytes"] > 0) != (flags[1] == "resident"):
+        if (setup["resident_bytes"] > 0) != flags[1].startswith("resident"):
             raise ValueError("unexpected snapshot dispatch")
         if any(not math.isfinite(t) or t < 0 for t in setup.values()):
             raise ValueError("invalid retrieval preparation data")
-    elif mode == "retrieval" and flags[1] == "resident":
+    elif mode == "retrieval" and flags[1].startswith("resident"):
         raise ValueError("no CUDA snapshot measurement")
     return times, digest, runtime, setup
 
@@ -110,7 +111,10 @@ def main():
     parser.add_argument("pairs", type=int)
     parser.add_argument("flags", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.cpu_replay and (args.mode != "retrieval" or "resident" in args.flags[1:]):
+    if args.cpu_replay and (
+        args.mode != "retrieval"
+        or any(k.startswith("resident") for k in args.flags[1:])
+    ):
         parser.error("--cpu-replay requires retrieval without a CUDA cache")
     if args.pairs < 2 or args.pairs % 2:
         parser.error("use a positive even number of pairs")
@@ -151,9 +155,11 @@ def main():
             "800",
             "all",
             "resident",
+            "resident-80",
+            "resident-800",
         ):
             parser.error(
-                "retrieval requires FIXTURE 10|80|100|800|all|resident or FIXTURE all resident"
+                "retrieval requires FIXTURE 10|80|100|800|all|resident|resident-80|resident-800 or FIXTURE all resident"
             )
         folder = Path(flags[0])
         flags[0] = folder.name
