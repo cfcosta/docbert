@@ -114,14 +114,16 @@ processes. Speedup is the median paired p50 ratio. The two medians
 alone can give a different ratio. The control reruns the candidate
 unchanged.
 
-| Comparison                                                                          | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Wins |
-| ----------------------------------------------------------------------------------- | -------- | -----------: | -----------: | -------------: | ---: |
-| [SciFact BF16, streamed → cached](benchmarks/release/scifact-bf16-resident.json.gz) | Semantic | 14.72 → 4.00 | 16.54 → 4.59 |          3.70× |  8/8 |
-| SciFact BF16                                                                        | Hybrid   | 15.07 → 4.42 | 17.01 → 7.28 |          3.47× |  8/8 |
-| [SciFact F32, streamed → cached](benchmarks/release/scifact-f32-resident.json.gz)   | Semantic | 17.54 → 6.27 | 19.65 → 7.36 |          2.80× |  6/6 |
-| SciFact F32                                                                         | Hybrid   | 17.83 → 6.59 | 20.02 → 7.88 |          2.71× |  6/6 |
-| [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)             | Semantic |  4.06 → 4.09 |  4.68 → 4.75 |         0.994× |  1/6 |
-| SciFact BF16 control                                                                | Hybrid   |  4.45 → 4.44 |  7.25 → 7.20 |         1.003× |  4/6 |
+| Comparison                                                                                     | Tool     |   Warm p50 ms |   Warm p95 ms | Paired speedup | Wins |
+| ---------------------------------------------------------------------------------------------- | -------- | ------------: | ------------: | -------------: | ---: |
+| [SciFact BF16, streamed → cached](benchmarks/release/scifact-bf16-resident.json.gz)            | Semantic |  14.72 → 4.00 |  16.54 → 4.59 |          3.70× |  8/8 |
+| SciFact BF16                                                                                   | Hybrid   |  15.07 → 4.42 |  17.01 → 7.28 |          3.47× |  8/8 |
+| [SciFact F32, streamed → cached](benchmarks/release/scifact-f32-resident.json.gz)              | Semantic |  17.54 → 6.27 |  19.65 → 7.36 |          2.80× |  6/6 |
+| SciFact F32                                                                                    | Hybrid   |  17.83 → 6.59 |  20.02 → 7.88 |          2.71× |  6/6 |
+| [SciDocs BF16, streamed → cached at 1,536 MiB](benchmarks/release/scidocs-bf16-opt-in.json.gz) | Semantic |  54.53 → 8.99 | 67.77 → 12.22 |          6.11× |  4/4 |
+| SciDocs BF16                                                                                   | Hybrid   | 53.51 → 10.96 | 68.37 → 17.99 |          5.20× |  4/4 |
+| [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)                        | Semantic |   4.06 → 4.09 |   4.68 → 4.75 |         0.994× |  1/6 |
+| SciFact BF16 control                                                                           | Hybrid   |   4.45 → 4.44 |   7.25 → 7.20 |         1.003× |  4/6 |
 
 Both streaming and caching score every indexed chunk. The complete
 candidate responses also matched across the SciFact BF16 history,
@@ -194,6 +196,16 @@ automatic selection matched a forced shortlist through four pairs.
 Automatic warm p50 was 5.60 ms semantic and 7.40 ms hybrid. One
 [streamed exhaustive run](benchmarks/release/scidocs-bf16-exhaustive.json.gz)
 took 48.93 and 49.81 ms. These modes give different answers.
+
+**Optional larger cache.** Setting `DOCBERT_PLAID_CACHE_MIB=1536` in
+automatic mode let the same build score every SciDocs chunk from GPU
+memory. Across four pairs the warm p50s were 8.99 and 10.96 ms.
+Recall@10 rose from 6.47% to 19.48% for semantic search and from
+10.67% to 18.27% for hybrid compared with the default shortlist.
+Caching and streaming returned identical exhaustive results. Preparing
+the cache cost time up front. The median first semantic request took
+1,458 ms with caching and 1,376 ms with streaming. Caching won only
+one of the four first requests.
 
 The [CPU control](benchmarks/release/checks/cpu-policy.json) used the
 same 396.69 MiB SciFact F32 index that qualifies on CUDA. The CPU
