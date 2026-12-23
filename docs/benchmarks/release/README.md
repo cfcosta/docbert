@@ -244,7 +244,7 @@ The earlier replays have no background samples.
 
 A spot check during the first SciDocs `original-index` pair showed
 a one-minute load average of 82.74 on the 32-thread host. For the
-`original-repeat` commands and the F32 `history` run I checked for
+`original-repeat` commands I checked for
 spare capacity before measuring. Start after three consecutive
 readings 15 seconds apart meet these limits on this machine.
 
@@ -253,7 +253,7 @@ readings 15 seconds apart meet these limits on this machine.
 - The GPU has at least 3,072 MiB free, draws less than 140 W, runs
   at an SM clock of at most 900 MHz and reports at most 50% utilization.
 
-For these three runs I sampled both CPU readings alongside the GPU
+For both repeats I sampled both CPU readings alongside the GPU
 readings throughout the commands. Blank fields indicate missing
 measurements. Starting under these conditions does not guarantee low
 load throughout. Keep all measured pairs even if load rises.
@@ -450,8 +450,6 @@ Use these commands only inside the benchmark workspace.
 ```bash
 "${bench[@]}" prepare "$old" "${s[@]}" "$work/old-f32" --default-model --dtype f32 \
   > "$work/old-f32.json"
-"${bench[@]}" release "$bin" "${f[@]}" --samples --pairs 4 --baseline "$old" \
-  --baseline-directory "$work/old-f32" > "$work/scifact-f32-history.json"
 ```
 
 The benchmark fixture includes hashes of the index and the executable
@@ -506,6 +504,20 @@ retraining the PLAID index. Only the subsequent refresh must match
 a fresh candidate from the vectors through the complete responses.
 The [stdio regression test](../../../tests/mcp_stdio.rs) also changes
 one stored embedding to zeros and requires the refresh to restore it.
+
+### Rejected historical F32 timing
+
+The paired historical F32 test stopped in pair 2, arm A. The old
+server changed its hybrid response digest between fresh processes.
+No timing or speedup from this comparison enters the release CSVs.
+This test is independent of the upgrade check, which uses the
+candidate server on both stores. Run the diagnostic separately after
+the upgrade steps. Keep any partial output out of the published data.
+
+```bash
+"${bench[@]}" release "$bin" "${f[@]}" --samples --pairs 4 --baseline "$old" \
+  --baseline-directory "$work/old-f32" > "$work/diagnostic-f32.json"
+```
 
 ## Check fresh indexing
 

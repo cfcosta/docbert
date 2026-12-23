@@ -1,0 +1,94 @@
+{
+  "source_index": "4b99e7e5fe1fa50cc076276ca61f31112749664ae152a2fad9e2d3322968650f",
+  "refreshed_by": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010",
+  "embedding_dtype": "f32",
+  "source_vs_fresh": {
+    "doc_chunks": {
+      "count": 5183,
+      "different_values": 0
+    },
+    "chunk_owners": {
+      "count": 9000,
+      "different_values": 0
+    },
+    "embeddings": {
+      "count": 9000,
+      "different_values": 9000
+    }
+  },
+  "ordinary": {
+    "command": "docbert rebuild",
+    "single_cli_seconds": 2.191,
+    "matches_source_embedding_records": true,
+    "tables": {
+      "embeddings": {
+        "sha256": "5d28d64c902bbc601c2e7a18fe6e3c80b17062c7d3a2689b8165d892aaa300fa",
+        "count": 9000,
+        "bytes": 208089472
+      },
+      "doc_chunks": {
+        "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7",
+        "count": 5183,
+        "bytes": 299000
+      },
+      "chunk_owners": {
+        "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf",
+        "count": 9000,
+        "bytes": 216024
+      },
+      "plaid": {
+        "sha256": "4b99e7e5fe1fa50cc076276ca61f31112749664ae152a2fad9e2d3322968650f",
+        "bytes": 29481468
+      }
+    },
+    "responses": {
+      "semantic_search": "2797069e470e21fb6630083b5a3c186b0f844991c7ae5ef913418e75e6d3b4b9",
+      "search": "1de93fab34058e3f646f462ffe2a46a03b34ea5bf26da0dcef492c8d7da59128"
+    }
+  },
+  "refresh": {
+    "command": "docbert rebuild --refresh-embeddings",
+    "single_cli_seconds": 62.8,
+    "matches_fresh": {
+      "embeddings": {
+        "sha256": "772a8d1ae1e05236414934f483c5a079a5bf84b4627a4ee650e321c45630dda2",
+        "count": 9000,
+        "bytes": 208089472
+      },
+      "doc_chunks": {
+        "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7",
+        "count": 5183,
+        "bytes": 299000
+      },
+      "chunk_owners": {
+        "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf",
+        "count": 9000,
+        "bytes": 216024
+      },
+      "plaid": {
+        "sha256": "dbb1a3859d468c5c057820c948862d59df2a11c61c044c7fcf400692e825859c",
+        "bytes": 29481468
+      }
+    },
+    "responses": {
+      "semantic_search": "595ee8cc0d3676219f2167fe3386bb1321c60bf9285cf9453d168afbb577875d",
+      "search": "790b4722b631004d5b6342d32e8f3feb93297369d2458fd8f7ee35f7c6a62ef5"
+    }
+  },
+  "rankings": {
+    "ordinary_vs_fresh": {
+      "semantic_search": {
+        "queries": 300,
+        "winner_changed": 16,
+        "top_ten_order_or_members_changed": 292,
+        "top_ten_set_changed": 215
+      },
+      "search": {
+        "queries": 300,
+        "winner_changed": 14,
+        "top_ten_order_or_members_changed": 282,
+        "top_ten_set_changed": 164
+      }
+    }
+  }
+}

@@ -43,11 +43,34 @@ RTX 3080 Ti (12 GiB). These are local release-candidate measurements.
   use the [Nix CUDA package](../README.md#with-nix). Confirm the
   selected backend with `docbert doctor`.
 
-[Upgrade check](benchmarks/release/checks/refresh.json) on a copy of
-the old SciFact store. Refreshing all roots reproduced the fresh
+### What the refresh changes
+
+I tested the upgrade on disposable copies of the old
+[BF16](benchmarks/release/checks/refresh.json) and
+[F32](benchmarks/release/checks/refresh-f32.json) SciFact stores.
+At each precision, refreshing all roots reproduced the fresh
 candidate's 9,000 embedding records, 5,183 chunk manifests, 9,000
 ownership lists and 29,481,468-byte PLAID index. All 300 semantic and
-300 hybrid responses matched. The test left the original store intact.
+300 hybrid responses matched. These tests left the originals intact.
+
+The old F32 build produced different bytes for **all 9,000 embeddings**.
+An [ordinary rebuild](benchmarks/release/scifact-f32-reuse.json.gz)
+retained every old vector and reproduced the old PLAID file. In this
+one upgrade test the CLI reported 2.19 seconds for ordinary rebuilding
+and 62.8 seconds for the full refresh.
+
+With the new F32 server scoring all chunks in both cases, refreshing
+changed 16 semantic and 14 hybrid first hits. The ordered top ten
+changed for 292 and 282 queries, respectively. Semantic Recall@10
+fell from 87.49% to 86.82% and nDCG@10 rose from 0.7539 to 0.7578.
+Hybrid Recall@10 stayed at 85.31%. Use the refresh to bring stored
+vectors into agreement with the corrected encoder. Relevance can
+move in either direction.
+
+I excluded the [historical F32 timing comparison](benchmarks/release/README.md#rejected-historical-f32-timing).
+The historical package produced different hybrid response digests
+in two processes on the same F32 index. The comparisons above use
+the candidate server on both copies.
 
 ## How to read the measurements
 
