@@ -1,0 +1,128 @@
+{
+  "scifact-bf16": {
+    "prepared_by": "0f990d109cc17b76daad1ed61b18dc06e4710630d72636fb2f735e7a44620da2",
+    "outputs": {
+      "config": {
+        "chunk_owners": {
+          "count": 9000,
+          "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf"
+        },
+        "collection_merkle_snapshots": {
+          "count": 1,
+          "sha256": "e4c5959a0e7a7c2febfced66a5ab33ad3aadc18d501285ef9f39e3009c6186c4"
+        },
+        "collections": {
+          "count": 1,
+          "sha256": "db3938b3c71eeae7e71de9b2b1d942fc3a5ed6c2267f0dc8ca873e7663d74bee"
+        },
+        "contexts": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "doc_chunks": {
+          "count": 5183,
+          "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7"
+        },
+        "document_metadata": {
+          "count": 5183,
+          "sha256": "b15b5224e5f9e964b9acb29d31580ecb7d142e7898ffdb4e213e03d3efa5af57"
+        },
+        "settings": {
+          "count": 1,
+          "sha256": "981266117aa674431a92272a94c3e770035a0ca022f7b03259cdb4683f7eaf52"
+        }
+      },
+      "embedding": {
+        "embeddings": {
+          "count": 9000,
+          "sha256": "d3852386f4e67e5bb3d7039647764ce52b8f160ba6dd9afd3f44e35d7d401e6e"
+        }
+      },
+      "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12"
+    }
+  },
+  "scidocs-bf16": {
+    "prepared_by": "0f990d109cc17b76daad1ed61b18dc06e4710630d72636fb2f735e7a44620da2",
+    "outputs": {
+      "config": {
+        "chunk_owners": {
+          "count": 37567,
+          "sha256": "ceae8cbe8fdcc4759f50a7ed68bd55b60d1d4668d53a3ee538ec92b425e687e7"
+        },
+        "collection_merkle_snapshots": {
+          "count": 1,
+          "sha256": "63f57a6c2913b453bc760e61b9cc623ad27f90e336612a86415ddc9d2fed8476"
+        },
+        "collections": {
+          "count": 1,
+          "sha256": "9ca5af9726dc6222aa612d94a39d6188c8091216d6ca416eca26acbeaa9c67db"
+        },
+        "contexts": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "doc_chunks": {
+          "count": 25657,
+          "sha256": "3e2a448443141d25183ab9fe6bc795036904758bc434e5eb016723e1cbb01686"
+        },
+        "document_metadata": {
+          "count": 25657,
+          "sha256": "d2a981093fd2ecc0da946920950961a2b8150d9c6cbc4f4b082826826a1d4fd6"
+        },
+        "settings": {
+          "count": 1,
+          "sha256": "981266117aa674431a92272a94c3e770035a0ca022f7b03259cdb4683f7eaf52"
+        }
+      },
+      "embedding": {
+        "embeddings": {
+          "count": 37567,
+          "sha256": "610e743ff29a62c64dde065d2686df7e394773087ef16e8bf7ab3e07f28d7047"
+        }
+      },
+      "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d"
+    }
+  },
+  "scifact-f32": {
+    "prepared_by": "c86c1fd833cb4cca207c7a26d04f6ca3943ec85e13f021951abc0b7782d2b915",
+    "outputs": {
+      "config": {
+        "chunk_owners": {
+          "count": 9000,
+          "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf"
+        },
+        "collection_merkle_snapshots": {
+          "count": 1,
+          "sha256": "e4c5959a0e7a7c2febfced66a5ab33ad3aadc18d501285ef9f39e3009c6186c4"
+        },
+        "collections": {
+          "count": 1,
+          "sha256": "f5b076260c78b1a2887568b5a265292ce5a8a931d7a47c8b38be472b3ac477fa"
+        },
+        "contexts": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "doc_chunks": {
+          "count": 5183,
+          "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7"
+        },
+        "document_metadata": {
+          "count": 5183,
+          "sha256": "458435e9c20ae9ced31c3bc939445155cfd5a50c489a94ea0eb9642ce0c1224b"
+        },
+        "settings": {
+          "count": 1,
+          "sha256": "981266117aa674431a92272a94c3e770035a0ca022f7b03259cdb4683f7eaf52"
+        }
+      },
+      "embedding": {
+        "embeddings": {
+          "count": 9000,
+          "sha256": "772a8d1ae1e05236414934f483c5a079a5bf84b4627a4ee650e321c45630dda2"
+        }
+      },
+      "index": "dbb1a3859d468c5c057820c948862d59df2a11c61c044c7fcf400692e825859c"
+    }
+  }
+}

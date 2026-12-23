@@ -199,3 +199,42 @@ results, including [SciDocs](mcp/scidocs-stream.json.gz). The
 [CPU build](checks/cpu-policy.json) used the shortlist even for the
 small F32 SciFact index. All 600 automatic CPU replies matched the
 forced CPU shortlist on that index.
+
+## Fresh indexing
+
+The two installed Nix CUDA executables differ by the transfer change.
+Both keep query replay off. The harness registers the same directory
+of Markdown files in a new store, then times the whole `docbert sync`
+process on local NVMe. This includes process startup, reading files,
+chunking, embedding, pooling and writing both indexes. The filesystem
+cache is shared between runs. A fresh store does not imply a cold disk.
+
+For each candidate run the harness checks CUDA logs for a packed transfer
+of every chunk and verifies that the baseline issued none. It hashes
+every key and value in every application table of both LMDB files in
+cursor order, including the embeddings. It compares the entire PLAID
+file. This excludes LMDB page placement and Tantivy segment bytes.
+The [prepared reference stores](checks/fixtures.json) came from a
+separate invocation on the same files. Paths and file modification
+times are part of some records. Across independently prepared SciFact
+fixtures the verifier also compares embeddings, chunk manifests, owners
+and PLAID with the [unfused reference](../../release/checks/unfused.json).
+
+### End-to-end time
+
+Times are **p50 / p99 / p100 in seconds**. Each process runs one sync.
+The small sample counts make p99 and p100 identical.
+
+| Dataset                                    | Pairs |                    Dense |                   Packed | Paired speedup | Wins |
+| ------------------------------------------ | ----: | -----------------------: | -----------------------: | -------------: | ---: |
+| [SciFact BF16](index/scifact-sync.json.gz) |     8 | 15.841 / 16.716 / 16.716 | 12.751 / 14.068 / 14.068 |         1.234× |  8/8 |
+
+SciFact took **19.5% less time at the median** for 5,183 papers and
+9,000 chunks. Each candidate copied 71 packed submissions. All logical
+records and the full index matched, including against a separate build
+from before the query and transfer changes.
+
+The [preliminary Cargo run](index/scifact-sync-smoke.json.gz) used only
+two pairs. Its times were 21.424 / 21.520 / 21.520 s for dense and
+14.441 / 15.573 / 15.573 s for packed transfers. Keep this exploratory
+result separate from the installed package measurements.
