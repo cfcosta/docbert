@@ -272,8 +272,11 @@ The [fresh indexing comparison](benchmarks/cuda/embedding/README.md#end-to-end-t
 isolated the transfer change in two installed CUDA builds. It saved
 **19.5%** of median elapsed time on SciFact and **19.0%** on SciDocs.
 All 16 pairs produced matching embedding records and PLAID files.
-The unchanged matrix shapes keep the rounding points that the earlier
-projection experiment lost.
+An [independent repeat](benchmarks/cuda/embedding/README.md#independent-repeat)
+saved 18.5% and 15.4%, respectively, with the same output checks.
+Packing won 23 of 24 pairs across both rounds. The unchanged matrix
+shapes keep the rounding points that the earlier projection experiment
+lost.
 
 ## Read Q, K and V from one projection
 

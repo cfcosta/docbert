@@ -1,5 +1,9 @@
 # CUDA query embedding and document indexing
 
+[Release figure](embedding.svg) · [Latency CSV](latency.csv) ·
+[Reproduce or verify](reproduce.md) · [Builds and hardware](builds.json) ·
+[Host load](checks/load.csv.gz) · [Checksums](SHA256SUMS)
+
 DocBERT now has two independent paths for faster inference and indexing.
 
 - For a long-running GTE server, [opt into query replay](../../../mcp.md#cuda-query-replay)
@@ -59,6 +63,13 @@ Control comparisons run identical code on both sides. All comparisons
 used one GPU workload at a time on a shared desktop. Variations in CPU
 load and scheduling are part of the observations. Do not combine ratios
 from the encoder, transfer and end-to-end measurements.
+
+We retained 178 distributions from 39 recordings. The
+[host log](checks/load.csv.gz) contains 1,097 samples. Five
+recordings have only a start and end load reading. See the
+[sampling notes](reproduce.md#host-activity) for which counters were
+available. The tests use the Linux desktop and checkpoint in the
+[build manifest](builds.json). Results can differ on other systems.
 
 ## Query embedding
 
@@ -287,7 +298,7 @@ orders. Splitting the pairs by order, median dense/packed ratios were
 1.234× with dense first and 1.217× with packed first on SciFact.
 On SciDocs they were 1.269× and 1.199×.
 
-### Controls and precision
+### Same-build controls
 
 The control passes the **same installed dense executable** to both
 arms. Both arms rebuild from scratch. Times are **p50 / p99 / p100
@@ -303,6 +314,37 @@ One pair of identical SciDocs builds differed by 1.544×. The last
 dense build took 87.995 s while host load was rising. The host counters
 cannot isolate the cause. All completed runs are included. A single
 pair or a sample maximum would be a poor estimate of the gain.
+
+### Independent repeat
+
+We repeated both corpora with four new pairs per comparison.
+This time the control preceded the comparison on each corpus.
+The reference was always the installed dense build. B was the
+same executable in each control and the installed packed build in
+each comparison. The files, checkpoint and precision stayed fixed.
+Times are **p50 / p99 / p100 in seconds**.
+
+| Corpus and run                                               |                        A |                        B | Paired A/B | B wins |
+| ------------------------------------------------------------ | -----------------------: | -----------------------: | ---------: | -----: |
+| [SciFact control](index/scifact-sync-control-repeat.json.gz) | 15.571 / 15.893 / 15.893 | 15.911 / 16.309 / 16.309 |     0.982× |    1/4 |
+| [SciFact comparison](index/scifact-sync-repeat.json.gz)      | 15.776 / 15.845 / 15.845 | 12.862 / 12.928 / 12.928 |     1.229× |    4/4 |
+| [SciDocs control](index/scidocs-sync-control-repeat.json.gz) | 57.483 / 61.301 / 61.301 | 57.449 / 58.325 / 58.325 |     1.002× |    2/4 |
+| [SciDocs comparison](index/scidocs-sync-repeat.json.gz)      | 60.474 / 61.375 / 61.375 | 51.152 / 61.862 / 61.862 |     1.154× |    3/4 |
+
+The repeat reduced median time by **18.5% on SciFact** and **15.4%
+on SciDocs**. The same-build medians moved by 2.2% and 0.06%.
+The first SciDocs pair was slower with packing. Its packed run
+also set the maximum of the four, slightly above the dense maximum.
+The one-minute host load rose during that run. The repeat does not
+support a claim about improving the slowest build.
+
+Across both rounds packing won **23 of 24** installed BF16 pairs,
+12 of 12 on SciFact and 11 of 12 on SciDocs. The release claim uses
+the two rounds separately. The 48 builds here, 32 same-build control
+runs, four F32 builds and four preliminary builds give 88 fresh
+indexes checked against their respective references.
+
+### F32 check and preliminary measurement
 
 The [SciFact F32 check](index/scifact-f32-sync.json.gz) ran two pairs
 to test a second precision. Dense took 60.543 / 61.081 / 61.081 s and

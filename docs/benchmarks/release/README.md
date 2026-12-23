@@ -68,6 +68,19 @@ because the index and scoring policy changed. The
 [same-index comparison](matched.svg) requires matching response and
 index hashes. Its bars use the median of paired process p50 ratios.
 
+For a release post, use the SVGs directly or export PNGs at twice
+their display resolution. This example uses `rsvg-convert` from
+librsvg. The [embedding study](../cuda/embedding/reproduce.md)
+has its own CSV and figure check.
+
+```bash
+mkdir -p "$work/figures"
+for source in "$evidence"/{scifact,matched}.svg docs/benchmarks/cuda/embedding/embedding.svg; do
+  name=$(basename "$source" .svg)
+  rsvg-convert --width 2560 -o "$work/figures/$name.png" "$source"
+done
+```
+
 Each compressed file
 is one complete JSON report. For example, `gzip -dc
 docs/benchmarks/release/scifact-bf16-history.json.gz | jq '.summary'`
