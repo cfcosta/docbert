@@ -1,0 +1,30 @@
+{
+  "scifact": {
+    "adjacent_repeats": 0,
+    "batch_size": 64,
+    "batches": 141,
+    "chunks": 9000,
+    "dense_bytes": 4617965056,
+    "distinct_length_lists": 141,
+    "distinct_shapes": 139,
+    "packed_bytes": 1514769940,
+    "papers": 5183,
+    "pooled_rows": 812287,
+    "submission": 128,
+    "tokens": 1602186
+  },
+  "scidocs": {
+    "adjacent_repeats": 0,
+    "batch_size": 64,
+    "batches": 587,
+    "chunks": 37567,
+    "dense_bytes": 18169571068,
+    "distinct_length_lists": 587,
+    "distinct_shapes": 581,
+    "packed_bytes": 5359707700,
+    "papers": 25657,
+    "pooled_rows": 3026227,
+    "submission": 128,
+    "tokens": 5958655
+  }
+}
