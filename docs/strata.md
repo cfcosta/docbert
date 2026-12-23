@@ -492,6 +492,13 @@ GTE snapshot so the chunker reads the 300-token document limit. Run
 is 29,481,468 bytes. Its normalized CUDA copy and 32 batches of offsets
 use 415,927,072 bytes (396.66 MiB) plus allocator overhead.
 
+The stage measurements in this section used the absolute snapshot path
+as the model name. That string enters each chunk identifier. Even with
+the same weights, a different model name can reorder the rows used to
+train PLAID and change the rankings. Use `--default-model` on both
+preparation and replay for the portable release fixture. Compare the
+index digest before comparing runs across machines.
+
 Run the current [bench-mcp.py](../scripts/bench-mcp.py) for preparation
 and replay. Earlier fixtures lacked the input and binary manifest. Use
 a fresh directory when upgrading the harness.
@@ -617,6 +624,45 @@ On SciDocs the semantic shortlist obtained Recall@10 of 0.065083 and
 nDCG@10 of 0.071273. Hybrid obtained 0.108967 and 0.105494 respectively.
 The speedup preserved these rankings. Corpus choice and the retrieval
 policy matter when interpreting the much higher SciFact values.
+
+### Overlap keyword search and limit owner reads
+
+First compare `fd8547b11761` and `a72433963328`. When the encoder is
+already on CUDA, run Tantivy on a scoped worker and keep inference on
+the caller. Join before reciprocal rank fusion. Check serial and
+concurrent results, thread ownership and error precedence. Cold
+queries and CPU requests take the serial path. Semantic-only timings
+serve as an additional control.
+
+Then compare `a72433963328` and `b83818d35a48`. A single LMDB read
+transaction keeps chunk owners and metadata consistent during a
+concurrent sync. Visit chunks in score order. Count only distinct
+eligible documents and read every tie at the cutoff. A full scan
+agreed in 224 cases including shared chunks, stale owners and filters.
+The CLI's semantic `--all` still checks every returned chunk.
+
+Use the same local BF16 indexes as above, automatic scoring, and
+`--baseline "$old" --pairs N` on replay. Use `--tools search` for
+the SciDocs overlap run and the overlap control. Only the controls
+omit `--baseline`. Both tools ran for all other comparisons. Each
+pair checked the complete responses. Times are in ms.
+
+| Change                                                      | Dataset | Tool     | A p50 | B p50 | A p95 | B p95 | Paired p50 A/B | Wins |
+| ----------------------------------------------------------- | ------- | -------- | ----: | ----: | ----: | ----: | -------------: | ---: |
+| [Overlap](benchmarks/cuda/mcp-overlap.json)                 | SciFact | hybrid   |  9.64 |  6.02 | 13.84 |  8.29 |         1.623× |  7/8 |
+| Overlap                                                     | SciFact | semantic |  4.95 |  5.07 |  5.79 |  5.91 |         0.993× |  3/8 |
+| [Overlap](benchmarks/cuda/mcp-scidocs-overlap.json)         | SciDocs | hybrid   | 16.70 | 11.17 | 24.49 | 19.30 |         1.469× |  4/4 |
+| [Overlap control](benchmarks/cuda/mcp-overlap-control.json) | SciFact | hybrid   |  5.84 |  5.76 |  7.89 |  7.73 |         1.014× |  2/4 |
+| [Owners](benchmarks/cuda/mcp-owners.json)                   | SciFact | semantic |  4.91 |  4.71 |  5.66 |  5.40 |         1.050× |  8/8 |
+| Owners                                                      | SciFact | hybrid   |  5.58 |  4.98 |  7.28 |  7.38 |         1.118× |  8/8 |
+| [Owners](benchmarks/cuda/mcp-scidocs-owners.json)           | SciDocs | semantic |  6.60 |  6.38 |  7.90 |  7.62 |         1.028× |  4/4 |
+| Owners                                                      | SciDocs | hybrid   |  9.32 |  8.28 | 11.80 |  9.95 |         1.135× |  4/4 |
+| [Owners control](benchmarks/cuda/mcp-owners-control.json)   | SciFact | semantic |  4.76 |  4.75 |  5.40 |  5.44 |         0.997× |  3/6 |
+| Owners control                                              | SciFact | hybrid   |  5.14 |  5.02 |  7.51 |  7.33 |         1.017× |  5/6 |
+
+The hybrid p95 improved in only 2/4 SciDocs overlap pairs and 4/8
+SciFact owner pairs. The medians support lower typical latency on this
+host. Tail latency needs a separate controlled run.
 
 ## Fresh indexing on local storage
 

@@ -1,0 +1,148 @@
+{
+  "dataset": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "collection": "scifact",
+  "docs": 5183,
+  "dtype": "bf16",
+  "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+  "model_files": {
+    "1_Dense/config.json": "413492b3eb17ea85ecd66ed2ef02366d2d141169f3e96292611e130396a99612",
+    "config.json": "2402ec27c8ec3148b8bed3d27ca97c774d0a9d8c64c36d329821152b7a5cfba4",
+    "config_sentence_transformers.json": "edbe6fd9b4ef756645baf9c979c3d8fe4307351fd8c1963018d0457deaedfed1",
+    "modules.json": "02e279a7d7019ebac4183eb61ff776bb36688b0b01202849423bbc58850e99c5",
+    "special_tokens_map.json": "6edfb9d64c0d7e5cbaa53516e90280fe1f42ba5ea7923d005a5f9b6e082142cf",
+    "tokenizer.json": "23abe2a8f5640f8836c24cead7b76e77613b846824d7540151c6d90d7c2f4869",
+    "1_Dense/model.safetensors": "f1397b95dabca760e615a620cba165623137a0182bd4e4bd307e9da74fb964f3",
+    "model.safetensors": "a08c46f4ef7c9ffd8486d6531844bf6c47188d42b260ed42db72e86d5304f0e9"
+  },
+  "device": "cuda",
+  "index": "67516172c680b19d761d619369ce9221c28ffcc850432d295ca70615ce31f497",
+  "layout": {
+    "chunks": 9000,
+    "tokens": 812287,
+    "dim": 128,
+    "bits": 2,
+    "centers": 256,
+    "file_bytes": 29481468,
+    "cache_bound_bytes": 415962944
+  },
+  "prepared_by": "08b414f9ec2fa2ebab9f4e056d7fd93821b428955e29c8236012d1fc267ac7c4",
+  "modes": {
+    "a": "auto",
+    "b": "auto"
+  },
+  "commands": {
+    "a": "dd761b6516faa5ebdde784e29b875a013ff79bad8e89a3745b1bbe605b09737e",
+    "b": "dd761b6516faa5ebdde784e29b875a013ff79bad8e89a3745b1bbe605b09737e"
+  },
+  "pairs": [
+    {
+      "a": {
+        "search": {
+          "first_ms": 1521.964312,
+          "p50": 6.2340275,
+          "p95": 22.841315,
+          "total_ms": 2757.599274
+        }
+      },
+      "b": {
+        "search": {
+          "first_ms": 853.223588,
+          "p50": 5.7595205,
+          "p95": 7.986559,
+          "total_ms": 1790.228902
+        }
+      }
+    },
+    {
+      "b": {
+        "search": {
+          "first_ms": 849.964447,
+          "p50": 5.9267125,
+          "p95": 7.643557,
+          "total_ms": 1815.632868
+        }
+      },
+      "a": {
+        "search": {
+          "first_ms": 837.560292,
+          "p50": 5.837291,
+          "p95": 8.015152,
+          "total_ms": 1830.062126
+        }
+      }
+    },
+    {
+      "a": {
+        "search": {
+          "first_ms": 826.306285,
+          "p50": 5.8487825,
+          "p95": 7.763041,
+          "total_ms": 1804.089076
+        }
+      },
+      "b": {
+        "search": {
+          "first_ms": 809.324685,
+          "p50": 5.607597,
+          "p95": 7.516399,
+          "total_ms": 1742.126461
+        }
+      }
+    },
+    {
+      "b": {
+        "search": {
+          "first_ms": 814.055597,
+          "p50": 5.7559595,
+          "p95": 7.823063,
+          "total_ms": 1782.559666
+        }
+      },
+      "a": {
+        "search": {
+          "first_ms": 819.454719,
+          "p50": 5.580877,
+          "p95": 7.748354,
+          "total_ms": 1733.509093
+        }
+      }
+    }
+  ],
+  "responses": {
+    "search": {
+      "queries": 300,
+      "hits": 3000,
+      "digest": "9d5f850b7e9642329bfa08a745d83f1264cbfd2f73b79102362269dfa5d74faf",
+      "recall10": 0.8552777777777777,
+      "ndcg10": 0.7426083878538663
+    }
+  },
+  "summary": {
+    "search": {
+      "first_ms": {
+        "a": 831.9332885,
+        "b": 832.0100219999999,
+        "median_speedup": 1.0138074034016809,
+        "wins": 3
+      },
+      "p50": {
+        "a": 5.84303675,
+        "b": 5.75774,
+        "median_speedup": 1.013961307750598,
+        "wins": 2
+      },
+      "p95": {
+        "a": 7.889096500000001,
+        "b": 7.73331,
+        "median_speedup": 1.0407146531201947,
+        "wins": 3
+      },
+      "total_ms": {
+        "a": 1817.075601,
+        "b": 1786.394284,
+        "median_speedup": 1.0217572323626185,
+        "wins": 3
+      }
+    }
+  }
+}

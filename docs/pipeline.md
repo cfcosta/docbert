@@ -233,7 +233,11 @@ and MCP `bm25_search` need only the lexical index.
 
 ## Hybrid search sequence
 
-docbert does hybrid search in `docbert_core::search::run`.
+DocBERT runs hybrid search in `docbert_core::search::run`. Once the
+encoder is loaded on CUDA, a worker runs the BM25 lookup while the
+calling thread encodes and scores the query. Fusion waits for both.
+Cold searches, CPU searches and searches that cannot start a worker
+run the two parts in sequence.
 
 ### Step 1: BM25 part
 
@@ -253,12 +257,13 @@ The BM25 part has these properties:
 2. Under the default `auto` policy, score every indexed chunk on CUDA if
    the decoded index fits 512 MiB. On CPU and for larger indexes, select
    the PLAID shortlist and score the surviving chunks. See [settings](mcp.md#semantic-search-settings).
-3. Pass up to 800 highest-scoring chunks to owner lookup. Read candidate
-   owners and their metadata from `config.db`. Drop owners without
+3. Pass up to 800 highest-scoring chunks to owner lookup. Read owners
+   and metadata in one `config.db` read transaction. Drop owners without
    metadata and apply any collection filter.
-4. Keep the best chunk score for each surviving document. Break equal
-   document scores by ascending numeric document ID. Send up to 100
-   documents to fusion.
+4. Keep the first and highest chunk score for each eligible document.
+   After finding 100 documents, finish reading all chunks tied at the
+   cutoff. Break equal document scores by ascending numeric document
+   ID and send up to 100 documents to fusion.
 
 ### Step 3: Reciprocal Rank Fusion
 
@@ -286,7 +291,8 @@ docbert ignores `min_score` in RRF mode, because the RRF scores do not use the B
 `max(count × 8, 64)` before checking owners and collections.
 It applies `min_score` to the best chunk score for each document, then
 keeps up to `count` documents and reads their titles. The CLI's
-`--all` skips the final truncation. The earlier chunk limit still
+`--all` checks all returned chunk owners and skips the final truncation.
+The earlier chunk limit still
 applies, even when MaxSim scores every chunk.
 
 ## Result data and document reads
