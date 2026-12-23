@@ -84,8 +84,11 @@ papers nearer the top.
 | SciFact | Hybrid   | 72.72 → 4.34 | 88.00 → 7.11 | 73.68% → 85.79% | 0.6417 → 0.7401 |
 
 On SciFact the median first semantic request was **798 → 737 ms**.
-It includes lazy loading. Two corrected indexes can have different
-rankings if the model name changes, even with identical weights.
+It includes lazy loading. The eight warm semantic p50s ranged from
+61.33 to 63.45 ms before the changes and 3.89 to 4.07 ms afterward.
+The corresponding hybrid ranges were 72.09–73.90 and 4.26–4.46 ms.
+Two corrected indexes can have different rankings if the model name
+changes, even with identical weights.
 
 ## Timing with identical full responses
 
@@ -106,8 +109,12 @@ unchanged.
 
 Both streaming and caching score every indexed chunk. The complete
 candidate responses also matched across the SciFact BF16 history,
-streaming and control runs. The latency estimates come from separate
-runs. Avoid multiplying improvements measured at different stages.
+streaming and control runs. On BF16 the eight semantic p50 ratios
+ranged from **3.64× to 3.93×** for caching, compared with 0.987× to
+1.018× across the six unchanged pairs. Hybrid ratios were 3.34× to
+3.52× for caching and 0.978× to 1.026× for the control. These ranges
+are observed extremes. Avoid multiplying improvements measured at
+different stages.
 
 ## What the shortlist misses
 
