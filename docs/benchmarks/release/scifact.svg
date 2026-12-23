@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="740" viewBox="0 0 1280 740" role="img" aria-labelledby="title desc">
+  <title id="title">DocBERT MCP search on BEIR SciFact</title>
+  <desc id="desc">On one RTX 3080 Ti, warm semantic median latency fell from 62.36 to 3.98 ms and Recall@10 rose from 55.61 to 86.89 percent. Hybrid median latency fell from 72.72 to 4.34 ms and Recall@10 rose from 73.68 to 85.79 percent. The candidate scores all chunks. The pre-audit package uses the shortlist.</desc>
+  <rect width="1280" height="740" fill="white"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif" fill="#14293A">
+    <text x="56" y="58" fill="#006D62" font-size="30" font-weight="700" text-anchor="start">docbert</text>
+    <rect x="209" y="36" width="2" height="24" rx="0" fill="#CEDAE1"/>
+    <text x="232" y="56" fill="#475F72" font-size="21" font-weight="500" text-anchor="start">MCP over stdio</text>
+    <text x="1224" y="56" fill="#14293A" font-size="21" font-weight="500" text-anchor="end">GTE-ModernColBERT-v1   ·   RTX 3080 Ti   ·   CUDA 13.2   ·   BF16</text>
+    <text x="54" y="120" fill="#14293A" font-size="44" font-weight="700" text-anchor="start">Search latency and recall on SciFact</text>
+    <text x="56" y="163" fill="#475F72" font-size="23" font-weight="400" text-anchor="start">5,183 papers   ·   9,000 chunks   ·   300 judged queries   ·   10 results per request</text>
+    <rect x="56" y="188" width="1168" height="2" rx="0" fill="#CEDAE1"/>
+    <text x="364" y="234" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Warm p50 latency</text>
+    <text x="364.0" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">0</text>
+    <rect x="364.0" y="283" width="2" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="431.75" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">20</text>
+    <rect x="431.75" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="499.5" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">40</text>
+    <rect x="499.5" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="567.25" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">60</text>
+    <rect x="567.25" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="635.0" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">80 ms</text>
+    <rect x="635.0" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="815" y="234" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Recall@10</text>
+    <text x="815.0" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">0</text>
+    <rect x="815.0" y="283" width="2" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="882.75" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">25</text>
+    <rect x="882.75" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="950.5" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">50</text>
+    <rect x="950.5" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="1018.25" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">75</text>
+    <rect x="1018.25" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="1086.0" y="270" fill="#475F72" font-size="17" font-weight="500" text-anchor="middle">100%</text>
+    <rect x="1086.0" y="283" width="1" height="243" rx="0" fill="#CEDAE1"/>
+    <text x="56" y="348" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Semantic</text>
+    <text x="212" y="324" fill="#475F72" font-size="21" font-weight="500" text-anchor="start">Before</text>
+    <rect x="364" y="305" width="211.24" height="24" rx="3" fill="#698098"/>
+    <text x="769" y="325" fill="#14293A" font-size="22" font-weight="700" text-anchor="end">62.36 ms</text>
+    <rect x="815" y="305" width="150.69" height="24" rx="3" fill="#698098"/>
+    <text x="1220" y="325" fill="#14293A" font-size="22" font-weight="700" text-anchor="end">55.61%</text>
+    <text x="212" y="370" fill="#006D62" font-size="21" font-weight="500" text-anchor="start">Candidate</text>
+    <rect x="364" y="351" width="13.49" height="24" rx="3" fill="#006D62"/>
+    <text x="769" y="371" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">3.98 ms</text>
+    <rect x="815" y="351" width="235.47" height="24" rx="3" fill="#006D62"/>
+    <text x="1220" y="371" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">86.89%</text>
+    <text x="56" y="480" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Hybrid</text>
+    <text x="212" y="456" fill="#475F72" font-size="21" font-weight="500" text-anchor="start">Before</text>
+    <rect x="364" y="437" width="246.33" height="24" rx="3" fill="#698098"/>
+    <text x="769" y="457" fill="#14293A" font-size="22" font-weight="700" text-anchor="end">72.72 ms</text>
+    <rect x="815" y="437" width="199.68" height="24" rx="3" fill="#698098"/>
+    <text x="1220" y="457" fill="#14293A" font-size="22" font-weight="700" text-anchor="end">73.68%</text>
+    <text x="212" y="502" fill="#006D62" font-size="21" font-weight="500" text-anchor="start">Candidate</text>
+    <rect x="364" y="483" width="14.69" height="24" rx="3" fill="#006D62"/>
+    <text x="769" y="503" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">4.34 ms</text>
+    <rect x="815" y="483" width="232.5" height="24" rx="3" fill="#006D62"/>
+    <text x="1220" y="503" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">85.79%</text>
+    <rect x="56" y="404" width="1168" height="1" rx="0" fill="#CEDAE1"/>
+    <rect x="42" y="555" width="1196" height="151" rx="15" fill="#F0F5F7"/>
+    <text x="64" y="594" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Before</text>
+    <text x="218" y="594" fill="#14293A" font-size="20" font-weight="400" text-anchor="start">Pre-audit CUDA package with the PLAID shortlist.</text>
+    <text x="64" y="632" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Candidate</text>
+    <text x="218" y="632" fill="#14293A" font-size="20" font-weight="400" text-anchor="start">Exhaustive scoring with a resident index. Both builds indexed the same files.</text>
+    <text x="64" y="677" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Medians of eight alternating process pairs. Latency excludes warmup. The rankings changed.</text>
+  </g>
+</svg>

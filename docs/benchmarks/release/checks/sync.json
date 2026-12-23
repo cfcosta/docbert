@@ -1,0 +1,92 @@
+{
+  "dataset": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "dtype": "bf16",
+  "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+  "commands": {
+    "a": "4ed8aaac50bd7912bf7c02517199ec526b31fa7dcfd726f078df94e2a05c9e2c",
+    "b": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010"
+  },
+  "lmdb_version": "3.0.0",
+  "pairs": [
+    {
+      "a": 45.73359659296693,
+      "b": 16.332911950012203
+    },
+    {
+      "b": 16.418588956003077,
+      "a": 39.27501622197451
+    },
+    {
+      "a": 39.42902366199996,
+      "b": 16.240835146978498
+    },
+    {
+      "b": 16.431253550981637,
+      "a": 37.22480479395017
+    },
+    {
+      "a": 39.192882139992435,
+      "b": 16.607345933036413
+    },
+    {
+      "b": 16.63088270399021,
+      "a": 37.38530791201629
+    }
+  ],
+  "model_id": "lightonai/GTE-ModernColBERT-v1",
+  "model_files": {
+    "1_Dense/config.json": "413492b3eb17ea85ecd66ed2ef02366d2d141169f3e96292611e130396a99612",
+    "config.json": "2402ec27c8ec3148b8bed3d27ca97c774d0a9d8c64c36d329821152b7a5cfba4",
+    "config_sentence_transformers.json": "edbe6fd9b4ef756645baf9c979c3d8fe4307351fd8c1963018d0457deaedfed1",
+    "modules.json": "02e279a7d7019ebac4183eb61ff776bb36688b0b01202849423bbc58850e99c5",
+    "special_tokens_map.json": "6edfb9d64c0d7e5cbaa53516e90280fe1f42ba5ea7923d005a5f9b6e082142cf",
+    "tokenizer.json": "23abe2a8f5640f8836c24cead7b76e77613b846824d7540151c6d90d7c2f4869",
+    "1_Dense/model.safetensors": "f1397b95dabca760e615a620cba165623137a0182bd4e4bd307e9da74fb964f3",
+    "model.safetensors": "a08c46f4ef7c9ffd8486d6531844bf6c47188d42b260ed42db72e86d5304f0e9"
+  },
+  "outputs": {
+    "config": {
+      "chunk_owners": {
+        "count": 9000,
+        "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf"
+      },
+      "collection_merkle_snapshots": {
+        "count": 1,
+        "sha256": "e4c5959a0e7a7c2febfced66a5ab33ad3aadc18d501285ef9f39e3009c6186c4"
+      },
+      "collections": {
+        "count": 1,
+        "sha256": "070c87052c704275a196ae7b734efffff5912ccd809d4a9d87beaa27a8c48b8c"
+      },
+      "contexts": {
+        "count": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "doc_chunks": {
+        "count": 5183,
+        "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7"
+      },
+      "document_metadata": {
+        "count": 5183,
+        "sha256": "e9d74ebc6931d693ea08f0f2e8aac3c5edf01a3eaf7ae17448dbecf63e88c1d4"
+      },
+      "settings": {
+        "count": 1,
+        "sha256": "981266117aa674431a92272a94c3e770035a0ca022f7b03259cdb4683f7eaf52"
+      }
+    },
+    "embedding": {
+      "embeddings": {
+        "count": 9000,
+        "sha256": "d3852386f4e67e5bb3d7039647764ce52b8f160ba6dd9afd3f44e35d7d401e6e"
+      }
+    },
+    "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12"
+  },
+  "summary": {
+    "a_seconds": 39.23394918098347,
+    "b_seconds": 16.424921253492357,
+    "median_speedup": 2.3760396605435714,
+    "wins": 6
+  }
+}
