@@ -19,15 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from bench_fixture import DEFAULT_MODEL, DEFAULT_REVISION, digest, model_files
 from scifact import DATASETS, read_archive
-
-DEFAULT_MODEL = "lightonai/GTE-ModernColBERT-v1"
-DEFAULT_REVISION = "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639"
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def index_layout(path):
@@ -69,11 +62,7 @@ def fixture(args, directory, corpus, *, preparing=False):
         "docs": len(corpus),
         "dtype": args.dtype,
         "model": args.model.name,
-        "model_files": {
-            str(path.relative_to(args.model)): digest(path)
-            for ext in ("json", "safetensors")
-            for path in sorted(args.model.rglob("*." + ext))
-        },
+        "model_files": model_files(args.model),
         "device": "cuda",
         "index": digest(index),
         "layout": index_layout(index),

@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from bench_fixture import check_default
+
 spec = importlib.util.spec_from_file_location(
     "bench_mcp", Path(__file__).with_name("bench-mcp.py")
 )
@@ -92,6 +94,19 @@ class Fixtures(unittest.TestCase):
         alias.symlink_to(self.root / "data", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "model alias changed"):
             self.fixture()
+
+    def test_sync_and_score_checks_reject_changes_to_the_pinned_weights(self):
+        model = self.args.model.rename(self.root / bench.DEFAULT_REVISION)
+        self.args.model = model
+        self.args.default_model = True
+        alias = self.root / bench.DEFAULT_MODEL
+        alias.parent.mkdir()
+        alias.symlink_to(model, target_is_directory=True)
+        manifest = self.fixture(preparing=True)
+        check_default(self.root, manifest, model)
+        (model / self.weight.name).write_bytes(b"wrong model")
+        with self.assertRaisesRegex(ValueError, "pinned GTE"):
+            check_default(self.root, manifest, model)
 
 
 class Comparisons(unittest.TestCase):

@@ -17,12 +17,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import lmdb
+from bench_fixture import check_default, digest
 from scifact import SHA256, read_archive
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def tables(path):
@@ -55,15 +51,20 @@ def run(exe, args):
             DOCBERT_DATA_DIR=tmp,
             HF_HUB_OFFLINE="1",
         )
+        cwd = args.source.parent if args.default_model else None
+        if args.default_model:
+            del env["DOCBERT_MODEL"]
+            env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
         subprocess.run(
             [exe, "collection", "add", args.source, "--name", "scifact"],
+            cwd=cwd,
             env=env,
             check=True,
             stdout=subprocess.DEVNULL,
         )
         start = time.perf_counter()
         process = subprocess.run(
-            [exe, "sync"], env=env, check=False, capture_output=True, text=True
+            [exe, "sync"], cwd=cwd, env=env, check=False, capture_output=True, text=True
         )
         elapsed = time.perf_counter() - start
         logs = process.stdout + process.stderr
@@ -71,6 +72,7 @@ def run(exe, args):
             process.returncode
             or f"device=cuda, dtype={args.dtype}" not in logs
             or "Sync complete" not in logs
+            or (args.default_model and "Using document_length 300" not in logs)
         ):
             raise ValueError(f"expected a successful CUDA sync: {logs[-1500:]}")
         report = {
@@ -99,12 +101,19 @@ def main():
         "source", type=Path, help="scifact subdirectory created by bench-mcp.py prepare"
     )
     parser.add_argument("--pairs", type=int, default=4)
+    parser.add_argument(
+        "--default-model",
+        action="store_true",
+        help="require the portable index made by bench-mcp.py prepare --default-model",
+    )
     parser.add_argument("--dtype", choices=("bf16", "f32"), default="bf16")
     args = parser.parse_args()
     if args.pairs < 2 or args.pairs % 2:
         parser.error("use an even number of pairs")
     if not args.model.is_dir():
         parser.error("use a local model snapshot")
+    args.source = args.source.resolve()
+    args.model = args.model.resolve()
     corpus, _, _ = read_archive(args.archive)
     if len(list(args.source.iterdir())) != len(corpus) or any(
         (args.source / f"{key}.md").read_bytes() != text.encode()
@@ -120,11 +129,20 @@ def main():
         "lmdb_version": lmdb.__version__,
         "pairs": [],
     }
+    if args.default_model:
+        directory = args.source.parent
+        fixture = json.loads((directory / "fixture.json").read_bytes())
+        check_default(directory, fixture, args.model)
+        if fixture["dataset"] != SHA256 or fixture["dtype"] != args.dtype:
+            parser.error("fixture dataset or dtype changed")
+        result.update(model_id=fixture["model_id"], model_files=fixture["model_files"])
     ratios = []
     for i in range(args.pairs):
         pair = {}
         for key in "ab" if i % 2 == 0 else "ba":
             elapsed, data = run(exes[key], args)
+            if args.default_model and data["index"] != fixture["index"]:
+                raise ValueError("fresh sync differs from the prepared MCP index")
             expected = result.setdefault("outputs", data)
             if expected != data:
                 raise ValueError(
