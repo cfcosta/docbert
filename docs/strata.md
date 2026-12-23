@@ -10,6 +10,9 @@ at source level. Their token rates would measure a different workload.
 See the [release results](release-results.md) for installed package
 comparisons and the latency and retrieval quality of the default
 configuration. The stage comparisons below use their own baselines.
+The [December 23 encoder follow-up](benchmarks/cuda/encoder/README.md)
+measures a query graph and tests additional document optimizations.
+These are experimental results on the same GPU.
 
 ## How to accept a change
 
@@ -31,6 +34,9 @@ configuration. The stage comparisons below use their own baselines.
    the median of paired A/B ratios and the number of pairs won by B.
    Measure an unchanged executable against itself. The desktop is shared.
    An isolated small gain inside that variation is insufficient.
+   Retain individual timings and report pooled p50, p99 and p100
+   with the call count. Earlier stage reports that retained only
+   process summaries cannot establish the slowest individual call.
 5. Keep local kernels only when a repeatable gain survives the output
    checks. Record higher-level timing separately. A faster stage may move
    total runtime very little. Never multiply results from different tests.
@@ -182,6 +188,26 @@ Four other patterns recur across these families.
    and [split-product variant](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/kernels/cuda/qsa_select.cu#L947-L952)
    provide no guarantee against DocBERT's sequential F32 dots. Keep those
    dots intact and verify every score bit.
+
+## Which encoder change to try next
+
+Start with [Strata's graph replay](https://github.com/Niko1221/Strata/blob/dcdffb052c29d7268b7ada8e3e761ba32f438170/engine/src/q4lite/q4_engine.cu#L2274-L2306)
+for repeated single-query GTE embeddings in BF16. Keep the existing
+48-row shape, update the input IDs, mask and key length in device
+buffers, and return an independent result. The [query prototype](benchmarks/cuda/encoder/README.md)
+records warm p50, p99 and p100, first-call costs, controls and exact
+output checks. Capture adds work up front. Verify fallback, memory
+use, model reloads and full MCP latency before enabling it.
+
+For [document embedding](benchmarks/cuda/encoder/documents.md), keep
+the current projection shape. Shrinking the projection changed 99,493
+valid output components at batch 16 after passing at batch 64. Register
+reuse and rotary specialization preserved the checked outputs, but
+their timing advantage was small relative to the controls. Only
+2 of 141 SciFact batches and 6 of 587 SciDocs batches could reuse
+an earlier graph under the [tested shape rule](benchmarks/cuda/encoder/shapes.md).
+The next indexing experiment is to transfer only the values consumed
+by pooling, after the unchanged matrix products.
 
 ## Read Q, K and V from one projection
 
