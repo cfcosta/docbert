@@ -95,8 +95,8 @@ estimates timing variability. It adds no new relevance judgments.
 
 The [SciFact](benchmarks/release/scifact.csv) and
 [SciDocs](benchmarks/release/scidocs.csv) CSVs contain full precision
-values, hashes and raw report filenames. The 20 reports cover
-**191,000 measured MCP requests** across all arms and repetitions,
+values, hashes and raw report filenames. The 21 reports cover
+**207,000 measured MCP requests** across all arms and repetitions,
 excluding warmups. All raw times and ranked IDs are
 [available for verification](benchmarks/release/README.md#check-the-numbers-without-a-gpu).
 
@@ -166,9 +166,10 @@ the complete MCP request, including the encoder, PLAID, metadata,
 document reads and reply. Both builds used the shortlist. This
 comparison excludes the new exhaustive GPU cache.
 
-On SciFact the candidate was faster in [all 7,200 matched warm requests](benchmarks/release/README.md#compare-individual-requests-on-the-same-index).
-That covers 300 queries with each tool in 12 pairs across two sessions.
-It excludes the first request and the other warmups.
+The candidate was faster in [all 31,200 matched warm requests](benchmarks/release/README.md#compare-individual-requests-on-the-same-index).
+SciFact contributed 7,200 comparisons across two sessions and SciDocs
+contributed 24,000 across three. Each corpus had 12 pairs for each
+tool. These counts exclude the first request and the other warmups.
 
 ![SciFact speedups and warm p50 latency for identical responses in both sessions](benchmarks/release/matched.svg)
 
@@ -195,6 +196,23 @@ one-minute load was 4.94 and the maximum was 89.28. The candidate's
 four semantic p50s ranged from 5.52 to 5.61 ms and hybrid from
 7.38 to 7.51 ms. The old hybrid p50 reached 504.29 ms in one process.
 **Avoid quoting the SciDocs ratios without the load caveat.**
+
+**SciDocs confirmation.** I ran [another four pairs](benchmarks/release/scidocs-bf16-original-confirm.json.gz)
+with [CPU load recorded for each process](benchmarks/release/README.md#check-load-by-process-on-scidocs).
+All 8,000 paired warm requests had matching results. The median first
+semantic request was 1,074 → 813 ms.
+
+| Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
+| -------- | ------------: | -------------: | -------------: | -------------: | ---: |
+| Semantic | 271.00 → 5.56 |  294.45 → 7.83 |         48.65× |   48.37–53.81× |  4/4 |
+| Hybrid   | 281.45 → 7.43 | 307.60 → 10.25 |         37.88× |   37.38–39.32× |  4/4 |
+
+In pair one the [median one-minute load](benchmarks/release/checks/scidocs-processes.csv)
+was 19.57 during A and 5.14 during B. That pair produced the largest
+ratios. In pairs two through four, all one-second observations of this
+counter stayed below five in both arms. Semantic p50 ranged from
+269.58 to 271.46 ms for A and 5.54 to 5.59 ms for B in those pairs.
+The summary retains every pair. Treat these as shared desktop results.
 
 **First session.** These measurements used the same binaries and
 files. The CPU and GPU workloads differed between sessions, so each

@@ -1045,7 +1045,7 @@ disk I/O and index construction.
 The [development archive](benchmarks/cuda) contains 66 paired stage
 reports, 16 paired MCP reports and two paired sync reports. They include
 unchanged controls and unsuccessful experiments. Keep them separate
-from the [20 release reports](benchmarks/release/README.md).
+from the [21 release reports](benchmarks/release/README.md).
 
 From the repository root, this check recomputes all 303 timing summaries
 from the 836 pairs and verifies the recorded AB/BA order. Comparing

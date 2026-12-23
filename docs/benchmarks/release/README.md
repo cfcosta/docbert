@@ -30,8 +30,8 @@ for ds in scifact scidocs; do
 done
 ```
 
-The 12 SciFact reports contain **69,000** timed requests. The eight
-SciDocs reports contain **122,000**. Both counts exclude the five
+The 12 SciFact reports contain **69,000** timed requests. The nine
+SciDocs reports contain **138,000**. Both counts exclude the five
 warmups per tool. To check these totals, sum across tools, arms and
 processes in the regenerated tables.
 
@@ -39,7 +39,7 @@ processes in the regenerated tables.
 python3 -B - "$work" <<'PY'
 import csv, sys
 from pathlib import Path
-for corpus, files, total in [("scifact", 12, 69000), ("scidocs", 8, 122000)]:
+for corpus, files, total in [("scifact", 12, 69000), ("scidocs", 9, 138000)]:
     with (Path(sys.argv[1]) / f"{corpus}.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert len({row["report"] for row in rows}) == files
@@ -98,6 +98,9 @@ different build against the judgments and its own timings.
   Repeat the two `original-index` commands with four pairs per corpus
   after the [load checks](#background-load) and use this suffix for
   the second set of files. Retain each run separately.
+- `original-confirm` is one further four-pair SciDocs run with
+  [load samples by process](#check-load-by-process-on-scidocs).
+  Repeat the SciDocs `original-index` command with this suffix.
 - `reuse` measures the new server on a copy of the historical F32
   store after an [ordinary rebuild](#check-an-upgrade-on-disposable-data).
 - `shortlist` and `exhaustive` are single runs for the alternate
@@ -304,6 +307,60 @@ For both repeats I sampled both CPU readings alongside the GPU
 readings throughout the commands. Blank fields indicate missing
 measurements. Starting under these conditions does not guarantee low
 load throughout. Keep all measured pairs even if load rises.
+
+### Check load by process on SciDocs
+
+For `original-confirm` I repeated the four-pair SciDocs command above
+under the same starting conditions. In addition to the board samples
+I recorded [Linux counters once per second](checks/scidocs-process-load.csv.gz).
+The [per-process table](checks/scidocs-processes.csv) uses only samples
+taken while that specific `docbert mcp` process was running.
+
+A separate parent process started the unmodified benchmark and read
+`/proc/<pid>/task/<pid>/children` for its direct children. It identified
+A and B by executable path and the `mcp` argument. It polled from
+outside the timed client. Time is seconds since starting the benchmark
+on a monotonic clock. Each row includes the one-minute load average
+and the Linux CPU pressure `some avg60` percentage. Both counters
+describe the whole host and include activity before each sample.
+`user_s` and `system_s` are cumulative process times from fields 14
+and 15 of `/proc/<pid>/stat`, divided by `SC_CLK_TCK`. The last sample
+can precede process exit. Activity between samples can exceed the
+observed peaks in the table.
+
+To reproduce the table from the measurements, check each process
+against its actual position in the AB/BA sequence. The timing report
+stores warm durations in nanoseconds.
+
+```bash
+python3 -B - "$evidence" <<'PY'
+import csv, gzip, json, sys
+from pathlib import Path
+from statistics import median
+
+root = Path(sys.argv[1])
+with gzip.open(root / "scidocs-bf16-original-confirm.json.gz") as f:
+    pairs = json.load(f)["pairs"]
+with gzip.open(root / "checks/scidocs-process-load.csv.gz", "rt") as f:
+    samples = list(csv.DictReader(f))
+with (root / "checks/scidocs-processes.csv").open() as f:
+    rows = list(csv.DictReader(f))
+assert len(rows) == 8 and sum(int(row["samples"]) for row in rows) == len(samples)
+for i, row in enumerate(rows):
+    assert int(row["process"]) == i + 1 and int(row["pair"]) == i // 2 + 1
+    arm = row["arm"]
+    assert list(pairs[i // 2])[i % 2] == arm
+    group = [r for r in samples if r["process"] == str(i + 1)]
+    assert len(group) == int(row["samples"]) and {r["arm"] for r in group} == {arm}
+    for key in ("load1", "cpu_psi_some_avg60"):
+        values = [float(r[key]) for r in group]
+        assert median(values) == float(row[key + "_median"])
+        assert max(values) == float(row[key + "_max"])
+    for tool in ("semantic_search", "search"):
+        ns = pairs[i // 2][arm][tool]["elapsed_ns"]
+        assert median(ns) / 1e6 == float(row[tool + "_p50_ms"])
+PY
+```
 
 ### CPU selection control
 
