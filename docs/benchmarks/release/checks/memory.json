@@ -98,6 +98,86 @@
         "after_replay_mib": 732,
         "retained_index_bytes": 0
       }
+    },
+    {
+      "collection": "scifact",
+      "dtype": "bf16",
+      "mode": "auto",
+      "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+      "auto_cache_mib": 396,
+      "bound_bytes": 415962944,
+      "semantic_search": {
+        "digest": "ee3d9fe52da7a2fb1410e40dfd7020f1bc721e8289a20afa273c689a1103f647",
+        "after_warmup_mib": 700,
+        "after_replay_mib": 700,
+        "retained_index_bytes": 0
+      },
+      "search": {
+        "digest": "4d80367d1ddc69976addf80c9e22f2583ac225ccaf8fb266ba4305cfd241f6c3",
+        "after_warmup_mib": 700,
+        "after_replay_mib": 700,
+        "retained_index_bytes": 0
+      }
+    },
+    {
+      "collection": "scifact",
+      "dtype": "bf16",
+      "mode": "auto",
+      "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+      "auto_cache_mib": 397,
+      "bound_bytes": 415962944,
+      "semantic_search": {
+        "digest": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+        "after_warmup_mib": 1052,
+        "after_replay_mib": 1052,
+        "retained_index_bytes": 415927072
+      },
+      "search": {
+        "digest": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d",
+        "after_warmup_mib": 1052,
+        "after_replay_mib": 1052,
+        "retained_index_bytes": 415927072
+      }
+    },
+    {
+      "collection": "scidocs",
+      "dtype": "bf16",
+      "mode": "auto",
+      "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+      "auto_cache_mib": 1477,
+      "bound_bytes": 1549728760,
+      "semantic_search": {
+        "digest": "75ce861c21503738945e4f5bf4861d891e17d96102c9bf03a36d1380e1de4003",
+        "after_warmup_mib": 700,
+        "after_replay_mib": 700,
+        "retained_index_bytes": 0
+      },
+      "search": {
+        "digest": "f45ca765e645aea16c0992c19e68fae7bd5b990289e9922ddf45d97263fbe31c",
+        "after_warmup_mib": 700,
+        "after_replay_mib": 700,
+        "retained_index_bytes": 0
+      }
+    },
+    {
+      "collection": "scidocs",
+      "dtype": "bf16",
+      "mode": "auto",
+      "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+      "auto_cache_mib": 1478,
+      "bound_bytes": 1549728760,
+      "semantic_search": {
+        "digest": "e4542bad73ae336e41910feb7b63baa8bbfb9307ae0d9b8ac511698fda7dd144",
+        "after_warmup_mib": 2172,
+        "after_replay_mib": 2172,
+        "retained_index_bytes": 1549578956
+      },
+      "search": {
+        "digest": "eb4b12701c2dad23a1afee6f3953f25265b2b8251d21bffd5b6ad69c87946222",
+        "after_warmup_mib": 2172,
+        "after_replay_mib": 2172,
+        "retained_index_bytes": 1549578956
+      }
     }
   ]
 }

@@ -217,13 +217,23 @@ columns include the rest of the server's GPU allocation at those
 instants. These are snapshots. Peaks may be higher and the allocator
 can reuse storage between operations.
 
-| Index        | Mode              | Cache MiB | Process after warmup MiB | Process after replay MiB |
-| ------------ | ----------------- | --------: | -----------------------: | -----------------------: |
-| SciFact BF16 | Auto, all chunks  |    396.66 |                    1,052 |                    1,052 |
-| SciFact BF16 | Stream all chunks |         0 |                      668 |                      700 |
-| SciFact BF16 | Shortlist         |         0 |                      700 |                      732 |
-| SciFact F32  | Auto, all chunks  |    396.66 |                    1,334 |                    1,334 |
-| SciDocs BF16 | Auto, shortlist   |         0 |                      700 |                      732 |
+| Index        | Mode                   | Cache MiB | Process after warmup MiB | Process after replay MiB |
+| ------------ | ---------------------- | --------: | -----------------------: | -----------------------: |
+| SciFact BF16 | Auto, all chunks       |    396.66 |                    1,052 |                    1,052 |
+| SciFact BF16 | Stream all chunks      |         0 |                      668 |                      700 |
+| SciFact BF16 | Shortlist              |         0 |                      700 |                      732 |
+| SciFact F32  | Auto, all chunks       |    396.66 |                    1,334 |                    1,334 |
+| SciDocs BF16 | Auto, shortlist        |         0 |                      700 |                      732 |
+| SciDocs BF16 | Auto, 1,478 MiB budget |  1,477.79 |                    2,172 |                    2,172 |
+
+Four additional BF16 replays tested the nearest whole MiB on either
+side of each bound. At 396 MiB on SciFact and 1,477 MiB on SciDocs,
+automatic selection retained zero bytes and matched the forced
+shortlist. At 397 and 1,478 MiB it cached the rows and matched
+streamed exhaustive scoring. All comparisons checked the full
+semantic and hybrid responses. The two lower budgets each used
+700 MiB at both sampling points. The 397 MiB run used 1,052 MiB
+at both points.
 
 ## Fresh indexing
 

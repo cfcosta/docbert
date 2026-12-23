@@ -63,6 +63,9 @@ different build against the judgments and its own timings.
 - `resident` runs the candidate twice per pair. A decodes and scores
   every row on every request. B retains the decoded rows. Both use
   identical persisted data and score every chunk.
+- `opt-in` repeats the streaming and caching comparison with a
+  1,536 MiB cache budget for B on SciDocs. Its default budget selects
+  the shortlist.
 - `control` runs the same automatic configuration on both sides.
   `auto` compares a forced shortlist with automatic selection on the
   larger corpus. This checks that automatic selection takes that path.
@@ -167,6 +170,8 @@ g=("${l[@]}" "$work/large" --default-model --dataset scidocs)
   > "$work/scidocs-bf16-auto.json"
 "${bench[@]}" replay "$bin" "${g[@]}" --samples --mode stream \
   > "$work/scidocs-bf16-exhaustive.json"
+"${bench[@]}" replay "$bin" "${g[@]}" --samples --cache-mib 1536 --baseline-mode stream \
+  --pairs 4 > "$work/scidocs-bf16-opt-in.json"
 "${bench[@]}" replay "$bin" "${b[@]}" --samples --pairs 8 --baseline "$mid" \
   > "$work/scifact-bf16-same-index.json"
 "${bench[@]}" replay "$bin" "${g[@]}" --samples --pairs 6 --baseline "$mid" \
@@ -249,7 +254,21 @@ for mode in auto stream shortlist; do
 done
 "${bench[@]}" replay "$bin" "${f[@]}" --samples --memory > "$work/memory-scifact-f32-auto.json"
 "${bench[@]}" replay "$bin" "${g[@]}" --samples --memory > "$work/memory-scidocs-bf16-auto.json"
+for budget in 396 397; do
+  "${bench[@]}" replay "$bin" "${b[@]}" --samples --memory --cache-mib "$budget" \
+    > "$work/memory-scifact-bf16-$budget.json"
+done
+for budget in 1477 1478; do
+  "${bench[@]}" replay "$bin" "${g[@]}" --samples --memory --cache-mib "$budget" \
+    > "$work/memory-scidocs-bf16-$budget.json"
+done
 ```
+
+For each corpus, the first budget is just below the bound and the
+second just above. Compare each lower-budget result with the forced
+shortlist and each higher-budget result with the streamed exhaustive
+run. Check both `responses` objects for each tool. The digests and
+ranked IDs must agree, and only the higher budget should retain rows.
 
 ## Check the rankings and the stored scores
 
