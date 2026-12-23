@@ -121,3 +121,81 @@ Every pass reproduced the saved lengths and 3,065,216 F32 components
 across 1,300 distinct inputs. The two experiments use the same queries
 on every pass. The [F32 reference](checks/reference.json) measures
 differences due to encoder arithmetic independently of graph reuse.
+
+## Search through MCP
+
+Both arms used the same installed CUDA executable and the same BF16
+index. The client sent one stdio request at a time. Each process ran
+five warmups followed by all judged queries for `semantic_search`,
+then did the same for hybrid `search`. Times include encoding, ranking,
+reading documents, snippets, serialization and the client round trip.
+The control starts the same eager server on both sides.
+
+### Warm latency
+
+Calls are per arm and times are **p50 / p99 / p100 in ms**.
+Wins compare each pair's p50. SciFact scored all 9,000 chunks from
+the GPU cache. SciDocs used the default shortlist on 37,567 chunks.
+
+| Run                                            | Tool     | Calls |                       A |                        B | Paired speedup |  Wins |
+| ---------------------------------------------- | -------- | ----: | ----------------------: | -----------------------: | -------------: | ----: |
+| [SciFact replay](mcp/scifact-replay.json.gz)   | Semantic | 3,600 |  3.970 / 4.960 / 13.074 |    3.784 / 4.708 / 7.408 |         1.052× | 12/12 |
+| SciFact replay                                 | Hybrid   | 3,600 |  4.486 / 8.474 / 13.034 |   4.321 / 8.511 / 10.015 |         1.044× | 11/12 |
+| [SciFact control](mcp/scifact-control.json.gz) | Semantic | 2,400 |  4.040 / 4.987 / 10.034 |   3.994 / 5.070 / 38.092 |         1.012× |   7/8 |
+| SciFact control                                | Hybrid   | 2,400 |  4.460 / 8.479 / 21.290 |   4.488 / 8.851 / 41.264 |         1.000× |   4/8 |
+| [SciDocs replay](mcp/scidocs-replay.json.gz)   | Semantic | 8,000 | 5.778 / 11.441 / 34.149 |   5.427 / 8.372 / 19.880 |         1.067× |   7/8 |
+| SciDocs replay                                 | Hybrid   | 8,000 | 7.504 / 19.201 / 56.852 | 7.214 / 10.965 / 134.960 |         1.041× |   8/8 |
+| [SciDocs control](mcp/scidocs-control.json.gz) | Semantic | 4,000 | 5.824 / 11.372 / 30.909 |  5.783 / 11.489 / 70.329 |         1.001× |   2/4 |
+| SciDocs control                                | Hybrid   | 4,000 | 7.538 / 11.093 / 22.677 |  7.681 / 18.333 / 56.704 |         0.962× |   0/4 |
+
+The first sample shows a smaller median benefit in the full request
+than in the encoder. The hybrid effect on SciDocs is close to the size
+of the variation in its control. The longest hybrid call in the
+comparison was query `53115fffaa36c99a45fb7741fa74d66aa4fb8517` in
+replay process seven. It had 13 valid positions, so it used the graph.
+The observations alone cannot locate the delay within that request.
+
+### First use and memory
+
+The first semantic call is one of the five warmups. It includes lazy
+model loading and index preparation after initialization and status.
+The first hybrid call comes after the entire semantic pass. Its
+startup conditions are different. Times here are **p50 / p99 / p100
+in ms** for the first semantic call only.
+
+| Dataset | Processes per arm |                           Eager |                      Replay |
+| ------- | ----------------: | ------------------------------: | --------------------------: |
+| SciFact |                12 | 814.686 / 1,000.840 / 1,000.840 | 836.586 / 906.941 / 906.941 |
+| SciDocs |                 8 | 827.500 / 1,087.126 / 1,087.126 | 822.363 / 927.437 / 927.437 |
+
+Separate runs used the server PID to sample GPU memory. The two
+readings are after the semantic warmups and after the full hybrid
+pass. They include the server's allocations. The difference was
+**32 MiB** at each sample. Peak requirements can be higher.
+
+| Dataset |                                  Eager MiB |                                  Replay MiB | Decoded index retained by either server |
+| ------- | -----------------------------------------: | ------------------------------------------: | --------------------------------------: |
+| SciFact | [1,084 / 1,084](mcp/scifact-stock.json.gz) | [1,116 / 1,116](mcp/scifact-memory.json.gz) |                       415,927,072 bytes |
+| SciDocs |     [700 / 732](mcp/scidocs-stock.json.gz) |     [732 / 764](mcp/scidocs-memory.json.gz) |                                 0 bytes |
+
+### Answers and cache policy
+
+The logs for each replay process, including all ten warmups, showed
+608 launches and two full-width bypasses on SciFact, and 2,008 launches
+and two bypasses on SciDocs. The eager processes showed no graph
+dispatch. All automatic results matched the preceding release candidate
+on the same corrected indexes, including ordered hits and full response
+digests. Semantic / hybrid Recall@10 stayed at **86.89% / 85.79%** on
+SciFact and **6.47% / 10.67%** on SciDocs. The gain in SciFact recall
+from the [earlier policy change](../../../release-results.md#what-the-shortlist-misses)
+is separate from replay.
+
+The default 512 MiB budget uses a conservative estimate of decoded
+index size. We [checked both sides of each threshold](checks/cache-boundaries.json).
+SciFact switched from the [shortlist](mcp/scifact-shortlist.json.gz) to
+all chunks between 396 and 397 MiB. SciDocs switched between 1,477 and
+1,478 MiB. Cached exhaustive results matched the corresponding streamed
+results, including [SciDocs](mcp/scidocs-stream.json.gz). The
+[CPU build](checks/cpu-policy.json) used the shortlist even for the
+small F32 SciFact index. All 600 automatic CPU replies matched the
+forced CPU shortlist on that index.
