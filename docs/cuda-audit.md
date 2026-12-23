@@ -9,9 +9,11 @@ fixtures. See the [Strata review](strata.md) for experiments against
 the corrected encoder and codec. Do not multiply gains from different
 experiments.
 
-For end-to-end results, see the [MCP measurements](strata.md#measure-the-stdio-server).
-On the real 9,000-chunk SciFact collection, scoring every chunk raised
-BF16 semantic Recall@10 from 58.85% to 87.22%. Reusing those decoded
+For the development runs, see the [MCP measurements](strata.md#measure-the-stdio-server).
+On the 9,000-chunk SciFact fixture prepared with a local checkpoint path,
+scoring every chunk raised BF16 semantic Recall@10 from 58.85% to 87.22%.
+The model name enters the chunk IDs, so these numbers are specific to
+that index. Reusing those decoded
 rows cut warm median latency from 16.98 to 5.04 ms at identical responses.
 These are separate comparisons. The default switches to exhaustive
 scoring only for CUDA indexes within a 512 MiB budget. See the
@@ -446,19 +448,21 @@ The Rust wrapper checks the tensor layout and maintains device pointer
 guards on Candle's stream. Only aligned contiguous rank-two BF16 inputs
 with width 768, weight shape 2,304 × 768 and 2,048–16,384 rows can use
 this path. The production guard also requires an RTX 3080 Ti, SM 86,
-cuBLASLt 120901, no learned bias and no reduced-precision accumulation.
+cuBLASLt 120901, 130401 or 130403, no learned bias and no
+reduced-precision accumulation.
 
 The isolated synthetic CUTLASS comparison used 25 row counts, three
 weight matrices and both signs, totaling 150 projections and 721,370,880
 outputs **per toolkit**. Both toolkits differed in 115 outputs at 31 rows
-and nowhere else in this sweep. That shape stays on Candle. The enabled
-12.9 path and the disabled 13.2 path both passed dispatch assertions.
+and nowhere else in this sweep. That shape stays on Candle. The first
+tests checked 12.9 dispatch and 13.2 fallback. The 13.2 runs below
+also check actual dispatch after widening the library guard.
 A stale test had assumed that CPU BF16 matmul always returns an error.
 It now checks the actual projection instead.
 
 Compute Sanitizer 13.2 reported zero errors for memcheck, initcheck and
 synccheck and zero hazards for racecheck on the isolated GeGLU, rotary
-and residual tests, and on the 12.9 dual dispatch and fallback test.
+and residual tests, and on the 12.9 and 13.2 dual dispatch and fallback tests.
 The initial 13.5 sanitizer failed to initialize its descriptor database
 against the 12.9 binary. Only completed instrumented runs count. These
 checks cover the tested launches, not every possible input or device.
@@ -512,6 +516,47 @@ reductions were 3.30% and 2.19% (38 and 31 wins). At batch 64 they
 were 2.53% and 2.42% (34 and 33 wins). These timings include encoding
 and exclude model loading, storage and PLAID. Do not infer performance
 on a different toolkit from bit agreement alone.
+
+### Verify the CUDA 13.2 library guard
+
+At `31b17c2db4c4`, the default Nix library and the standalone 13.2
+library also qualify on this card. The [130401 log](benchmarks/cuda/dual-130401.txt)
+and [130403 log](benchmarks/cuda/dual-130403.txt) include counters, boundary
+cases, a second full row sweep and all timing pairs. On **each** library
+document batches 16 and 64 made 44 and 22 fused calls. Queries made
+zero. Comparison with the bypass path found zero differences across
+1,867,776 document values and 40,960 query values at each batch size.
+Forcing the operation below the guard still failed at seven row counts.
+
+Each of two sessions used the same 40-pair protocol twice per batch
+size. The first session showed substantial interference. Seven of eight
+medians improved and one batch-64 run took 0.78% longer. The second
+session showed reductions of 1.94–3.79% in all eight medians. Separate
+processes ran the full example binaries in 12 AB/BA pairs per workload.
+Use the [timing commands](#timing-and-exact-comparisons) and the arguments
+in each report. The tables below use the second session. Both sessions
+are included in the files. A uses the previous 12.9-only guard and B
+uses the new guard. All timed tensors and serialized outputs matched.
+
+| cuBLASLt                                   | Workload                |   A ms |   B ms | Paired A/B |  Wins |
+| ------------------------------------------ | ----------------------- | -----: | -----: | ---------: | ----: |
+| [130401](benchmarks/cuda/dual-130401.json) | 128 documents, batch 16 | 124.74 | 121.04 |     1.035× | 11/12 |
+| 130401                                     | 128 documents, batch 64 | 114.74 | 111.24 |     1.040× | 12/12 |
+| 130401                                     | Same build, batch 64    | 110.18 | 111.40 |     0.993× |  3/12 |
+| 130401                                     | Singleton query p50     |   2.06 |   2.08 |     0.997× |  6/12 |
+| 130401                                     | 128-document index      | 343.70 | 341.34 |     1.000× |  6/12 |
+| [130403](benchmarks/cuda/dual-130403.json) | 128 documents, batch 16 | 124.21 | 121.35 |     1.026× | 10/12 |
+| 130403                                     | 128 documents, batch 64 | 117.19 | 112.23 |     1.038× | 11/12 |
+| 130403                                     | Same build, batch 64    | 110.64 | 110.05 |     1.006× |  7/12 |
+| 130403                                     | Singleton query p50     |   2.17 |   2.14 |     1.009× |  8/12 |
+| 130403                                     | 128-document index      | 354.29 | 401.09 |     0.968× |  4/12 |
+
+The 128-document Nix run slowed down even in the unchanged PLAID stage
+(0.954×, 1/12). Repeat with 512 documents, five samples per process and
+`TMPDIR` on tmpfs to reduce storage effects. That comparison took
+1,261.68 and 1,262.60 ms (0.998×, 5/12). The same binary against
+itself took 1,288.19 and 1,288.13 ms (1.005×, 7/12). The encoder
+gain did not translate to a repeatable reduction in index build time.
 
 ```bash
 cargo test --locked --release -p docbert-pylate --features cuda --lib \
