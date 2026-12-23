@@ -135,18 +135,24 @@ This test keeps the original BF16 files and the original ranking
 policy. I compared `13d1a8e144da` with `b4d6c3e84a72` using
 `DOCBERT_PLAID_SEARCH=shortlist` for the candidate. The ratios cover
 the complete MCP request, including the encoder, PLAID, metadata,
-document reads and reply. They include every server optimization.
-They do not measure the cost of a single CUDA kernel.
+document reads and reply. Both builds used the shortlist. This
+comparison excludes the new exhaustive GPU cache.
 
-| Corpus                                                            | Tool     |   Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
-| ----------------------------------------------------------------- | -------- | ------------: | -------------: | -------------: | -------------: | ---: |
-| [SciFact](benchmarks/release/scifact-bf16-original-index.json.gz) | Semantic |  69.71 → 5.53 | 105.93 → 11.11 |         16.35× |   12.35–19.57× |  8/8 |
-| SciFact                                                           | Hybrid   | 83.82 → 10.05 | 128.40 → 17.70 |         10.99× |    6.51–13.90× |  8/8 |
+| Corpus                                                            | Tool     |    Warm p50 ms |    Warm p95 ms | Paired speedup | Observed range | Wins |
+| ----------------------------------------------------------------- | -------- | -------------: | -------------: | -------------: | -------------: | ---: |
+| [SciFact](benchmarks/release/scifact-bf16-original-index.json.gz) | Semantic |   69.71 → 5.53 | 105.93 → 11.11 |         16.35× |   12.35–19.57× |  8/8 |
+| SciFact                                                           | Hybrid   |  83.82 → 10.05 | 128.40 → 17.70 |         10.99× |    6.51–13.90× |  8/8 |
+| [SciDocs](benchmarks/release/scidocs-bf16-original-index.json.gz) | Semantic |  308.83 → 8.86 | 539.92 → 13.32 |         34.98× |   27.53–40.11× |  4/4 |
+| SciDocs                                                           | Hybrid   | 293.97 → 12.83 | 437.87 → 20.34 |         22.79× |   20.01–44.12× |  4/4 |
 
 These are shared desktop results. The range spans the smallest to
 largest ratios observed across pairs. The SciFact median first
 semantic request took 1,015 ms before and 1,057 ms after. The new
-server was faster on four of the eight first requests.
+server was faster on four of the eight first requests. The corresponding
+SciDocs numbers were 1,651 and 1,377 ms with two wins in four pairs.
+The [host was busy](benchmarks/release/README.md#background-load)
+during the first SciDocs pair. The hybrid ratio reached 44.12× in
+that pair, compared with 20.01–22.93× in the other three.
 
 ### Later search changes on corrected indexes
 

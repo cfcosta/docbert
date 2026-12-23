@@ -1,8 +1,9 @@
-report,samples,board_power_w_min,board_power_w_median,board_power_w_max,used_mib_min,used_mib_median,used_mib_max,gpu_pct_min,gpu_pct_median,gpu_pct_max,temperature_c_min,temperature_c_median,temperature_c_max,other_sm_pct_min,other_sm_pct_median,other_sm_pct_max
-scidocs-bf16-history.json.gz,271,127.99,146.74,248.46,7685.0,8483.0,8532.0,6.0,18.0,67.0,65.0,69.0,77.0,6,16,35
-scidocs-bf16-opt-in.json.gz,53,188.35,300.56,321.27,5092.0,5535.0,7150.0,2.0,71.0,86.0,77.0,83.0,85.0,0,7,48
-scidocs-bf16-same-index.json.gz,30,141.01,146.91000000000003,234.34,4842.0,5562.0,5951.0,8.0,27.5,62.0,66.0,69.0,75.0,0,10.5,41
-scifact-bf16-original-index.json.gz,52,135.96,144.85000000000002,222.33,8086.0,8615.0,8738.0,6.0,16.0,50.0,67.0,68.0,74.0,0,9.0,18
-scifact-bf16-same-index.json.gz,7,181.35,233.01,290.77,5472.0,5909.0,5933.0,6.0,44.0,86.0,70.0,74.0,77.0,0,15,31
-scifact-bf16-unfused.json.gz,7,155.99,196.32,277.33,5126.0,5952.0,6051.0,8.0,37.0,75.0,70.0,72.0,75.0,0,4,12
-scifact-f32-unfused.json.gz,9,153.24,217.24,329.66,6181.0,6181.0,6213.0,21.0,40.0,85.0,69.0,75.0,81.0,0,4,6
+report,samples,board_power_w_min,board_power_w_median,board_power_w_max,used_mib_min,used_mib_median,used_mib_max,gpu_pct_min,gpu_pct_median,gpu_pct_max,temperature_c_min,temperature_c_median,temperature_c_max,other_sm_pct_min,other_sm_pct_median,other_sm_pct_max,load1_min,load1_median,load1_max,cpu_psi_some_avg60_min,cpu_psi_some_avg60_median,cpu_psi_some_avg60_max
+scidocs-bf16-history.json.gz,271,127.99,146.74,248.46,7685.0,8483.0,8532.0,6.0,18.0,67.0,65.0,69.0,77.0,6,16,35,,,,,,
+scidocs-bf16-opt-in.json.gz,53,188.35,300.56,321.27,5092.0,5535.0,7150.0,2.0,71.0,86.0,77.0,83.0,85.0,0,7,48,,,,,,
+scidocs-bf16-original-index.json.gz,291,134.82,142.17,218.04,7801.0,8548.0,8556.0,3.0,13.0,44.0,66.0,68.0,74.0,0,11,15,,,,,,
+scidocs-bf16-same-index.json.gz,30,141.01,146.91000000000003,234.34,4842.0,5562.0,5951.0,8.0,27.5,62.0,66.0,69.0,75.0,0,10.5,41,,,,,,
+scifact-bf16-original-index.json.gz,52,135.96,144.85000000000002,222.33,8086.0,8615.0,8738.0,6.0,16.0,50.0,67.0,68.0,74.0,0,9.0,18,,,,,,
+scifact-bf16-same-index.json.gz,7,181.35,233.01,290.77,5472.0,5909.0,5933.0,6.0,44.0,86.0,70.0,74.0,77.0,0,15,31,,,,,,
+scifact-bf16-unfused.json.gz,7,155.99,196.32,277.33,5126.0,5952.0,6051.0,8.0,37.0,75.0,70.0,72.0,75.0,0,4,12,,,,,,
+scifact-f32-unfused.json.gz,9,153.24,217.24,329.66,6181.0,6181.0,6213.0,21.0,40.0,85.0,69.0,75.0,81.0,0,4,6,,,,,,

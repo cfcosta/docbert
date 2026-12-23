@@ -77,6 +77,10 @@ different build against the judgments and its own timings.
 - `original-index` keeps the historical BF16 data. A is the legacy
   package. B forces the shortlist on the same files. Both builds must
   return identical results, including all scores and metadata.
+- `original-repeat` uses that same pair of builds on the same data.
+  Repeat the two `original-index` commands with four pairs per corpus
+  after the [load checks](#background-load) and use this suffix for
+  the second set of files. Retain each run separately.
 - `reuse` measures the new server on a copy of the historical F32
   store after an [ordinary rebuild](#check-an-upgrade-on-disposable-data).
 - `shortlist` and `exhaustive` are single runs for the alternate
@@ -222,6 +226,8 @@ on a shared desktop, with no concurrency or sustained throughput claim.
 An `--memory` pass invokes `nvidia-smi` outside the timed calls. Run
 it without `--pairs` and keep it separate from performance results.
 
+### Background load
+
 The [device load log](checks/device-load.csv) summarizes the runs for
 which I also sampled background activity. I started one benchmark at
 a time and waited for other heavy GPU work to subside. The machine
@@ -235,6 +241,22 @@ other than `docbert` in each process sample. The board columns include
 all processes. The two samples use different counters and intervals.
 Do not subtract one from the other or adjust the latency numbers.
 The earlier replays have no background samples.
+
+A spot check during the first SciDocs `original-index` pair showed
+a one-minute load average of 82.74 on the 32-thread host. For the
+`original-repeat` commands and the F32 `history` run I checked for
+spare capacity before measuring. Start after three consecutive
+readings 15 seconds apart meet these limits on this machine.
+
+- The one-minute load average is at most 16 and the Linux CPU
+  pressure reading `some avg60` in `/proc/pressure/cpu` is at most 10%.
+- The GPU has at least 3,072 MiB free, draws less than 140 W, runs
+  at an SM clock of at most 900 MHz and reports at most 50% utilization.
+
+For these three runs I sampled both CPU readings alongside the GPU
+readings throughout the commands. Blank fields indicate missing
+measurements. Starting under these conditions does not guarantee low
+load throughout. Keep all measured pairs even if load rises.
 
 ### CPU selection control
 
