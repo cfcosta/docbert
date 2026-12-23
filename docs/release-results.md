@@ -111,8 +111,31 @@ selection control. We keep these timing samples separate.
 Pair order alternates between AB and BA. All measured results,
 including scores, order, text and structured fields, matched between
 processes. Speedup is the median paired p50 ratio. The two medians
-alone can give a different ratio. The control reruns the candidate
-unchanged.
+alone can give a different ratio.
+
+### Later search changes on corrected indexes
+
+The intermediate build `a3f200d96f72` already had the corrected
+arithmetic, the 512 MiB policy and GPU caching. I ran it and the
+candidate on the same fresh BF16 index for each corpus. These
+comparisons include changes to score reduction, reading document
+metadata and overlapping keyword search with semantic search.
+SciDocs also uses the new CUDA centroid scorer for large shortlists.
+
+| Comparison                                                                | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Wins |
+| ------------------------------------------------------------------------- | -------- | -----------: | -----------: | -------------: | ---: |
+| [SciFact, all chunks](benchmarks/release/scifact-bf16-same-index.json.gz) | Semantic |  4.58 → 4.03 |  5.21 → 4.70 |          1.13× |  8/8 |
+| SciFact                                                                   | Hybrid   |  8.32 → 4.45 | 11.37 → 7.19 |          1.88× |  8/8 |
+| [SciDocs, shortlist](benchmarks/release/scidocs-bf16-same-index.json.gz)  | Semantic | 13.04 → 5.55 | 15.95 → 6.35 |          2.34× |  6/6 |
+| SciDocs                                                                   | Hybrid   | 20.27 → 7.44 | 24.79 → 8.54 |          2.73× |  6/6 |
+
+These gains apply to warm queries. The first semantic request changed
+from 772 to 771 ms on SciFact and from 818 to 806 ms on SciDocs.
+
+### Caching versus streaming
+
+Both arms use the candidate. Each scores every indexed chunk.
+The control runs the same cached configuration twice per pair.
 
 | Comparison                                                                                     | Tool     |   Warm p50 ms |   Warm p95 ms | Paired speedup | Wins |
 | ---------------------------------------------------------------------------------------------- | -------- | ------------: | ------------: | -------------: | ---: |
@@ -125,9 +148,8 @@ unchanged.
 | [SciFact BF16 control](benchmarks/release/scifact-bf16-control.json.gz)                        | Semantic |   4.06 → 4.09 |   4.68 → 4.75 |         0.994× |  1/6 |
 | SciFact BF16 control                                                                           | Hybrid   |   4.45 → 4.44 |   7.25 → 7.20 |         1.003× |  4/6 |
 
-Both streaming and caching score every indexed chunk. The complete
-candidate responses also matched across the SciFact BF16 history,
-streaming and control runs. On BF16 the eight semantic p50 ratios
+The complete candidate responses also matched across the SciFact BF16
+history, streaming and control runs. The eight semantic p50 ratios
 ranged from **3.64× to 3.93×** for caching, compared with 0.987× to
 1.018× across the six unchanged pairs. Hybrid ratios were 3.34× to
 3.52× for caching and 0.978× to 1.026× for the control. These ranges
