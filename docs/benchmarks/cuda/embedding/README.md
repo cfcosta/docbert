@@ -396,3 +396,81 @@ packed measurements, this gives **0.93–1.12%** for SciFact and
 gives a sense of scale only. It cannot establish the fraction of
 an actual sync spent waiting on the copy or predict a gain from
 overlapping it with other work.
+
+## Document embedding and small index builds
+
+We measured two additional workloads with 128 generated inputs. Each
+arm has 12 fresh processes, each with a warmup and ten repetitions.
+Each timing distribution pools 120 observations per arm. The two
+examples generate different text. Comparing their absolute times or
+subtracting one from the other would mix workloads.
+
+### Encoder alone
+
+[`encode_speed`](../../../../crates/docbert-pylate/examples/encode_speed.rs)
+takes 128 mixed-length documents with 17,205 valid tokens through the
+public BF16 encoder. The timer includes tokenization and a device
+synchronization. We read the results back after the timer and compared
+lengths and F32 bits on **every** repetition. A precedes both changes
+and B includes both. The packing kernel runs only in the indexer.
+
+Times are **p50 / p99 / p100 in ms per 128 documents**. The rate
+divides all 15,360 documents by the sum of the 120 elapsed times on
+that side. It excludes model startup, verification and storage.
+
+| Batch size                            |                           A |                           B | Documents/s A → B | Paired A/B | B wins |
+| ------------------------------------- | --------------------------: | --------------------------: | ----------------: | ---------: | -----: |
+| [64](index/batch64-documents.json.gz) | 107.325 / 111.759 / 116.492 | 107.520 / 111.574 / 111.790 | 1,190.8 → 1,188.9 |     0.997× |   5/12 |
+| [16](index/batch16-documents.json.gz) | 117.339 / 121.888 / 123.475 | 117.206 / 123.105 / 126.923 | 1,090.5 → 1,089.4 |     1.001× |   6/12 |
+
+This shows **no measurable gain in the raw document encoder**. B
+processed about 159,800 valid tokens/s at batch 64 and 146,437 at
+batch 16. Each size recovered its own
+[earlier output hash](../encoder/verify_documents.py). They have
+different hashes, so the batch size stayed fixed within each pair.
+
+### Encoding through storage
+
+[`index_speed`](../../../../crates/docbert-core/examples/index_speed.rs)
+submits 128 chunks at once. The encoder splits them into batches of
+64 or 16. The first stage includes encoding, transfer, Ward pooling and
+LMDB writes. The second builds and persists PLAID. Total measures
+both stages on each repetition. The basic unit is one fresh build,
+after process and model warmup. It starts with text already in memory.
+There is no file crawl, parsing or segmentation.
+
+Outside the timer, the example loads every stored vector, includes
+every byte from the PLAID file and reloads it for three searches.
+IDs and F32 score bits are part of the output digest. The dense
+and packed builds matched on all repetitions at each size. At batch
+64 this also matched the [earlier QKV experiment](../qkv-index.json).
+
+Times are **p50 / p99 / p100 in ms**. The controls use the dense
+binary on both sides. The other rows compare dense A with packed B.
+
+| Batch and run                                | Stage        |                           A |                               B | Paired A/B | B wins |
+| -------------------------------------------- | ------------ | --------------------------: | ------------------------------: | ---------: | -----: |
+| [64 comparison](index/batch64-index.json.gz) | Through LMDB | 279.960 / 331.999 / 488.502 |     229.199 / 377.855 / 383.644 |     1.215× |  12/12 |
+| 64 comparison                                | PLAID        |    55.668 / 66.056 / 67.858 |       56.655 / 72.425 / 105.051 |     0.989× |   2/12 |
+| 64 comparison                                | Total        | 336.209 / 399.857 / 554.558 |     286.370 / 438.652 / 443.769 |     1.171× |  12/12 |
+| [64 control](index/batch64-control.json.gz)  | Through LMDB | 300.701 / 650.116 / 695.530 | 300.927 / 1,270.361 / 1,344.155 |     1.000× |   6/12 |
+| 64 control                                   | PLAID        |   56.721 / 85.299 / 282.525 |        56.489 / 78.849 / 96.570 |     0.998× |   5/12 |
+| 64 control                                   | Total        | 357.733 / 749.643 / 932.641 | 359.780 / 1,326.996 / 1,401.635 |     1.003× |   7/12 |
+| [16 comparison](index/batch16-index.json.gz) | Through LMDB | 312.308 / 506.121 / 538.711 |     243.565 / 521.988 / 573.327 |     1.257× |  12/12 |
+| 16 comparison                                | PLAID        |  55.910 / 158.507 / 164.403 |        55.765 / 78.592 / 81.395 |     1.006× |   8/12 |
+| 16 comparison                                | Total        | 368.215 / 647.320 / 655.922 |     299.621 / 576.828 / 628.451 |     1.214× |  12/12 |
+| [16 control](index/batch16-control.json.gz)  | Through LMDB | 308.343 / 572.193 / 693.853 |     309.864 / 471.468 / 564.580 |     1.010× |   7/12 |
+| 16 control                                   | PLAID        |  56.498 / 105.554 / 109.224 |      55.180 / 115.200 / 123.927 |     1.018× |  10/12 |
+| 16 control                                   | Total        | 363.775 / 652.344 / 770.425 |     364.286 / 595.395 / 619.666 |     1.020× |   7/12 |
+
+The median total fell **14.8% at batch 64** and **18.6% at batch 16**.
+All 24 paired medians improved through LMDB and through PLAID. The
+PLAID stage alone had no consistent gain. The first stage accounts
+for the change. The control medians differed by under 0.6% at both
+batch sizes.
+
+Total p99 increased at batch 64 and fell at 16. The largest total
+times on both sides of the batch 64 control came from pair seven.
+Large delays occurred even with the same code on both sides. These
+observations support a median improvement in this workload. They
+do not establish a tail improvement.

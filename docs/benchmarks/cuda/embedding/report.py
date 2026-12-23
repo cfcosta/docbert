@@ -153,6 +153,14 @@ def index_samples(report):
         )
     else:
         require(runtime["submission_batch"] == 128, "wrong submission size")
+        if runtime["batch_size"] == 64:
+            reference = read_report(HERE.parent / "qkv-index.json")
+            require(
+                report["dump_sha256"] == reference["dump_sha256"]
+                and report["args"][:-1] == reference["args"][:-1]
+                and runtime == {**reference["runtime"], "repeats": repeats},
+                "different batch 64 index snapshot",
+            )
     metrics = list(report["summary"])
     for pair, samples in zip(pairs, raw, strict=True):
         for side in "ab":
