@@ -271,6 +271,49 @@ ref=(python scripts/check-encoder-reference.py "$snapshot" "$work/scifact")
 "${ref[@]}" check "$bin/encoder_reference" cuda-f16 --min-cos .99 --max-score-delta .025
 ```
 
+### Repeat the encoder test on the release candidate
+
+I ran the [nine comparisons](benchmarks/release/checks/encoder.json)
+again at `b4d6c3e84a72` after the performance changes. Each used the
+same CPU oracle. For each precision, all three library configurations
+matched the corresponding corrected embeddings in the table above.
+The digest covers the valid lengths and all output tensor bytes in
+batch order, including padding. All reported errors, rankings and
+changed winners also matched the corrected reports.
+
+| CUDA toolkit | cuBLASLt | F32 winners changed | BF16 winners changed | F16 winners changed |
+| ------------ | -------: | ------------------: | -------------------: | ------------------: |
+| 13.2         |   130401 |               0/300 |                3/300 |               2/300 |
+| 13.2         |   130403 |               0/300 |                3/300 |               2/300 |
+| 12.9         |   120901 |               0/300 |                3/300 |               2/300 |
+
+For 13.2 I used one release executable twice, selecting the Nix
+libraries first in `LD_LIBRARY_PATH` for 130403. For 12.9 I rebuilt
+with the second toolkit and its own FlashAttention objects. Reuse
+the SciFact oracle above. In each environment check the loaded
+library before running the three comparisons. The same strict limits
+apply to all three. Only F32 passes on this fixture.
+
+```bash
+set -e
+lt=$(python -c 'import ctypes as c; print(c.CDLL("libcublasLt.so").cublasLtGetVersion())')
+echo "cuBLASLt $lt"
+for dtype in f32 bf16 f16; do
+  file="$work/check-$lt-$dtype.json"
+  result=0
+  "${ref[@]}" check "$bin/encoder_reference" "cuda-$dtype" \
+    --min-cos .9999 --max-score-delta .0001 > "$file" || result=$?
+  jq -es 'length == 2 and .[0].pairs == 1554900 and
+    (.[0] | del(.reference_embedding_sha256)) == .[1]' \
+    "$file" "docs/benchmarks/cuda/scifact-corrected-$dtype.json"
+  if [[ $dtype == f32 ]]; then
+    test "$result" = 0
+  else
+    test "$result" = 1
+  fi
+done
+```
+
 ## ModernBERT attention
 
 **Existing indexes** — Run `docbert rebuild --refresh-embeddings` once

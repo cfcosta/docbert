@@ -425,6 +425,9 @@ encoder and eager CPU PyTorch on all 300 winners and top-ten sets.
 The maximum absolute difference was 0.0000191 over 1,554,900 scores
 against each. The previous DocBERT F32 maximum was 0.150484 against
 PyTorch. These scores use unpooled tokens and a common CPU scorer.
+In [nine final runs](cuda-audit.md#repeat-the-encoder-test-on-the-release-candidate)
+across CUDA 12.9 and 13.2 with three cuBLASLt versions, the candidate
+reproduced the corrected embedding bytes at each precision.
 
 **Precision matters.** In that same diagnostic, BF16 changed 3/300
 winners and F16 changed 2/300 versus eager F32. All three BF16
