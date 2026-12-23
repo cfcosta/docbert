@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from copy import deepcopy
 from pathlib import Path
 
 from bench_fixture import DEFAULT_MODEL, DEFAULT_REVISION, digest, model_files
@@ -196,7 +197,7 @@ def snapshot_bytes(logs, count, budget_mib=512):
     return int(sizes[0]) if sizes else 0
 
 
-def replay(args, env, exe, mode, queries, judgments):
+def replay(args, env, exe, mode, queries, judgments, *, capture=None):
     env = dict(
         env,
         DOCBERT_LOG="warn,docbert_core::plaid=debug",
@@ -305,6 +306,8 @@ def replay(args, env, exe, mode, queries, judgments):
                     timings.append(elapsed_ns)
                     answers[key] = [hit["path"][:-3] for hit in hits]
                     digest.update(encoded + b"\n")
+                    if capture is not None:
+                        capture.setdefault(tool, {})[key] = result
                 if not any(answers.values()):
                     raise ValueError("empty run")
                 output[tool] = dict(
@@ -431,6 +434,45 @@ def paired(args, env, queries, judgments):
     return result
 
 
+def device_errors(cpu, cuda):
+    """Compare two sets of complete responses, allowing only F32 score drift."""
+
+    def separate_scores(result):
+        metadata = deepcopy(result)
+        content = metadata["content"][0]
+        lines = content["text"].split("\n")
+        rows = metadata["structuredContent"]["results"]
+        expected = [f"{r['docId']} {r['score']:.3f} {r['file']}" for r in rows]
+        if lines[1:] != expected:
+            raise ValueError("summary disagrees with the structured scores")
+        content["text"] = lines[0]
+        scores = [r.pop("score") for r in rows]
+        return metadata, scores
+
+    if not cpu or cpu.keys() != cuda.keys():
+        raise ValueError("different or empty query sets")
+    errors = []
+    changed_text = 0
+    for key, left in cpu.items():
+        right = cuda[key]
+        a, x = separate_scores(left)
+        b, y = separate_scores(right)
+        if a != b:
+            raise ValueError(f"different rankings or metadata for {key}")
+        changed_text += left["content"] != right["content"]
+        errors.extend(abs(u - v) for u, v in zip(x, y, strict=True))
+    if not errors or any(not math.isfinite(e) or e > 1e-4 for e in errors):
+        raise ValueError("missing or out-of-tolerance scores")
+    return {
+        "matching_rankings_and_metadata": len(cpu),
+        "changed_summaries": changed_text,
+        "scores": len(errors),
+        "changed_scores": len(errors) - errors.count(0),
+        "max_abs": max(errors),
+        "mean_abs": statistics.fmean(errors),
+    }
+
+
 def cpu_policy(args, env, queries, judgments, data):
     """The same small index that qualifies on CUDA must still shortlist on CPU."""
     if not 0 < data["layout"]["cache_bound_bytes"] <= 512 << 20:
@@ -446,8 +488,17 @@ def cpu_policy(args, env, queries, judgments, data):
         "checked_against": "shortlist",
         "queries": args.count,
     }
+    cpu = {} if args.compare_cuda else None
     for mode in ("auto", "shortlist"):
-        run = replay(args, env, args.exe, mode, queries, judgments)
+        run = replay(
+            args,
+            env,
+            args.exe,
+            mode,
+            queries,
+            judgments,
+            capture=cpu if mode == "shortlist" else None,
+        )
         for tool in args.tools:
             summary = {
                 k: run[tool][k]
@@ -457,6 +508,19 @@ def cpu_policy(args, env, queries, judgments, data):
                 raise ValueError(
                     f"{tool} CPU responses differ between auto and shortlist"
                 )
+    if args.compare_cuda:
+        exe = args.compare_cuda.resolve()
+        doctor = json.loads(subprocess.check_output([exe, "doctor", "--json"], env=env))
+        if doctor["selected_device"] != "cuda" or not doctor["cuda"]["usable"]:
+            raise RuntimeError("comparison requires CUDA")
+        cuda = {}
+        run = replay(args, env, exe, "shortlist", queries, judgments, capture=cuda)
+        result["cuda_shortlist"] = {"executable": digest(exe)}
+        for tool in args.tools:
+            result["cuda_shortlist"][tool] = {
+                "digest": run[tool]["digest"],
+                **device_errors(cpu[tool], cuda[tool]),
+            }
     return result
 
 
@@ -477,6 +541,11 @@ def main():
         choices=("semantic_search", "search"),
     )
     parser.add_argument("--dataset", choices=DATASETS, default="scifact")
+    parser.add_argument(
+        "--compare-cuda",
+        type=Path,
+        help="also check the CPU shortlist against this CUDA binary in cpu-policy",
+    )
     parser.add_argument(
         "--default-model",
         action="store_true",
@@ -562,6 +631,8 @@ def main():
     if args.action == "prepare" and (args.pairs or args.samples):
         parser.error("collect samples and pairs during replay or release")
     cpu = args.action == "cpu-policy"
+    if args.compare_cuda and not cpu:
+        parser.error("use --compare-cuda only with cpu-policy")
     if cpu and (
         args.pairs or args.samples or args.dtype != "f32" or args.mode != "auto"
     ):

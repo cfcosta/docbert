@@ -27,8 +27,44 @@ spec.loader.exec_module(check)
 
 
 class CpuPolicy(unittest.TestCase):
+    def test_device_control_rejects_other_changes_and_bad_scores(self):
+        def results(score):
+            return {
+                "q": {
+                    "content": [{"text": f"Header\n#7 {score:.3f} a.md"}],
+                    "structuredContent": {
+                        "results": [
+                            {
+                                "docId": "#7",
+                                "score": score,
+                                "file": "a.md",
+                                "snippet": "abc",
+                            }
+                        ]
+                    },
+                }
+            }
+
+        a, b = results(0.999499), results(0.999501)
+        row = bench.device_errors(a, b)
+        self.assertEqual(row["changed_summaries"], 1)
+        self.assertEqual(row["changed_scores"], 1)
+        self.assertAlmostEqual(row["max_abs"], 0.000002)
+        self.assertEqual(bench.device_errors(a, a)["changed_scores"], 0)
+        for score in (1.001, float("inf"), float("nan")):
+            with self.assertRaisesRegex(ValueError, "tolerance"):
+                bench.device_errors(a, results(score))
+        b["q"]["structuredContent"]["results"][0]["snippet"] = "different"
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            bench.device_errors(a, b)
+        b["q"]["content"][0]["text"] = "Header\n#7 1.002 a.md"
+        with self.assertRaisesRegex(ValueError, "summary"):
+            bench.device_errors(a, b)
+
     def test_check_dispatch_on_a_cuda_eligible_index(self):
-        args = SimpleNamespace(exe=Path(__file__), count=5, tools=["search"], fits=True)
+        args = SimpleNamespace(
+            exe=Path(__file__), count=5, tools=["search"], fits=True, compare_cuda=None
+        )
         data = {
             "index": "index",
             "layout": {"cache_bound_bytes": 512 << 20},
