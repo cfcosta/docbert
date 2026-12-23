@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1240" viewBox="0 0 1280 1240" role="img" aria-labelledby="title desc">
+  <title id="title">DocBERT · Building indexes and embedding queries</title>
+  <desc id="desc">Paired p50 bars with p99 and p100 values for two BEIR datasets. The document encoder stayed the same. CUDA now transfers less data before pooling. Query replay lowers the median and has mixed tail results.</desc>
+    <rect x="0" y="0" width="1280" height="1240" fill="white"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="52" y="55" fill="#006D62" font-size="30" font-weight="700" text-anchor="start">docbert</text>
+    <rect x="205" y="33" width="2" height="24" fill="#CEDAE1"/>
+    <text x="230" y="54" fill="#475F72" font-size="21" font-weight="400" text-anchor="start">CUDA</text>
+    <text x="1228" y="54" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">GTE-ModernColBERT-v1   ·   BF16   ·   RTX 3080 Ti   ·   CUDA 13.2</text>
+    <text x="50" y="113" fill="#14293A" font-size="42" font-weight="700" text-anchor="start">Building indexes and embedding queries</text>
+    <rect x="52" y="142" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="191" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">Fresh indexing</text>
+    <text x="1228" y="189" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Seconds per sync   ·   First round 8 pairs   ·   Repeat 4 pairs</text>
+    <text x="52" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="248" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="283" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact   ·   run 1</text>
+    <text x="52" y="311" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">5,183 papers</text>
+    <text x="292" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Full copy</text>
+    <rect x="435" y="264" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="264" width="93.91" height="16" fill="#475F72"/>
+    <text x="975" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">15.841</text>
+    <text x="1100" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">16.716</text>
+    <text x="1228" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">16.716</text>
+    <text x="292" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Packed</text>
+    <rect x="435" y="296" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="296" width="75.59" height="16" fill="#006D62"/>
+    <text x="975" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">12.751</text>
+    <text x="1100" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">14.068</text>
+    <text x="1228" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">14.068</text>
+    <rect x="52" y="340" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="375" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact   ·   run 2</text>
+    <text x="52" y="403" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">5,183 papers</text>
+    <text x="292" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Full copy</text>
+    <rect x="435" y="356" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="356" width="93.53" height="16" fill="#475F72"/>
+    <text x="975" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">15.776</text>
+    <text x="1100" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">15.845</text>
+    <text x="1228" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">15.845</text>
+    <text x="292" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Packed</text>
+    <rect x="435" y="388" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="388" width="76.26" height="16" fill="#006D62"/>
+    <text x="975" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">12.862</text>
+    <text x="1100" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">12.928</text>
+    <text x="1228" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">12.928</text>
+    <rect x="52" y="432" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="467" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs   ·   run 1</text>
+    <text x="52" y="495" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">25,657 papers</text>
+    <text x="292" y="464" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Full copy</text>
+    <rect x="435" y="448" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="448" width="333.8" height="16" fill="#475F72"/>
+    <text x="975" y="464" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">56.304</text>
+    <text x="1100" y="464" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">60.522</text>
+    <text x="1228" y="464" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">60.522</text>
+    <text x="292" y="496" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Packed</text>
+    <rect x="435" y="480" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="480" width="270.37" height="16" fill="#006D62"/>
+    <text x="975" y="496" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">45.604</text>
+    <text x="1100" y="496" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">50.413</text>
+    <text x="1228" y="496" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">50.413</text>
+    <rect x="52" y="524" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="559" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs   ·   run 2</text>
+    <text x="52" y="587" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">25,657 papers</text>
+    <text x="292" y="556" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Full copy</text>
+    <rect x="435" y="540" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="540" width="358.52" height="16" fill="#475F72"/>
+    <text x="975" y="556" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">60.474</text>
+    <text x="1100" y="556" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">61.375</text>
+    <text x="1228" y="556" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">61.375</text>
+    <text x="292" y="588" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Packed</text>
+    <rect x="435" y="572" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="572" width="303.26" height="16" fill="#006D62"/>
+    <text x="975" y="588" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">51.152</text>
+    <text x="1100" y="588" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">61.862</text>
+    <text x="1228" y="588" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">61.862</text>
+    <text x="52" y="623" fill="#475F72" font-size="20" font-weight="400" text-anchor="start">Only the transfer after encoding changed. Stored vectors and PLAID files matched in every run.</text>
+    <rect x="52" y="651" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="701" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">Warm query embedding</text>
+    <text x="1228" y="699" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Milliseconds per query   ·   12 process pairs per row</text>
+    <text x="52" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="744" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="758" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="793" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact   ·   run 1</text>
+    <text x="52" y="821" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">3,600 calls per method</text>
+    <text x="292" y="790" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Standard</text>
+    <rect x="435" y="774" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="774" width="327.04" height="16" fill="#475F72"/>
+    <text x="975" y="790" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">1.970</text>
+    <text x="1100" y="790" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">2.198</text>
+    <text x="1228" y="790" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">3.122</text>
+    <text x="292" y="822" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Replay</text>
+    <rect x="435" y="806" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="806" width="289.44" height="16" fill="#006D62"/>
+    <text x="975" y="822" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.744</text>
+    <text x="1100" y="822" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">2.296</text>
+    <text x="1228" y="822" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">6.746</text>
+    <rect x="52" y="850" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="885" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact   ·   run 2</text>
+    <text x="52" y="913" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">3,600 calls per method</text>
+    <text x="292" y="882" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Standard</text>
+    <rect x="435" y="866" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="866" width="325.36" height="16" fill="#475F72"/>
+    <text x="975" y="882" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">1.960</text>
+    <text x="1100" y="882" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">2.371</text>
+    <text x="1228" y="882" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">10.810</text>
+    <text x="292" y="914" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Replay</text>
+    <rect x="435" y="898" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="898" width="286.43" height="16" fill="#006D62"/>
+    <text x="975" y="914" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.725</text>
+    <text x="1100" y="914" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">2.169</text>
+    <text x="1228" y="914" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">5.797</text>
+    <rect x="52" y="942" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="977" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs   ·   run 1</text>
+    <text x="52" y="1005" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">12,000 calls per method</text>
+    <text x="292" y="974" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Standard</text>
+    <rect x="435" y="958" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="958" width="334.44" height="16" fill="#475F72"/>
+    <text x="975" y="974" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">2.015</text>
+    <text x="1100" y="974" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">4.386</text>
+    <text x="1228" y="974" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">9.265</text>
+    <text x="292" y="1006" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Replay</text>
+    <rect x="435" y="990" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="990" width="291.73" height="16" fill="#006D62"/>
+    <text x="975" y="1006" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.757</text>
+    <text x="1100" y="1006" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">2.743</text>
+    <text x="1228" y="1006" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">5.239</text>
+    <rect x="52" y="1034" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="1069" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs   ·   run 2</text>
+    <text x="52" y="1097" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">12,000 calls per method</text>
+    <text x="292" y="1066" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Standard</text>
+    <rect x="435" y="1050" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="1050" width="333.12" height="16" fill="#475F72"/>
+    <text x="975" y="1066" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">2.007</text>
+    <text x="1100" y="1066" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">2.289</text>
+    <text x="1228" y="1066" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">7.590</text>
+    <text x="292" y="1098" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Replay</text>
+    <rect x="435" y="1082" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="1082" width="292.06" height="16" fill="#006D62"/>
+    <text x="975" y="1098" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.759</text>
+    <text x="1100" y="1098" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">6.100</text>
+    <text x="1228" y="1098" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">16.941</text>
+    <rect x="36" y="1134" width="1208" height="84" fill="#F0F5F7"/>
+    <text x="52" y="1168" fill="#14293A" font-size="20" font-weight="700" text-anchor="start">Replay is opt-in. Query vectors matched exactly. The slowest requests varied between runs.</text>
+    <text x="52" y="1199" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Bars start at zero within each section. Lower is faster. Each p100 is the largest observed time.</text>
+  </g>
+</svg>

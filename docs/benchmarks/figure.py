@@ -221,14 +221,16 @@ def section(rows, top, title, description, cases, metric, names, unit):
     for x, col in zip((975, 1100, 1228), ("p50", "p99", "p100"), strict=True):
         label(x, y, col, 18, MUTED, True, True)
 
-    def values(source, arm):
+    def values(source, arm, count):
         row = rows[(source + ".json.gz", metric, arm)]
+        if int(row["samples"]) != count:
+            raise ValueError(f"unexpected sample count in {source}")
         ms = [float(row[k + "_ms"]) for k in ("p50", "p99", "p100")]
         return [n / unit for n in ms]
 
-    largest = max(values(s, a)[0] for s, _, _ in cases for a in "ab")
+    largest = max(values(s, a, n)[0] for s, _, _, n in cases for a in "ab")
     scale = math.ceil(largest / 10) * 10 if unit == 1000 else math.ceil(largest * 2) / 2
-    for source, dataset, detail in cases:
+    for source, dataset, detail, count in cases:
         bar(52, y + 14, 1176, 1, RULE)
         label(52, y + 49, dataset, 22, bold=True)
         label(52, y + 77, detail, 17, MUTED)
@@ -236,18 +238,19 @@ def section(rows, top, title, description, cases, metric, names, unit):
             "ab", names, (y + 46, y + 78), (MUTED, TEAL), strict=True
         ):
             label(292, line, name, 20, color, True)
-            times = values(source, arm)
+            times = values(source, arm, count)
             bar(435, line - 16, 415, 16, PALE)
             bar(435, line - 16, round(times[0] * 415 / scale, 2), 16, color)
             for x, t in zip((975, 1100, 1228), times, strict=True):
                 label(x, line, f"{t:.3f}", 20, color, x == 975, True)
         y += 92
+    return y
 
 
 def embedding(data):
     rows = {(r["source"], r["measurement"], r["arm"]): r for r in data}
     header(
-        1056,
+        1240,
         "CUDA",
         "Building indexes and embedding queries",
         "Paired p50 bars with p99 and p100 values for two BEIR datasets. "
@@ -255,14 +258,20 @@ def embedding(data):
         "Query replay lowers the median and has mixed tail results.",
     )
     bar(52, 142, 1176, 2, RULE)
-    section(
+    sync_bottom = section(
         rows,
         191,
         "Fresh indexing",
-        "Seconds per sync   ·   8 runs per build",
+        "Seconds per sync   ·   First round 8 pairs   ·   Repeat 4 pairs",
         [
-            ("index/scifact-sync", "SciFact", "5,183 papers"),
-            ("index/scidocs-sync", "SciDocs", "25,657 papers"),
+            (
+                f"index/{name.lower()}-sync{suffix}",
+                f"{name}   ·   run {number}",
+                f"{papers:,} papers",
+                pairs,
+            )
+            for name, papers in (("SciFact", 5183), ("SciDocs", 25657))
+            for number, suffix, pairs in ((1, "", 8), (2, "-repeat", 4))
         ],
         "sync",
         ("Full copy", "Packed"),
@@ -270,15 +279,15 @@ def embedding(data):
     )
     label(
         52,
-        439,
+        sync_bottom + 21,
         "Only the transfer after encoding changed. Stored vectors and PLAID files matched in every run.",
         20,
         MUTED,
     )
-    bar(52, 467, 1176, 2, RULE)
-    section(
+    bar(52, sync_bottom + 49, 1176, 2, RULE)
+    query_bottom = section(
         rows,
-        517,
+        sync_bottom + 99,
         "Warm query embedding",
         "Milliseconds per query   ·   12 process pairs per row",
         [
@@ -286,6 +295,7 @@ def embedding(data):
                 f"encoder/{name.lower()}-{key}",
                 f"{name}   ·   run {number}",
                 f"{n:,} calls per method",
+                n,
             )
             for name, n in (("SciFact", 3600), ("SciDocs", 12000))
             for number, key in enumerate(("replay", "repeat"), 1)
@@ -294,17 +304,17 @@ def embedding(data):
         ("Standard", "Replay"),
         1,
     )
-    bar(36, 950, 1208, 84, PALE)
+    bar(36, query_bottom + 22, 1208, 84, PALE)
     label(
         52,
-        984,
+        query_bottom + 56,
         "Replay is opt-in. Query vectors matched exactly. The slowest requests varied between runs.",
         20,
         bold=True,
     )
     label(
         52,
-        1015,
+        query_bottom + 87,
         "Bars start at zero within each section. Lower is faster. Each p100 is the largest observed time.",
         19,
         MUTED,
