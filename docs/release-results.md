@@ -201,7 +201,11 @@ package took the shortlist on every request. Automatic and forced
 shortlist modes returned identical responses for all 300 semantic and
 300 hybrid queries. Recall@10 was 58.76% and 75.04%, respectively.
 The CUDA F32 shortlist had the same recall, though its full semantic
-response digest differed from the CPU digest.
+response digest differed from the CPU digest. The 300 ordered top tens
+and all metadata matched. Of 3,000 returned semantic scores, 1,875
+differed by at most 0.00001145. Three summaries rounded a score
+differently at three decimal places. All 300 hybrid responses matched
+in full. This comparison includes query encoding on each device.
 
 ### Measured GPU memory
 

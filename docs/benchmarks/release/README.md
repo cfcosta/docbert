@@ -208,12 +208,17 @@ Run the [CPU control](checks/cpu-policy.json) on the small SciFact
 index built with CUDA F32. The checker requires a CPU-only binary
 and a fixture small enough for automatic exhaustive scoring on CUDA.
 It checks each dispatch and compares complete responses between CPU
-automatic mode and a forced shortlist. It omits timing comparisons.
+automatic mode and a forced shortlist. The optional `--compare-cuda`
+also compares CPU and CUDA shortlists. It requires identical ranking
+and metadata, verifies each summary against the corresponding scores
+at three decimals and rejects absolute errors over 0.0001. It omits
+timing comparisons.
 
 ```bash
 nix --no-eval-cache build --max-jobs 2 --cores 4 \
   --out-link "$work/bin-cpu" "path:$work/b4d6c3e84a72#docbert"
-"${bench[@]}" cpu-policy "$work/bin-cpu/bin/docbert" "${f[@]}" > "$work/cpu-policy.json"
+"${bench[@]}" cpu-policy "$work/bin-cpu/bin/docbert" "${f[@]}" --compare-cuda "$bin" \
+  > "$work/cpu-policy.json"
 ```
 
 ### Memory measurements
