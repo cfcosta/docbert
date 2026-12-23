@@ -137,7 +137,12 @@ metal = ["docbert-pylate/metal"]
 cuda = ["docbert-pylate/cuda", "docbert-plaid/cuda"]
 ```
 
-These are the primary build-time flags for faster inference.
+The CUDA feature also runs the [core build script](../crates/docbert-core/build.rs).
+It compiles [the transfer before token pooling](../crates/docbert-core/src/embedding/pack.cu)
+to PTX targeting compute capability 8.0. The script checks `NVCC`, then
+`$CUDA_PATH/bin/nvcc`, then `nvcc` on the search path. CPU and Metal builds
+skip this step. See the [CUDA environment](cuda-audit.md#test-environment)
+for the compiler and GPU used in testing.
 
 ### Notes on primary core dependencies
 

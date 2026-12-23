@@ -49,7 +49,8 @@ The PLAID cache budget and ranking policy are independent of replay.
 
 Use `DOCBERT_LOG=warn,docbert_core::model_manager=debug` to check stderr.
 `CUDA query graph replay` indicates a completed launch. A bypass uses the
-ordinary encoder for that request.
+ordinary encoder for that request. See the [installed MCP measurements](benchmarks/cuda/embedding/README.md#search-through-mcp)
+for the cost of first use, warm request times and extra GPU memory.
 
 ## Semantic search settings
 

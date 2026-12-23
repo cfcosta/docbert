@@ -183,6 +183,8 @@ and average the token vectors in each cluster.
 Other devices, unsupported layouts and CUDA batches without space for
 the temporary buffer use the dense transfer. Both layouts use the same
 encoder lengths, distance calculation, clustering and storage format.
+See the [indexing measurements](benchmarks/cuda/embedding/README.md#fresh-indexing)
+for whole-process times, transfer volumes and checks on the saved data.
 
 ### Chunk byte offsets
 
