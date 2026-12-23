@@ -139,13 +139,16 @@ def release_rows(name, report):
             comparison = {}
             if side == "b" and not historical:
                 comparison = times["p50"]
+            mode = report["modes"][side] if paired else report["mode"]
+            budget = {"auto": report.get("auto_cache_mib", 512), "stream": 0}
             yield {
                 "report": name,
                 "dataset": fixture["collection"],
                 "dtype": fixture["dtype"],
                 "tool": tool,
                 "arm": side,
-                "mode": report["modes"][side] if paired else report["mode"],
+                "mode": mode,
+                "cache_mib": budget.get(mode),
                 "processes": len(report["pairs"]) if paired else 1,
                 "queries_per_process": result["queries"],
                 "hits_per_process": result["hits"],
@@ -190,7 +193,8 @@ def policy_delta(shortlist, exhaustive, judgments):
             mode, exe = report["mode"], report["command"]
         if mode == "auto":
             size = report["layout"]["cache_bound_bytes"]
-            mode = "exhaustive" if 0 < size <= 512 << 20 else "shortlist"
+            budget = report.get("auto_cache_mib", 512) << 20
+            mode = "exhaustive" if 0 < size <= budget else "shortlist"
         elif mode == "stream":
             mode = "exhaustive"
         if mode != expected:

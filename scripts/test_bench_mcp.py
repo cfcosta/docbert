@@ -40,6 +40,9 @@ class Memory(unittest.TestCase):
         line = "DEBUG PLAID prepared CUDA snapshot \x1b[2mbytes\x1b[0m=415927072\n"
         self.assertEqual(bench.snapshot_bytes(line, 1), 415927072)
         self.assertEqual(bench.snapshot_bytes("streamed rows", 0), 0)
+        self.assertEqual(bench.snapshot_bytes(line, 1, 397), 415927072)
+        with self.assertRaisesRegex(ValueError, "over-budget"):
+            bench.snapshot_bytes(line, 1, 396)
         for logs in ("", line * 2, line.replace("415927072", str((512 << 20) + 1))):
             with self.subTest(logs=logs), self.assertRaises(ValueError):
                 bench.snapshot_bytes(logs, 1)
@@ -243,6 +246,10 @@ class Comparisons(unittest.TestCase):
         check.verify(report, corpus, judgments)
         report.update(collection="sample", dtype="bf16", index="new")
         a, b = check.release_rows("verified", report)
+        self.assertEqual((a["cache_mib"], b["cache_mib"]), (512, 512))
+        report.update(auto_cache_mib=1536, modes={"a": "stream", "b": "auto"})
+        stream, cached = check.release_rows("custom", report)
+        self.assertEqual((stream["cache_mib"], cached["cache_mib"]), (0, 1536))
         self.assertIsNone(a["paired_p50_a_over_b"])
         self.assertEqual(a["p50_ms"], 2 * 10.5 / 1e6)
         self.assertEqual(b["p50_ms"], 3 * 10.5 / 1e6)
@@ -352,3 +359,8 @@ class Comparisons(unittest.TestCase):
         a["mode"] = "auto"
         b["modes"]["b"] = "stream"
         self.assertEqual(check.policy_delta(a, b, judgments)["search"], expected)
+        b.update(auto_cache_mib=1536, modes={"b": "auto"})
+        self.assertEqual(check.policy_delta(a, b, judgments)["search"], expected)
+        b["auto_cache_mib"] = 0
+        with self.assertRaisesRegex(ValueError, "shortlist then"):
+            check.policy_delta(a, b, judgments)

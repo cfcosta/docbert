@@ -186,10 +186,10 @@ def server_memory_mib(pid):
     return values[0]
 
 
-def snapshot_bytes(logs, count):
+def snapshot_bytes(logs, count, budget_mib=512):
     plain = re.sub(r"\x1b\[[0-9;]*m", "", logs)
     sizes = re.findall(r"PLAID prepared CUDA snapshot\s+bytes=(\d+)", plain)
-    if len(sizes) != count or any(not 0 < int(s) <= 512 << 20 for s in sizes):
+    if len(sizes) != count or any(not 0 < int(s) <= budget_mib << 20 for s in sizes):
         raise ValueError("missing or over-budget CUDA snapshot size")
     return int(sizes[0]) if sizes else 0
 
@@ -206,6 +206,8 @@ def replay(args, env, exe, mode, queries, judgments):
     if mode in ("auto", "original"):
         del env["DOCBERT_PLAID_SEARCH"]
         del env["DOCBERT_PLAID_CACHE_MIB"]
+    if mode == "auto" and args.cache_mib is not None:
+        env["DOCBERT_PLAID_CACHE_MIB"] = str(args.cache_mib)
     if mode == "original":
         help_text = subprocess.check_output(
             [exe, "rebuild", "--help"], env=env, text=True
@@ -349,7 +351,8 @@ def replay(args, env, exe, mode, queries, judgments):
     if logs.count("PLAID prepared CUDA snapshot") != preparations:
         raise ValueError(f"expected {preparations} snapshot preparations")
     if args.memory:
-        size = snapshot_bytes(logs, preparations)
+        budget = 512 if args.cache_mib is None else args.cache_mib
+        size = snapshot_bytes(logs, preparations, budget)
         for row in output.values():
             row["memory"]["retained_index_bytes"] = size
     return output
@@ -456,6 +459,11 @@ def main():
         help="sample process VRAM with nvidia-smi during a separate unpaired replay",
     )
     parser.add_argument(
+        "--cache-mib",
+        type=int,
+        help="override the automatic CUDA cache budget in this replay only",
+    )
+    parser.add_argument(
         "--count", type=int, help="number of judged queries (default all)"
     )
     modes = ("auto", "shortlist", "stream")
@@ -478,6 +486,10 @@ def main():
         help="separate pre-audit fixture for the release action only",
     )
     args = parser.parse_args()
+    if args.cache_mib is not None and (
+        args.action != "replay" or args.mode != "auto" or args.cache_mib < 0
+    ):
+        parser.error("--cache-mib needs a nonnegative budget and an auto replay")
     if args.memory and (args.action != "replay" or args.pairs):
         parser.error("--memory requires a separate replay without --pairs")
     if args.action == "release":
@@ -533,7 +545,11 @@ def main():
     if args.action == "prepare":
         prepare(args, corpus, env)
     report = fixture(args, args.directory, corpus, preparing=args.action == "prepare")
-    args.fits = report["layout"]["cache_bound_bytes"] <= 512 << 20
+    if args.cache_mib is not None:
+        report["auto_cache_mib"] = args.cache_mib
+    args.fits = (
+        report["layout"]["cache_bound_bytes"] <= report.get("auto_cache_mib", 512) << 20
+    )
     checks = [(args.directory, report)]
     if args.action == "release":
         baseline = fixture(args, args.baseline_directory, corpus)
