@@ -46,6 +46,10 @@ rankings and timings.
   package with the web code removed. B is the candidate. The harness
   requires identical responses across every process **within** each
   arm. A different index and changed scoring can change the results.
+- `shared` preserves a complete SciDocs historical comparison during
+  variable GPU use by another workload. It used the same four-pair
+  command as `history`. Keep its timing samples separate. The rankings
+  and response digests still have to match within each arm.
 - `resident` runs the candidate twice per pair. A decodes and scores
   every row on every request. B retains the decoded rows. Both use
   identical persisted data and score every chunk.

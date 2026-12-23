@@ -90,6 +90,19 @@ The corresponding hybrid ranges were 72.09–73.90 and 4.26–4.46 ms.
 Two corrected indexes can have different rankings if the model name
 changes, even with identical weights.
 
+**SciDocs retained the shortlist in both builds.** Semantic Recall@10
+went from 6.41% to 6.47% and hybrid slipped from 10.71% to 10.67%.
+Semantic recall improved on four queries and fell on one. Hybrid
+improved on two and fell on four. The other queries had unchanged
+recall. The [index replay](cuda-audit.md#why-the-scidocs-index-changed)
+reproduced both files by changing how training resolves exact ties.
+
+The [first SciDocs run](benchmarks/release/scidocs-bf16-shared.json.gz)
+overlapped another GPU workload. Across those four pairs, the candidate's
+warm semantic p50 ranged from 5.72 to 11.07 ms and hybrid from 7.57 to
+16.69 ms. Both tools returned the same results as the separate automatic
+selection control. We keep these timing samples separate.
+
 ## Timing with identical full responses
 
 Pair order alternates between AB and BA. All measured results,

@@ -750,6 +750,39 @@ one starts with `ca58db549b95`. Compare the entire hashes to the MCP
 reports. The identical embeddings here do not rule out the encoder
 errors reproduced above on other shapes.
 
+### Why the SciDocs index changed
+
+The larger BF16 test has 25,657 document manifests, 37,567 chunk
+ownership lists and 37,567 embeddings. All keys and values matched
+between builds. I repeated the same fixed-pool experiment on the
+3,026,227 pooled token rows. Choosing the tie rule alone reproduced
+both complete [SciDocs indexes](benchmarks/release/scidocs-bf16-shared.json.gz)
+byte for byte.
+
+At Lloyd iteration six, row 62,802 had equal minima at columns 11
+and 74. The two choices changed the centers used in the next step.
+The historical fit had another tie at iteration 17. The corrected fit
+had no further training ties that changed the selected center.
+Each run compared 4,401,335 assignments in 45 calls.
+
+| Choice carried forward                                        | Different choices during training | During encoding | Final index SHA-256 prefix |
+| ------------------------------------------------------------- | --------------------------------: | --------------: | -------------------------- |
+| [Candle argmin](benchmarks/cuda/scidocs-assignment-old.txt)   |                                 2 |               6 | `8e61e1ddc570`             |
+| [First minimum](benchmarks/cuda/scidocs-assignment-first.txt) |                                 1 |               4 | `0045a4c820d2`             |
+
+The final indexes differ in 108 of 256 centers, all three cutoffs,
+all four residual weights, 18,808 centroid IDs and 2,018,711 residual
+bytes. In total, 898,959 token rows across 37,180 chunks changed at
+least one code. This is why the historical comparison needs fresh
+indexes and separate relevance measurements.
+
+To reproduce, use the preceding commands with `root` set to the
+prepared SciDocs directory. The input SHA-256 is
+`f75b2e5561d35d04c9f79d8d18955ae7968acaf7d4c74a9b76dec20713bb1e7b`.
+Replace `cmp old.txt fixed.txt` with a comparison of each trace
+against its respective file above. The traces diverge after the
+first training disagreement.
+
 ### Failure handling at the index boundary
 
 Changes `5a2ef145d621` and `8708d7478528` reject mismatched lengths and
