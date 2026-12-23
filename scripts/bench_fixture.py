@@ -1,6 +1,8 @@
 """Model identity shared by the offline MCP and indexing benchmarks."""
 
+import gzip
 import hashlib
+import json
 
 DEFAULT_MODEL = "lightonai/GTE-ModernColBERT-v1"
 DEFAULT_REVISION = "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639"
@@ -9,6 +11,13 @@ DEFAULT_REVISION = "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639"
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read_report(path):
+    """Accept raw benchmark output and the losslessly compressed release data."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        return json.load(stream)
 
 
 def model_files(model):

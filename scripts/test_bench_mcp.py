@@ -1,5 +1,6 @@
 """Check that release comparisons cannot silently pass the exact-output gate."""
 
+import gzip
 import importlib.util
 import io
 import struct
@@ -11,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bench_fixture import check_default
+from bench_fixture import check_default, read_report
 
 spec = importlib.util.spec_from_file_location(
     "bench_mcp", Path(__file__).with_name("bench-mcp.py")
@@ -80,6 +81,16 @@ class Fixtures(unittest.TestCase):
         layout = self.original["layout"]
         self.assertEqual(layout["tokens"], 3)
         self.assertEqual(layout["cache_bound_bytes"], 52)
+
+    def test_compressed_release_copy_matches_raw_json(self):
+        path = self.root / "fixture.json"
+        compressed = path.with_suffix(".json.gz")
+        compressed.write_bytes(gzip.compress(path.read_bytes()))
+        self.assertEqual(read_report(path), self.original)
+        self.assertEqual(read_report(compressed), self.original)
+        compressed.write_bytes(compressed.read_bytes()[:-2])
+        with self.assertRaises(EOFError):
+            read_report(compressed)
 
     def test_wrong_precision(self):
         self.args.dtype = "f32"
@@ -230,6 +241,25 @@ class Comparisons(unittest.TestCase):
         ):
             report = bench.paired(self.args, {}, {}, {})
         check.verify(report, corpus, judgments)
+        report.update(collection="sample", dtype="bf16", index="new")
+        a, b = check.release_rows("verified", report)
+        self.assertIsNone(a["paired_p50_a_over_b"])
+        self.assertEqual(a["p50_ms"], 2 * 10.5 / 1e6)
+        self.assertEqual(b["p50_ms"], 3 * 10.5 / 1e6)
+        self.assertEqual(b["p50_wins_b"], 1)
+        self.assertAlmostEqual(b["paired_p50_a_over_b"], (3 / 2 + 1 / 4) / 2)
+        raw = dict(run(1)["search"])
+        report_single = {
+            "collection": "sample",
+            "dtype": "bf16",
+            "index": "new",
+            "command": "binary",
+            "mode": "shortlist",
+            "responses": {"search": raw},
+        }
+        (single,) = check.release_rows("single", report_single)
+        self.assertEqual(single["p95_ms"], raw["p95"])
+        self.assertIsNone(single["paired_p50_a_over_b"])
         for key in ("recall10", "ndcg10", "hits", "queries"):
             changed = deepcopy(report)
             changed["responses"]["search"][key] += 0.001
@@ -269,6 +299,13 @@ class Comparisons(unittest.TestCase):
         report["prepared_by"] = report["commands"]["b"]
         report["baseline"] = deepcopy(report)
         check.verify(report, corpus, judgments)
+        report["index"] = "new"
+        report["baseline"]["index"] = "old"
+        a, b = check.release_rows("historical", report)
+        self.assertEqual((a["index_sha256"], b["index_sha256"]), ("old", "new"))
+        self.assertEqual((a["mode"], b["mode"]), ("original", "auto"))
+        self.assertIsNone(b["paired_p50_a_over_b"])
+        self.assertIsNone(b["p50_wins_b"])
         report["model_id"] = bench.DEFAULT_MODEL
         with self.assertRaisesRegex(ValueError, "model_id"):
             check.verify(report, corpus, judgments)

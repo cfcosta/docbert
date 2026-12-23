@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from bench_fixture import DEFAULT_MODEL, check_default, digest
+from bench_fixture import DEFAULT_MODEL, check_default, digest, read_report
 from scifact import DATASETS, read_archive
 
 
@@ -175,7 +175,7 @@ def main():
     fixture = json.loads((args.directory / "fixture.json").read_text())
     dataset = fixture["collection"]
     corpus, queries, judgments = read_archive(args.archive, dataset)
-    reports = [json.loads(p.read_text()) for p in (args.shortlist, args.exhaustive)]
+    reports = [read_report(p) for p in (args.shortlist, args.exhaustive)]
     check_default(args.directory, fixture, (args.directory / DEFAULT_MODEL).resolve())
     if (
         digest(args.directory / "data/plaid.idx") != fixture["index"]

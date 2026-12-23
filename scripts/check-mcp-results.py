@@ -1,11 +1,13 @@
 """Recompute published MCP quality and latency from --samples and BEIR.
 
-Run with the original archive and one or more reports for that corpus.
+Run with the original archive and one or more JSON or JSON.gz reports
+for that corpus. Use --csv to export the verified process medians.
 No model, DocBERT executable or GPU is needed. Replaying the benchmark
 is still required to validate the full response digests and dispatch.
 """
 
 import argparse
+import csv
 import json
 import math
 import random
@@ -13,6 +15,7 @@ import statistics
 import sys
 from pathlib import Path
 
+from bench_fixture import read_report
 from scifact import DATASETS, read_archive
 
 
@@ -122,6 +125,46 @@ def verify(report, corpus, judgments):
                 check(summary, "wins", sum(r > 1 for r in ratios))
 
 
+def release_rows(name, report):
+    """One row per tool and arm, with ratios only for identical responses."""
+    paired = "pairs" in report
+    historical = "baseline" in report
+    for side in "ab" if paired else [""]:
+        fixture = report["baseline"] if historical and side == "a" else report
+        answers = report["responses"]
+        if historical:
+            answers = answers[side]
+        for tool, result in answers.items():
+            times = report["summary"][tool] if paired else {}
+            comparison = {}
+            if side == "b" and not historical:
+                comparison = times["p50"]
+            yield {
+                "report": name,
+                "dataset": fixture["collection"],
+                "dtype": fixture["dtype"],
+                "tool": tool,
+                "arm": side,
+                "mode": report["modes"][side] if paired else report["mode"],
+                "processes": len(report["pairs"]) if paired else 1,
+                "queries_per_process": result["queries"],
+                "hits_per_process": result["hits"],
+                "recall10": result["recall10"],
+                "ndcg10": result["ndcg10"],
+                "first_ms": times["first_ms"][side] if paired else result["first_ms"],
+                "p50_ms": times["p50"][side] if paired else result["p50"],
+                "p95_ms": times["p95"][side] if paired else result["p95"],
+                "total_ms": times["total_ms"][side] if paired else result["total_ms"],
+                "paired_p50_a_over_b": comparison.get("median_speedup"),
+                "p50_wins_b": comparison.get("wins"),
+                "index_sha256": fixture["index"],
+                "binary_sha256": report["commands"][side]
+                if paired
+                else report["command"],
+                "response_sha256": result["digest"],
+            }
+
+
 def policy_delta(shortlist, exhaustive, judgments):
     """Compare two verified replays of the same index, one query at a time."""
     for key in (
@@ -186,21 +229,26 @@ def policy_delta(shortlist, exhaustive, judgments):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--compare-policies",
         action="store_true",
         help="give shortlist and exhaustive replays in order to compare Recall@10",
+    )
+    output.add_argument(
+        "--csv", action="store_true", help="export verified release numbers"
     )
     parser.add_argument("archive", type=Path)
     parser.add_argument("reports", type=Path, nargs="+")
     args = parser.parse_args()
     if args.compare_policies and len(args.reports) != 2:
         parser.error("provide a shortlist and an exhaustive report")
-    dataset = json.loads(args.reports[0].read_text())["collection"]
+    dataset = read_report(args.reports[0])["collection"]
     corpus, _, judgments = read_archive(args.archive, dataset)
     policies = []
+    rows = []
     for path in args.reports:
-        report = json.loads(path.read_text())
+        report = read_report(path)
         if (
             report["dataset"] != DATASETS[dataset][0]
             or report["collection"] != dataset
@@ -214,8 +262,16 @@ def main():
         )
         if args.compare_policies:
             policies.append(report)
+        if args.csv:
+            rows.extend(release_rows(path.name, report))
     if args.compare_policies:
         print(json.dumps(policy_delta(*policies, judgments), indent=2))
+    if args.csv:
+        writer = csv.DictWriter(
+            sys.stdout, fieldnames=list(rows[0]), lineterminator="\n"
+        )
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 if __name__ == "__main__":
