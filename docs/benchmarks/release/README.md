@@ -30,6 +30,23 @@ for ds in scifact scidocs; do
 done
 ```
 
+The 12 SciFact reports contain **69,000** timed requests. The eight
+SciDocs reports contain **122,000**. Both counts exclude the five
+warmups per tool. To check these totals, sum across tools, arms and
+processes in the regenerated tables.
+
+```bash
+python3 -B - "$work" <<'PY'
+import csv, sys
+from pathlib import Path
+for corpus, files, total in [("scifact", 12, 69000), ("scidocs", 8, 122000)]:
+    with (Path(sys.argv[1]) / f"{corpus}.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    assert len({row["report"] for row in rows}) == files
+    assert sum(int(r["processes"]) * int(r["queries_per_process"]) for r in rows) == total
+PY
+```
+
 The CSV files have one row per tool and arm. Each compressed file
 is one complete JSON report. For example, `gzip -dc
 docs/benchmarks/release/scifact-bf16-history.json.gz | jq '.summary'`

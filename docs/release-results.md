@@ -93,8 +93,10 @@ estimates timing variability. It adds no new relevance judgments.
 
 The [SciFact](benchmarks/release/scifact.csv) and
 [SciDocs](benchmarks/release/scidocs.csv) CSVs contain full precision
-values, hashes and raw report filenames. All raw times and ranked IDs
-are [available for verification](benchmarks/release/README.md#check-the-numbers-without-a-gpu).
+values, hashes and raw report filenames. The 20 reports cover
+**191,000 measured MCP requests** across all arms and repetitions,
+excluding warmups. All raw times and ranked IDs are
+[available for verification](benchmarks/release/README.md#check-the-numbers-without-a-gpu).
 
 ## Fresh indexes with each build's defaults
 
