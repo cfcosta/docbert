@@ -511,6 +511,40 @@ Use the [independent encoder](#independent-encoder-reference) and
 [CPU scorer](benchmarks/release/README.md#check-the-rankings-and-the-stored-scores)
 to test the shared computations separately.
 
+I checked all 13 PTX entry points and the dual projection wrapper in
+both executables. All were present in the candidate and absent in the
+control. With both BF16 and F32 encoding, the control built the same
+SciFact index as the candidate at that precision. All 9,000 stored
+embeddings, 5,183 document manifests and 9,000 ownership records
+matched. Each pair of 29,481,468-byte PLAID files matched byte for
+byte. The [recorded hashes](benchmarks/release/checks/unfused.json)
+cover the full file and each logical table in cursor order.
+
+I then ran both executables on the same candidate index. They scored
+all 9,000 chunks for each of the 300 SciFact queries. Every returned
+score, rank, snippet and metadata field agreed across all four alternating
+pairs per precision. The table reports the medians of the four
+process percentiles and the median paired p50 ratio.
+
+| Encoder                                                 | Tool     |  Warm p50 ms |  Warm p95 ms | Paired speedup | Wins |
+| ------------------------------------------------------- | -------- | -----------: | -----------: | -------------: | ---: |
+| [BF16](benchmarks/release/scifact-bf16-unfused.json.gz) | Semantic | 19.84 → 3.96 | 31.25 → 4.62 |          4.98× |  4/4 |
+| BF16                                                    | Hybrid   | 20.28 → 4.36 | 31.76 → 7.17 |          4.65× |  4/4 |
+| [F32](benchmarks/release/scifact-f32-unfused.json.gz)   | Semantic | 23.76 → 6.23 | 40.98 → 7.50 |          3.76× |  4/4 |
+| F32                                                     | Hybrid   | 27.70 → 6.38 | 48.25 → 7.75 |          4.34× |  4/4 |
+
+This measures the cost of disabling the custom paths together,
+including more transfers to the host. The historical package already
+used some custom kernels. Timing varied more for F32. Median semantic
+latency per process ranged from 20.90 to 33.46 ms in the diagnostic
+build and 5.93 to 7.06 ms in the candidate.
+
+I also compared the shortlist on the same prepared data. The
+diagnostic package matched the candidate's full semantic and hybrid
+response digests for all 300 SciFact queries at each precision and
+all 1,000 SciDocs queries in BF16. These single replays check the
+alternate search path separately from the timing pairs.
+
 ### F32 scaled and masked softmax
 
 In `b4d6c3e84a72`, one warp keeps a row of attention scores in registers

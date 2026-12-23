@@ -271,6 +271,14 @@ before transferring any number to another device.
 
 ## Correctness limits
 
+**Custom kernels.** I built a [diagnostic package](cuda-audit.md#whole-pipeline-without-the-custom-kernels)
+with all nine custom CUDA source files disabled. The two builds
+produced identical stored embeddings and PLAID files at each tested
+precision on SciFact. With all chunks scored, warm semantic p50 went
+from 19.84 to 3.96 ms in BF16 and 23.76 to 6.23 ms in F32. All full
+responses matched across four pairs per precision. This control
+includes the cost of extra transfers for the host reductions.
+
 **Encoder test.** On the [uncompressed SciFact test](cuda-audit.md#full-corpus-test-on-scifact),
 corrected CUDA F32 agreed with both the original pylate-rs CUDA F32
 encoder and eager CPU PyTorch on all 300 winners and top-ten sets.

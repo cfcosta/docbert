@@ -68,6 +68,9 @@ different build against the judgments and its own timings.
   larger corpus. This checks that automatic selection takes that path.
 - `same-index` uses two packages with the corrected scoring policy on
   one index. Both builds must reproduce all responses.
+- `unfused` uses the [diagnostic build](#disable-the-custom-kernels)
+  as A. Both packages score every chunk on the same SciFact index.
+  The separate fresh builds check the index contents.
 - `original-index` keeps the historical BF16 data. A is the legacy
   package. B forces the shortlist on the same files. Both builds must
   return identical results, including all scores and metadata.
