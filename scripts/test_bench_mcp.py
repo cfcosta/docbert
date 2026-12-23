@@ -400,10 +400,11 @@ class Comparisons(unittest.TestCase):
                     "p95": 3,
                     "first_ms": 9,
                     "total_ms": 4,
+                    "elapsed_ns": [i * 1000],
                 }
             }
             if self.args.samples:
-                run["search"].update(ranked={"7": [digest]}, elapsed_ns=[i * 1000])
+                run["search"].update(ranked={"7": [digest]})
             return run
 
         with (
@@ -451,6 +452,10 @@ class Comparisons(unittest.TestCase):
         report = self.compare("aaaa")
         self.assertEqual(report["responses"]["search"]["ranked"], {"7": ["a"]})
         self.assertNotIn("elapsed_ns", report["responses"]["search"])
+        self.assertEqual(
+            report["summary"]["search"]["latency"]["a"],
+            {"samples": 2, "p50_ms": 0.0025, "p99_ms": 0.004, "p100_ms": 0.004},
+        )
         for i, order in enumerate(("ab", "ba")):
             for j, arm in enumerate(order):
                 row = report["pairs"][i][arm]["search"]
@@ -502,6 +507,15 @@ class Comparisons(unittest.TestCase):
                 check.verify({**original, **mutation}, corpus, judgments)
         report.update(collection="sample", dtype="bf16", index="new")
         a, b = check.release_rows("verified", report)
+        self.assertEqual((a["pooled_samples"], b["pooled_samples"]), (40, 40))
+        self.assertEqual(a["pooled_p100_ms"], 60 / 1e6)
+        self.assertEqual(b["pooled_p99_ms"], 80 / 1e6)
+        self.assertNotEqual(a["pooled_p50_ms"], a["p50_ms"])
+        for key in ("samples", "p50_ms", "p99_ms", "p100_ms"):
+            changed = deepcopy(report)
+            changed["summary"]["search"]["latency"]["a"][key] += 1
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "pooled"):
+                check.verify(changed, corpus, judgments)
         self.assertEqual((a["cache_mib"], b["cache_mib"]), (512, 512))
         report.update(auto_cache_mib=1536, modes={"a": "stream", "b": "auto"})
         stream, cached = check.release_rows("custom", report)
@@ -522,6 +536,12 @@ class Comparisons(unittest.TestCase):
         }
         (single,) = check.release_rows("single", report_single)
         self.assertEqual(single["p95_ms"], raw["p95"])
+        self.assertEqual(single["pooled_p100_ms"], 20 / 1e6)
+        raw["latency"] = bench.percentiles_ms(raw["elapsed_ns"], ns=True)
+        check.verify(report_single, corpus, judgments)
+        raw["latency"]["p100_ms"] += 1
+        with self.assertRaisesRegex(ValueError, "single-run"):
+            check.verify(report_single, corpus, judgments)
         self.assertIsNone(single["paired_p50_a_over_b"])
         for key in ("recall10", "ndcg10", "hits", "queries"):
             changed = deepcopy(report)

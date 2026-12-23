@@ -1,7 +1,7 @@
 """Recompute published MCP quality and latency from --samples and BEIR.
 
 Run with the original archive and one or more JSON or JSON.gz reports
-for that corpus. Use --csv to export the verified process medians.
+for that corpus. Use --csv to export process medians and pooled latency.
 No model, DocBERT executable or GPU is needed. Replaying the benchmark
 is still required to validate the full response digests and dispatch.
 """
@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from bench_fixture import read_report
+from latency import percentiles_ms
 from scifact import DATASETS, read_archive
 
 
@@ -63,6 +64,15 @@ def latency(row, count):
     # Upper interpolation at p=0.95, including when count is a multiple of 20.
     check(row, "p95", ns[math.ceil((count - 1) * 95 / 100)] / 1e6)
     check(row, "total_ms", sum(ns) / 1e6)
+    if "latency" in row and row["latency"] != percentiles_ms(ns, ns=True):
+        raise ValueError("invalid single-run latency distribution")
+
+
+def pooled(report, tool, side):
+    return percentiles_ms(
+        (t for pair in report["pairs"] for t in pair[side][tool]["elapsed_ns"]),
+        ns=True,
+    )
 
 
 def verify(report, corpus, judgments):
@@ -117,6 +127,11 @@ def verify(report, corpus, judgments):
             for row in pair[side].values():
                 latency(row, len(judgments))
     for tool in tools:
+        recorded = report["summary"][tool]
+        if "latency" in recorded and recorded["latency"] != {
+            side: pooled(report, tool, side) for side in "ab"
+        }:
+            raise ValueError("invalid pooled latency distribution")
         for metric in ("first_ms", "p50", "p95", "total_ms"):
             summary = report["summary"][tool][metric]
             a = [pair["a"][tool][metric] for pair in pairs]
@@ -148,6 +163,11 @@ def release_rows(name, report):
                 comparison = times["p50"]
             mode = report["modes"][side] if paired else report["mode"]
             budget = {"auto": report.get("auto_cache_mib", 512), "stream": 0}
+            distribution = (
+                pooled(report, tool, side)
+                if paired
+                else percentiles_ms(result["elapsed_ns"], ns=True)
+            )
             yield {
                 "report": name,
                 "dataset": fixture["collection"],
@@ -167,6 +187,7 @@ def release_rows(name, report):
                 "total_ms": times["total_ms"][side] if paired else result["total_ms"],
                 "paired_p50_a_over_b": comparison.get("median_speedup"),
                 "p50_wins_b": comparison.get("wins"),
+                **{f"pooled_{key}": value for key, value in distribution.items()},
                 "index_sha256": fixture["index"],
                 "binary_sha256": report["commands"][side]
                 if paired

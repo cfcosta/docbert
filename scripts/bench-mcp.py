@@ -23,6 +23,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from bench_fixture import DEFAULT_MODEL, DEFAULT_REVISION, digest, model_files
+from latency import percentiles_ms
 from scifact import DATASETS, read_archive
 
 
@@ -320,10 +321,14 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None):
                     digest=digest.hexdigest(),
                     **evaluate(answers, judgments),
                 )
-                if args.samples:
+                if not args.pairs:
+                    output[tool]["latency"] = percentiles_ms(timings, ns=True)
+                if args.samples or args.pairs:
                     # Timing order follows the sorted query IDs, even after
                     # reformatting the report with a key-sorting JSON tool.
-                    output[tool].update(ranked=answers, elapsed_ns=timings)
+                    output[tool]["elapsed_ns"] = timings
+                if args.samples:
+                    output[tool]["ranked"] = answers
                 if args.memory:
                     memory["after_replay_mib"] = server_memory_mib(server.pid)
                     output[tool]["memory"] = memory
@@ -365,6 +370,7 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None):
 
 
 def paired(args, env, queries, judgments):
+    pools = {tool: {"a": [], "b": []} for tool in args.tools}
     a = args.baseline.resolve() if args.baseline else args.exe
     modes = {"a": args.baseline_mode or args.mode, "b": args.mode}
     exes = {"a": a, "b": args.exe}
@@ -397,8 +403,10 @@ def paired(args, env, queries, judgments):
                 pair[side][tool] = {
                     k: row.pop(k) for k in ("first_ms", "p50", "p95", "total_ms")
                 }
+                timings = row.pop("elapsed_ns")
+                pools[tool][side].extend(timings)
                 if args.samples:
-                    pair[side][tool]["elapsed_ns"] = row.pop("elapsed_ns")
+                    pair[side][tool]["elapsed_ns"] = timings
                 expected = expected_rows.setdefault(tool, row)
                 if row != expected:
                     raise ValueError(
@@ -418,6 +426,9 @@ def paired(args, env, queries, judgments):
     result["summary"] = {}
     for tool in args.tools:
         summary = result["summary"][tool] = {}
+        summary["latency"] = {
+            side: percentiles_ms(pools[tool][side], ns=True) for side in "ab"
+        }
         for k in ("first_ms", "p50", "p95", "total_ms"):
             a = [pair["a"][tool][k] for pair in result["pairs"]]
             b = [pair["b"][tool][k] for pair in result["pairs"]]
