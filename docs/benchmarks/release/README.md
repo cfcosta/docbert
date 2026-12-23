@@ -222,6 +222,20 @@ on a shared desktop, with no concurrency or sustained throughput claim.
 An `--memory` pass invokes `nvidia-smi` outside the timed calls. Run
 it without `--pairs` and keep it separate from performance results.
 
+The [device load log](checks/device-load.csv) summarizes the runs for
+which I also sampled background activity. I started one benchmark at
+a time and waited for other heavy GPU work to subside. The machine
+remained a shared desktop. Roughly every ten seconds during each listed
+command, I sampled device 0 using `nvidia-smi pmon -i 0 -c 1` and
+`nvidia-smi -i 0 --query-gpu=power.draw,memory.used,utilization.gpu,temperature.gpu
+--format=csv,nounits,noheader`. Each row covers both arms, including
+process startup and the intervals between them. The `other_sm_pct`
+columns summarize the sum of numeric SM percentages for commands
+other than `docbert` in each process sample. The board columns include
+all processes. The two samples use different counters and intervals.
+Do not subtract one from the other or adjust the latency numbers.
+The earlier replays have no background samples.
+
 ### CPU selection control
 
 Run the [CPU control](checks/cpu-policy.json) on the small SciFact

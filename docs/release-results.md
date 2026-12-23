@@ -78,10 +78,12 @@ comparisons below isolate speed. Recall@10 is the mean fraction of
 judged relevant papers returned. nDCG@10 gives more credit to relevant
 papers nearer the top.
 
-| Corpus  | Tool     |  Warm p50 ms |  Warm p95 ms |       Recall@10 |         nDCG@10 |
-| ------- | -------- | -----------: | -----------: | --------------: | --------------: |
-| SciFact | Semantic | 62.36 → 3.98 | 71.06 → 4.55 | 55.61% → 86.89% | 0.5085 → 0.7520 |
-| SciFact | Hybrid   | 72.72 → 4.34 | 88.00 → 7.11 | 73.68% → 85.79% | 0.6417 → 0.7401 |
+| Corpus  | Tool     |    Warm p50 ms |    Warm p95 ms |       Recall@10 |         nDCG@10 |
+| ------- | -------- | -------------: | -------------: | --------------: | --------------: |
+| SciFact | Semantic |   62.36 → 3.98 |   71.06 → 4.55 | 55.61% → 86.89% | 0.5085 → 0.7520 |
+| SciFact | Hybrid   |   72.72 → 4.34 |   88.00 → 7.11 | 73.68% → 85.79% | 0.6417 → 0.7401 |
+| SciDocs | Semantic |  284.92 → 8.52 | 436.64 → 13.54 |   6.41% → 6.47% | 0.0668 → 0.0673 |
+| SciDocs | Hybrid   | 296.72 → 12.16 | 545.18 → 19.43 | 10.71% → 10.67% | 0.1035 → 0.1033 |
 
 On SciFact the median first semantic request was **798 → 737 ms**.
 It includes lazy loading. The eight warm semantic p50s ranged from
@@ -90,8 +92,19 @@ The corresponding hybrid ranges were 72.09–73.90 and 4.26–4.46 ms.
 Two corrected indexes can have different rankings if the model name
 changes, even with identical weights.
 
-**SciDocs retained the shortlist in both builds.** Semantic Recall@10
-went from 6.41% to 6.47% and hybrid slipped from 10.71% to 10.67%.
+**SciDocs retained the shortlist in both builds.** Across
+[four pairs](benchmarks/release/scidocs-bf16-history.json.gz) on
+1,000 judged queries, the median first semantic request got slower,
+**1,182 → 1,506 ms**. The candidate's warm semantic p50 ranged from
+6.39 to 9.68 ms and hybrid from 8.21 to 15.14 ms. Other programs
+continued to use the GPU. The [device samples](benchmarks/release/checks/device-load.csv)
+recorded a median of 16% for other processes' combined SM utilization.
+The measurements include this variability.
+
+Semantic Recall@10 went from 6.41% to 6.47% and hybrid slipped
+from 10.71% to 10.67%. The semantic winner changed on 37 queries
+and the hybrid winner on 13. The ordered top ten changed on 613
+and 424 queries, respectively.
 Semantic recall improved on four queries and fell on one. Hybrid
 improved on two and fell on four. The other queries had unchanged
 recall. The [index replay](cuda-audit.md#why-the-scidocs-index-changed)
@@ -103,8 +116,9 @@ from the old server across both corpora.
 The [first SciDocs run](benchmarks/release/scidocs-bf16-shared.json.gz)
 overlapped another GPU workload. Across those four pairs, the candidate's
 warm semantic p50 ranged from 5.72 to 11.07 ms and hybrid from 7.57 to
-16.69 ms. Both tools returned the same results as the separate automatic
-selection control. We keep these timing samples separate.
+16.69 ms. Each build reproduced its rankings and full response digests
+in both runs. The candidate also matched the separate automatic
+selection control. We keep the two timing samples separate.
 
 ## Timing with identical full responses
 
