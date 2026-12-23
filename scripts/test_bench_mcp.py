@@ -82,13 +82,15 @@ class Comparisons(unittest.TestCase):
             baseline_mode=None,
             pairs=2,
             tools=["search"],
+            samples=False,
             action="replay",
             baseline_directory=Path("original"),
         )
 
     def compare(self, digests):
-        def sample(digest):
-            return {
+        def sample(pair):
+            i, digest = pair
+            run = {
                 "search": {
                     "digest": digest,
                     "p50": 2,
@@ -97,9 +99,14 @@ class Comparisons(unittest.TestCase):
                     "total_ms": 4,
                 }
             }
+            if self.args.samples:
+                run["search"].update(ranked={"7": [digest]}, elapsed_ns=[i * 1000])
+            return run
 
         with (
-            patch.object(bench, "replay", side_effect=map(sample, digests)),
+            patch.object(
+                bench, "replay", side_effect=map(sample, enumerate(digests, 1))
+            ),
             redirect_stderr(io.StringIO()),
         ):
             return bench.paired(self.args, {}, {}, {})
@@ -126,3 +133,15 @@ class Comparisons(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "responses changed"),
             ):
                 self.compare(digests)
+
+    def test_sample_timings_vary_independently_of_results(self):
+        self.args.samples = True
+        report = self.compare("aaaa")
+        self.assertEqual(report["responses"]["search"]["ranked"], {"7": ["a"]})
+        self.assertNotIn("elapsed_ns", report["responses"]["search"])
+        for i, order in enumerate(("ab", "ba")):
+            for j, arm in enumerate(order):
+                row = report["pairs"][i][arm]["search"]
+                self.assertEqual(row["elapsed_ns"], [(2 * i + j + 1) * 1000])
+        with self.assertRaisesRegex(ValueError, "responses changed"):
+            self.compare("aaab")

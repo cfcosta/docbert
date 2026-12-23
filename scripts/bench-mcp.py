@@ -226,7 +226,7 @@ def replay(args, env, exe, mode, queries, judgments):
                         "tools/call",
                         {"name": tool, "arguments": arguments},
                     )
-                    elapsed = (time.perf_counter_ns() - start) / 1e6
+                    elapsed_ns = time.perf_counter_ns() - start
                     data = result["structuredContent"]
                     hits = data["results"]
                     if (
@@ -250,14 +250,14 @@ def replay(args, env, exe, mode, queries, judgments):
                         result, sort_keys=True, allow_nan=False
                     ).encode()
                     if i < 5:
-                        values.append(elapsed)
+                        values.append(elapsed_ns)
                         samples[key] = encoded
                         continue
                     if key in samples and encoded != samples[key]:
                         raise ValueError(
                             f"{tool} repeated query {key} returned different data"
                         )
-                    timings.append(elapsed)
+                    timings.append(elapsed_ns)
                     answers[key] = [hit["path"][:-3] for hit in hits]
                     digest.update(encoded + b"\n")
                 if not any(answers.values()):
@@ -265,13 +265,17 @@ def replay(args, env, exe, mode, queries, judgments):
                 output[tool] = dict(
                     queries=len(timings),
                     hits=sum(map(len, answers.values())),
-                    p50=statistics.median(timings),
-                    p95=sorted(timings)[len(timings) * 95 // 100],
-                    total_ms=sum(timings),
-                    first_ms=values[0],
+                    p50=statistics.median(timings) / 1e6,
+                    p95=sorted(timings)[len(timings) * 95 // 100] / 1e6,
+                    total_ms=sum(timings) / 1e6,
+                    first_ms=values[0] / 1e6,
                     digest=digest.hexdigest(),
                     **evaluate(answers, judgments),
                 )
+                if args.samples:
+                    # Timing order follows the sorted query IDs, even after
+                    # reformatting the report with a key-sorting JSON tool.
+                    output[tool].update(ranked=answers, elapsed_ns=timings)
         finally:
             server.stdin.close()
             try:
@@ -337,10 +341,13 @@ def paired(args, env, queries, judgments):
                 pair[side][tool] = {
                     k: row.pop(k) for k in ("first_ms", "p50", "p95", "total_ms")
                 }
+                if args.samples:
+                    pair[side][tool]["elapsed_ns"] = row.pop("elapsed_ns")
                 expected = expected_rows.setdefault(tool, row)
                 if row != expected:
                     raise ValueError(
-                        f"{tool} responses changed in pair {i + 1}{side} at fixed precision: {expected} vs {row}"
+                        f"{tool} responses changed in pair {i + 1}{side} at fixed precision: "
+                        f"{expected['digest']} vs {row['digest']}"
                     )
         print(
             i + 1,
@@ -386,6 +393,11 @@ def main():
         choices=("semantic_search", "search"),
     )
     parser.add_argument("--dataset", choices=DATASETS, default="scifact")
+    parser.add_argument(
+        "--samples",
+        action="store_true",
+        help="include ranked document IDs and individual warm timings in sorted query ID order",
+    )
     parser.add_argument(
         "--count", type=int, help="number of judged queries (default all)"
     )
@@ -435,8 +447,8 @@ def main():
         or ((args.baseline or args.baseline_mode) and not args.pairs)
     ):
         parser.error("use a positive even number of pairs for comparisons")
-    if args.action == "prepare" and args.pairs:
-        parser.error("pair only replay runs")
+    if args.action == "prepare" and (args.pairs or args.samples):
+        parser.error("collect samples and pairs during replay or release")
     if not args.model.is_dir():
         parser.error("use a local model snapshot")
     args.exe = args.exe.resolve()
