@@ -23,7 +23,10 @@ class Fixtures(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.args = SimpleNamespace(
-            dtype="bf16", model=self.root / "model", exe=Path(__file__)
+            dataset="scifact",
+            dtype="bf16",
+            model=self.root / "model",
+            exe=Path(__file__),
         )
         (self.root / "scifact").mkdir()
         self.source = self.root / "scifact" / "7.md"

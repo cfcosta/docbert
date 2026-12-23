@@ -11,27 +11,52 @@ from zipfile import ZipFile
 SHA256 = "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165"
 
 
-def read_archive(archive):
+# Archive digest, document count, judged queries and positive judgments.
+DATASETS = {
+    "scifact": (SHA256, 5183, 300, 339),
+    "scidocs": (
+        "96640201687767c9b1fcc5af7a80b90fb325b37fa25329c2586c25edcfa17ef1",
+        25657,
+        1000,
+        4928,
+    ),
+}
+
+
+def read_archive(archive, dataset="scifact"):
     """Read the pinned corpus, original query strings and positive test judgments."""
+    checksum, documents, tests, positives = DATASETS[dataset]
     with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
-            raise ValueError("unexpected BEIR SciFact archive")
+        if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
+            raise ValueError(f"unexpected BEIR {dataset} archive")
     with ZipFile(archive) as data:
         judgments = defaultdict(list)
-        with data.open("scifact/qrels/test.tsv") as src:
+        with data.open(f"{dataset}/qrels/test.tsv") as src:
             for row in csv.DictReader(io.TextIOWrapper(src), delimiter="\t"):
-                if int(row["score"]) != 1:
-                    raise ValueError("expected binary positive judgments")
+                relevance = int(row["score"])
+                if relevance == 0:
+                    continue
+                if relevance != 1:
+                    raise ValueError("expected binary judgments")
                 judgments[row["query-id"]].append(row["corpus-id"])
-        with data.open("scifact/queries.jsonl") as src:
+        with data.open(f"{dataset}/queries.jsonl") as src:
             queries = {q["_id"]: q["text"] for q in map(json.loads, src)}
-        with data.open("scifact/corpus.jsonl") as src:
+        with data.open(f"{dataset}/corpus.jsonl") as src:
             corpus = {
                 d["_id"]: (d["title"] + " " + d["text"]).strip()
                 for d in map(json.loads, src)
             }
-    if len(judgments) != 300 or len(corpus) != 5183:
-        raise ValueError("incomplete SciFact test set")
+    if (
+        len(judgments) != tests
+        or len(corpus) != documents
+        or sum(map(len, judgments.values())) != positives
+        or not judgments.keys() <= queries.keys()
+        or any(
+            len(set(ids)) != len(ids) or any(i not in corpus for i in ids)
+            for ids in judgments.values()
+        )
+    ):
+        raise ValueError(f"incomplete {dataset} test set")
 
     return corpus, queries, judgments
 

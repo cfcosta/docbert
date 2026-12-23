@@ -1,4 +1,4 @@
-"""Exercise a separate SciFact data directory through DocBERT's stdio tools.
+"""Exercise an isolated BEIR data directory through DocBERT's stdio tools.
 
 Run prepare once with a fresh directory and an offline model snapshot.
 Reuse the same files and model for all subsequent runs.
@@ -10,6 +10,7 @@ import itertools
 import json
 import math
 import os
+import re
 import statistics
 import struct
 import subprocess
@@ -18,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from scifact import SHA256, read_archive
+from scifact import DATASETS, read_archive
 
 
 def digest(path):
@@ -52,7 +53,7 @@ def index_layout(path):
 
 
 def fixture(args, directory, corpus, *, preparing=False):
-    root = directory / "scifact"
+    root = directory / args.dataset
     if len(list(root.iterdir())) != len(corpus) or any(
         (root / f"{key}.md").read_bytes() != text.encode()
         for key, text in corpus.items()
@@ -60,7 +61,8 @@ def fixture(args, directory, corpus, *, preparing=False):
         raise ValueError("the input files differ from the pinned archive")
     index = directory / "data/plaid.idx"
     data = {
-        "dataset": SHA256,
+        "dataset": DATASETS[args.dataset][0],
+        "collection": args.dataset,
         "docs": len(corpus),
         "dtype": args.dtype,
         "model": args.model.name,
@@ -87,14 +89,14 @@ def fixture(args, directory, corpus, *, preparing=False):
 
 def prepare(args, corpus, env):
     args.directory.mkdir(parents=True, exist_ok=False)
-    root = args.directory / "scifact"
+    root = args.directory / args.dataset
     root.mkdir()
     for key, text in corpus.items():
-        if not key.isdecimal():
+        if not re.fullmatch("[a-f0-9]+", key):
             raise ValueError("unexpected corpus id")
         (root / f"{key}.md").write_text(text, encoding="utf8")
     subprocess.run(
-        [args.exe, "collection", "add", root, "--name", "scifact"],
+        [args.exe, "collection", "add", root, "--name", args.dataset],
         env=env,
         check=True,
         stdout=sys.stderr,
@@ -167,9 +169,10 @@ def replay(args, env, exe, mode, queries, judgments):
     )
     # The original revision predates the policy and dispatch diagnostics.
     # It may only be used as the historical arm of a release comparison.
-    if mode == "original":
+    if mode in ("auto", "original"):
         del env["DOCBERT_PLAID_SEARCH"]
         del env["DOCBERT_PLAID_CACHE_MIB"]
+    if mode == "original":
         help_text = subprocess.check_output(
             [exe, "rebuild", "--help"], env=env, text=True
         )
@@ -203,7 +206,7 @@ def replay(args, env, exe, mode, queries, judgments):
             status = request(
                 server, 1, "tools/call", {"name": "status", "arguments": {}}
             )["structuredContent"]
-            if status["documents"] != 5183:
+            if status["documents"] != DATASETS[args.dataset][1]:
                 raise ValueError(status)
             seq = 1
             for tool in args.tools:
@@ -235,7 +238,7 @@ def replay(args, env, exe, mode, queries, judgments):
                     for hit in hits:
                         if (
                             not math.isfinite(hit["score"])
-                            or hit["collection"] != "scifact"
+                            or hit["collection"] != args.dataset
                             or not hit["path"].endswith(".md")
                         ):
                             raise ValueError("invalid result")
@@ -287,14 +290,17 @@ def replay(args, env, exe, mode, queries, judgments):
             raise ValueError("the original executable predates policy dispatch")
         return output
     expected = {
-        "auto": "exhaustive search with resident rows",
+        "auto": "exhaustive search with resident rows"
+        if args.fits
+        else "shortlist search",
         "shortlist": "shortlist search",
         "stream": "exhaustive search with streamed rows",
     }[mode]
     if logs.count("PLAID " + expected) != seq - 1:
         raise ValueError(f"expected {seq - 1} {expected} dispatches. {logs[-1500:]}")
-    if mode == "auto" and logs.count("PLAID prepared CUDA snapshot") != 1:
-        raise ValueError("expected exactly one preparation")
+    preparations = int(mode == "auto" and args.fits)
+    if logs.count("PLAID prepared CUDA snapshot") != preparations:
+        raise ValueError(f"expected {preparations} snapshot preparations")
     return output
 
 
@@ -379,7 +385,10 @@ def main():
         default=["semantic_search", "search"],
         choices=("semantic_search", "search"),
     )
-    parser.add_argument("--count", type=int, default=300)
+    parser.add_argument("--dataset", choices=DATASETS, default="scifact")
+    parser.add_argument(
+        "--count", type=int, help="number of judged queries (default all)"
+    )
     modes = ("auto", "shortlist", "stream")
     parser.add_argument("--mode", choices=modes, default="auto")
     parser.add_argument(
@@ -415,8 +424,11 @@ def main():
             parser.error("release needs separate data directories")
     elif args.baseline_directory:
         parser.error("use --baseline-directory only with release")
-    if len(set(args.tools)) != len(args.tools) or not 5 <= args.count <= 300:
-        parser.error("use distinct tools and 5 to 300 queries")
+    total = DATASETS[args.dataset][2]
+    if args.count is None:
+        args.count = total
+    if len(set(args.tools)) != len(args.tools) or not 5 <= args.count <= total:
+        parser.error(f"use distinct tools and 5 to {total} queries")
     if (
         args.pairs < 0
         or args.pairs % 2
@@ -429,7 +441,7 @@ def main():
         parser.error("use a local model snapshot")
     args.exe = args.exe.resolve()
     args.directory = args.directory.resolve()
-    corpus, queries, judgments = read_archive(args.archive)
+    corpus, queries, judgments = read_archive(args.archive, args.dataset)
     env = dict(
         os.environ,
         DOCBERT_MODEL=str(args.model.resolve()),
@@ -444,6 +456,7 @@ def main():
     if args.action == "prepare":
         prepare(args, corpus, env)
     report = fixture(args, args.directory, corpus, preparing=args.action == "prepare")
+    args.fits = report["layout"]["cache_bound_bytes"] <= 512 << 20
     checks = [(args.directory, report)]
     if args.action == "release":
         baseline = fixture(args, args.baseline_directory, corpus)
