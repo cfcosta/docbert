@@ -315,5 +315,18 @@ On the same three prepared indexes, a separate Cargo build using
 cuBLASLt 130401 reproduced all six complete response digests from the
 Nix package using 130403. Rebuilding a fresh index on another GPU,
 library or model revision can still change low bits, ties and rankings.
-The flake evaluated for the declared platforms. Other architectures,
-Metal and the release workflow's musl binaries were not runtime tested.
+The flake evaluated for the declared platforms.
+
+In separate [packaging checks](benchmarks/release/README.md#check-the-linux-and-library-packages),
+both Linux musl targets passed six CLI tests and three stdio tests
+each. x86-64 ran natively. ARM64 ran in an emulated Linux guest.
+These local cross builds used Zig for C dependencies. Native ARM64,
+Apple Silicon, Metal and the hosted release pipeline remain untested.
+An independent project built from the two library archives found the
+expected winners and reproduced every score bit after reloading its
+index on both CPU and CUDA.
+
+Cargo warned that the original workspace pins yanked Serde 1.0.229
+packages. The benchmark retains that lockfile. The fresh library
+consumer resolved 1.0.230 and passed. See the [Cargo documentation](https://doc.rust-lang.org/cargo/commands/cargo-yank.html)
+for how an existing lockfile affects resolution.

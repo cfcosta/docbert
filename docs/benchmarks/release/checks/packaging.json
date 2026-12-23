@@ -1,0 +1,125 @@
+{
+  "rust_source": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
+  "profile": "release",
+  "rustc": "1.100.0",
+  "c_toolchain": "Zig 0.15.2 cc (musl)",
+  "linker": "rust-lld",
+  "targets": [
+    {
+      "target": "x86_64-unknown-linux-musl",
+      "features": [],
+      "executed": "native",
+      "binary_sha256": "2c1e5873c9a783e6e1f33a3454c40a2e0b9cee1cf6fbf175e19f985d9cf8c173",
+      "binary_bytes": 52223840,
+      "rust_std_xz_sha256": "9d5211bc7b40195f9700a6f9133831832a32f50d0e2a2c0ae8af801e7656de5c",
+      "cli_passed": 6,
+      "stdio_passed": 3,
+      "repeated_queries": [
+        {
+          "source": "bread.md",
+          "score": 11.265488624572754
+        },
+        {
+          "source": "astronomy.md",
+          "score": 9.535650253295898
+        },
+        {
+          "source": "bread.md",
+          "score": 11.265488624572754
+        }
+      ]
+    },
+    {
+      "target": "aarch64-unknown-linux-musl",
+      "features": [],
+      "executed": "QEMU 11.1.2 system emulation (TCG, virt, cpu max, 4 vCPUs, 6 GiB RAM)",
+      "binary_sha256": "04ba8f825dc62deb80f2ac7fa08e58cfdaca668c468ad4e409b102daea9a997e",
+      "binary_bytes": 50216392,
+      "rust_std_xz_sha256": "30eceb11cecdb0f4374c6c6e9b193a195949e7ae2687840ffdd3daa637c06db2",
+      "cli_passed": 6,
+      "stdio_passed": 3,
+      "repeated_queries": [
+        {
+          "source": "bread.md",
+          "score": 11.264474868774414
+        },
+        {
+          "source": "astronomy.md",
+          "score": 9.536924362182615
+        },
+        {
+          "source": "bread.md",
+          "score": 11.264474868774414
+        }
+      ],
+      "guest": {
+        "kernel": "6.18.66",
+        "image_sha256": "2c5e3869599ffd4546e7c0df81bacfeb0b809c9e228f6c39b54b50091a646d57",
+        "busybox": "1.37.0",
+        "new_config_db": true,
+        "user_mode_control": "QEMU user mode returned ENOSYS for get_robust_list when creating the first LMDB lock."
+      }
+    }
+  ],
+  "library_archives": [
+    {
+      "name": "docbert-pylate",
+      "cargo_vcs_info": {
+        "git": {
+          "sha1": "d10f406819026720d2e98bb90f310c9e0adf060d"
+        },
+        "path_in_vcs": "crates/docbert-pylate"
+      },
+      "version": "1.0.0",
+      "files": 40,
+      "cuda_sources": [
+        "src/kernels/cutlass_geglu.cu",
+        "src/kernels/geglu.cu",
+        "src/kernels/residual_norm.cu",
+        "src/kernels/rope_pair.cu",
+        "src/kernels/scaled_softmax.cu"
+      ],
+      "crate_sha256": "751bb937b9b2f1e0a7e849e491896b9896fa3e7836e5553fe51d0c30ad4d4bbe"
+    },
+    {
+      "name": "docbert-plaid",
+      "cargo_vcs_info": {
+        "git": {
+          "sha1": "d10f406819026720d2e98bb90f310c9e0adf060d"
+        },
+        "path_in_vcs": "crates/docbert-plaid"
+      },
+      "version": "1.0.0",
+      "files": 34,
+      "cuda_sources": [
+        "src/codec/pack.cu",
+        "src/kmeans/assign.cu",
+        "src/search/decode.cu",
+        "src/search/maxsim.cu"
+      ],
+      "crate_sha256": "edf7772645cd811fe32196830b47a4b167276351e163b787858b86b6fb231e84"
+    }
+  ],
+  "downstream": {
+    "workspace": {
+      "serde": "1.0.229",
+      "serde_core": "1.0.229",
+      "serde_derive": "1.0.229"
+    },
+    "fresh_resolution": {
+      "serde": "1.0.230",
+      "serde_core": "1.0.230",
+      "serde_derive": "1.0.230"
+    },
+    "documents": 4,
+    "token_rows": 500,
+    "dim": 128,
+    "bits": 2,
+    "centroids": 32,
+    "queries": 2,
+    "hits_per_query": 4,
+    "identical_score_bits_after_reload": true,
+    "cpu_winner_ids": [0, 1],
+    "cuda_winner_ids": [0, 1]
+  }
+}

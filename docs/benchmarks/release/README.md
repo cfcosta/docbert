@@ -386,3 +386,75 @@ file bytes. Transaction IDs and page placement may differ. The harness
 also checks the prepared MCP index hash. It does not compare Tantivy
 segment file bytes. Fresh files here mean fresh database contents.
 The OS file cache was left in place.
+
+## Check the Linux and library packages
+
+The [packaging record](checks/packaging.json) contains binary hashes,
+Rust standard library archive hashes and test counts. These checks
+are separate from the CUDA timings.
+
+The Linux executables used the same Rust sources, no optional features
+and the two musl targets in the [release workflow](../../../.github/workflows/release.yml).
+For each target, build with `cargo build --locked --release --target
+"$target"`. Package the executable as `docbert` in a gzip tarball,
+verify its checksum and unpack it. Confirm that `readelf -d` lists
+no needed shared libraries, `doctor --json` selects CPU and `web`
+exits with code 2. Run the CLI and stdio tests against the extracted
+binary via `CARGO_BIN_EXE_docbert`. Set `DOCBERT_MODEL` to the local GTE
+directory, `DOCBERT_EMBEDDING_DTYPE=f32` and `HF_HUB_OFFLINE=1` for
+the stdio tests. Include the ignored semantic test.
+
+I built both targets with Rust 1.100.0, its target standard libraries,
+`rust-lld` and Zig 0.15.2 as the musl C compiler. I built the ARM64
+test runners with `cargo test --release --locked --target
+aarch64-unknown-linux-musl -p docbert --test cli_smoke --test mcp_stdio
+--no-run`. QEMU user mode returned ENOSYS for `get_robust_list`
+during LMDB creation. I reproduced that failure with `collection add`.
+The **same** executable succeeded in a networkless full-system QEMU
+guest with the ARM64 kernel and static BusyBox from the pinned nixpkgs.
+The guest used a RAM filesystem containing the executable, both test
+runners and model files. It created a fresh collection, then ran both
+test binaries with one test thread. The scores in the record come
+from each target's own rebuilt index. They can differ across platforms.
+
+For the two published library targets, I packed the sources locally
+at `d10f40681902`. I compared the archive source trees and build
+scripts against the checkout. The independent [consumer](consumer.rs)
+uses just these two extracted packages. It builds a two-bit index from
+four documents and checks two queries against all four documents before
+and after reloading the index. Each backend must return the expected
+winner and four identical IDs and score bit patterns after reload.
+Run the following at the recorded crate versions with an empty work
+directory outside the repository. Use the default Cargo registry and
+the local snapshot above. A fresh lockfile can choose newer dependencies.
+
+```bash
+pack=$(mktemp -d)
+for package in docbert-pylate docbert-plaid; do
+  CARGO_TARGET_DIR="$pack/target" cargo package --locked --no-verify -p "$package"
+  tar -xzf "$pack/target/package/$package-1.0.0.crate" -C "$pack"
+  diff -qr "crates/$package/src" "$pack/$package-1.0.0/src"
+  cmp "crates/$package/build.rs" "$pack/$package-1.0.0/build.rs"
+done
+mkdir -p "$pack/downstream/src"
+cp "$evidence/consumer.rs" "$pack/downstream/src/main.rs"
+cat > "$pack/downstream/Cargo.toml" <<'TOML'
+[package]
+name = "verify-docbert-packages"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+docbert-plaid = { path = "../docbert-plaid-1.0.0" }
+docbert-pylate = { path = "../docbert-pylate-1.0.0" }
+[features]
+cuda = ["docbert-plaid/cuda", "docbert-pylate/cuda"]
+TOML
+(
+  cd "$pack/downstream"
+  export DOCBERT_MODEL="$snapshot" HF_HUB_OFFLINE=1
+  cargo generate-lockfile
+  TEST_IDX="$pack/cpu.idx" cargo run --release --locked
+  TEST_IDX="$pack/cuda.idx" cargo run --release --locked --features cuda
+)
+```
