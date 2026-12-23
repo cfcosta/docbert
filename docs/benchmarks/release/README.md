@@ -1,0 +1,245 @@
+# Reproducing the MCP measurements
+
+The reports in this directory come from installed `docbert-cuda`
+packages. The [build manifest](builds.json) pins the host, lockfiles,
+package revisions and executable digests. Report names identify the
+corpus and the **encoder** dtype. PLAID stores two-bit residuals for
+both encoder settings. Use the [CUDA audit](../../cuda-audit.md) for
+the separate, uncompressed model reference and the [Strata review](../../strata.md)
+for isolated optimizations.
+
+## Check the numbers without a GPU
+
+Run commands in Bash from the repository root. The verifier uses the
+Python standard library. Python 3.14.10 ran the measurements. The
+[BEIR downloads](https://github.com/beir-cellar/beir/wiki/Datasets-available)
+are pinned by SHA-256, corpus size, query count and number of positive
+test judgments in [scifact.py](../../../scripts/scifact.py).
+
+```bash
+set -euo pipefail
+export LC_COLLATE=C
+work=$(mktemp -d)
+evidence=docs/benchmarks/release
+base=https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets
+for ds in scifact scidocs; do
+  curl -fL "$base/$ds.zip" -o "$work/$ds.zip"
+  python3 -B scripts/check-mcp-results.py --csv "$work/$ds.zip" \
+    "$evidence/$ds-"*.json.gz > "$work/$ds.csv"
+  cmp "$work/$ds.csv" "$evidence/$ds.csv"
+done
+```
+
+The CSV files have one row per tool and arm. Each compressed file
+is one complete JSON report. For example, `gzip -dc
+docs/benchmarks/release/scifact-bf16-history.json.gz | jq '.summary'`
+shows the before and after measurements. Each file contains the ranked
+paper IDs and all measured warm round trips in nanoseconds, in sorted
+query-ID order. The judgments supply the relevance labels. Text stays
+in the original datasets. The SHA-256 over sorted-key JSON includes
+both the MCP text and structured fields, one measured result per line.
+Replaying the workload is necessary to verify these digests and the
+dispatch. The offline checker recomputes metrics from the published
+rankings and timings.
+
+- `history` uses independent fresh indexes. A is the pre-audit CUDA
+  package with the web code removed. B is the candidate. The harness
+  requires identical responses across every process **within** each
+  arm. A different index and changed scoring can change the results.
+- `resident` runs the candidate twice per pair. A decodes and scores
+  every row on every request. B retains the decoded rows. Both use
+  identical persisted data and score every chunk.
+- `control` runs the same automatic configuration on both sides.
+  `auto` compares a forced shortlist with automatic selection on the
+  larger corpus. This checks that automatic selection takes that path.
+- `same-index` uses two packages with the corrected scoring policy on
+  one index. Both builds must reproduce all responses.
+- `shortlist` and `exhaustive` are single runs for the alternate
+  policy. They supply the counterfactual rankings for each query.
+
+The paired p50 speedup is the median of individual A/B ratios. A win
+is a pair in which B is faster. The CSV reports these fields on the B
+row only when every full result matched across both arms. The verifier
+rejects a ratio in a historical comparison.
+
+## Build and prepare
+
+Use [the recorded platform](builds.json) for a close comparison. Nix
+must be able to build CUDA packages. The older package uses the same
+`flake.nix` as the candidate to cap the number of concurrent compiler
+processes. That is its only change from `13d1a8e144da`. The lockfiles
+are identical. The pre-cleanup flake used a toolkit that emitted PTX
+unsupported by the installed driver.
+
+```bash
+for rev in 13d1a8e144da a3f200d96f72 b4d6c3e84a72; do
+  mkdir "$work/$rev"
+  git archive "$rev" | tar -xf - -C "$work/$rev"
+  git show b4d6c3e84a72:flake.nix > "$work/$rev/flake.nix"
+  nix --no-eval-cache build --max-jobs 2 --cores 4 \
+    --out-link "$work/bin-$rev" "path:$work/$rev#docbert-cuda"
+done
+old="$work/bin-13d1a8e144da/bin/docbert"
+mid="$work/bin-a3f200d96f72/bin/docbert"
+bin="$work/bin-b4d6c3e84a72/bin/docbert"
+sha256sum "$old" "$mid" "$bin"
+"$bin" doctor --json
+```
+
+The [GTE snapshot](https://huggingface.co/lightonai/GTE-ModernColBERT-v1/tree/25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639)
+has eight required files. Use its revision as the directory name.
+Compare `model_files` in the report before attributing a discrepancy
+to a kernel.
+
+```bash
+rev=25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639
+snapshot="$work/$rev"
+mkdir -p "$snapshot/1_Dense"
+for file in config.json config_sentence_transformers.json modules.json \
+  special_tokens_map.json tokenizer.json model.safetensors \
+  1_Dense/config.json 1_Dense/model.safetensors; do
+  curl -fL "https://huggingface.co/lightonai/GTE-ModernColBERT-v1/resolve/$rev/$file" \
+    -o "$snapshot/$file"
+done
+export RAYON_NUM_THREADS=6 HF_HUB_OFFLINE=1
+```
+
+`--default-model` resolves the built-in model name to the local
+snapshot in an isolated directory. The literal name enters every
+chunk ID. Using an absolute path as the model name can change the
+training order and rankings even with identical weights. Each corpus
+entry becomes one Markdown file containing the title, a space and the
+body, stripped of outer whitespace. The indexer uses its usual
+1,200-character budget, no overlap, pooling, batch size 64, 256
+centroids and two-bit codes. The script checks all files and the
+persisted index before replay. Use a new directory for each preparation.
+
+## Replay through stdio
+
+The following commands use the current benchmark scripts with the
+three installed executables. Keep one GPU workload active at a time.
+The historical SciDocs arm can take substantially longer than the
+other replays.
+
+```bash
+bench=(python3 -B scripts/bench-mcp.py)
+s=("$snapshot" "$work/scifact.zip")
+l=("$snapshot" "$work/scidocs.zip")
+b=("${s[@]}" "$work/bf16" --default-model)
+f=("${s[@]}" "$work/f32" --default-model --dtype f32)
+g=("${l[@]}" "$work/large" --default-model --dataset scidocs)
+"${bench[@]}" prepare "$old" "${s[@]}" "$work/old" --default-model > "$work/old.json"
+"${bench[@]}" prepare "$bin" "${b[@]}" > "$work/bf16.json"
+"${bench[@]}" release "$bin" "${b[@]}" --samples --pairs 8 --baseline "$old" \
+  --baseline-directory "$work/old" > "$work/scifact-bf16-history.json"
+"${bench[@]}" replay "$bin" "${b[@]}" --samples --pairs 8 --baseline-mode stream \
+  > "$work/scifact-bf16-resident.json"
+"${bench[@]}" replay "$bin" "${b[@]}" --samples --mode shortlist \
+  > "$work/scifact-bf16-shortlist.json"
+"${bench[@]}" replay "$bin" "${b[@]}" --samples --pairs 6 > "$work/scifact-bf16-control.json"
+"${bench[@]}" prepare "$bin" "${f[@]}" > "$work/f32.json"
+"${bench[@]}" replay "$bin" "${f[@]}" --samples --pairs 6 --baseline-mode stream \
+  > "$work/scifact-f32-resident.json"
+"${bench[@]}" replay "$bin" "${f[@]}" --samples --mode shortlist \
+  > "$work/scifact-f32-shortlist.json"
+"${bench[@]}" prepare "$bin" "${g[@]}" > "$work/large.json"
+"${bench[@]}" replay "$bin" "${g[@]}" --samples --pairs 4 --baseline-mode shortlist \
+  > "$work/scidocs-bf16-auto.json"
+"${bench[@]}" replay "$bin" "${g[@]}" --samples --mode stream \
+  > "$work/scidocs-bf16-exhaustive.json"
+"${bench[@]}" replay "$bin" "${b[@]}" --samples --pairs 8 --baseline "$mid" \
+  > "$work/scifact-bf16-same-index.json"
+"${bench[@]}" replay "$bin" "${g[@]}" --samples --pairs 6 --baseline "$mid" \
+  > "$work/scidocs-bf16-same-index.json"
+"${bench[@]}" prepare "$old" "${l[@]}" "$work/old-large" --default-model --dataset scidocs \
+  > "$work/old-large.json"
+"${bench[@]}" release "$bin" "${g[@]}" --samples --pairs 4 --baseline "$old" \
+  --baseline-directory "$work/old-large" > "$work/scidocs-bf16-history.json"
+```
+
+For publication, use `gzip -9nc` on each completed replay or history
+file. Keep the preparation manifests in the fixture directories.
+The benchmark embeds the manifests in the reports. Use the offline
+checks above on the new reports. Retain any failed controls separately.
+
+Each process initializes an MCP session, calls `status`, then calls
+`semantic_search` followed by hybrid `search`. The client sends one
+request at a time, limit ten, with snippets. For each tool it repeats
+the first five queries as warmups and checks that their responses match
+the measured pass. It times the entire judged set in sorted ID order.
+Timing includes request serialization, stdio, query encoding, scoring,
+metadata, file reads and response parsing. It excludes server startup,
+the initialization handshake and post-response validation. The first
+semantic request includes lazy loading. The first hybrid request is
+already warm from the semantic pass.
+
+A p50 is the median per-request time. For p95 take sorted index
+`floor(0.95 × count)` starting at zero. Report medians across fresh
+processes. Pairs alternate AB and BA. Query timings are warm, serial,
+on a shared desktop, with no concurrency or sustained throughput claim.
+An `--memory` pass invokes `nvidia-smi` outside the timed calls. Run
+it without `--pairs` and keep it separate from performance results.
+
+## Check the rankings and the stored scores
+
+Recall@10 averages the fraction of each query's positive judgments in
+the first ten distinct documents. nDCG@10 uses binary gains discounted
+by `log2(rank + 1)`, normalized by the ideal top ten. Unjudged hits
+receive zero credit. Use paired query differences to compare policies.
+The 95% interval uses 10,000 resamples with replacement, seed 20261222
+and the 250th and 9,750th sorted values. The query set supplies the
+observations regardless of the number of timing runs.
+
+```bash
+for dtype in bf16 f32; do
+  python3 -B scripts/check-mcp-results.py --compare-policies "$work/scifact.zip" \
+    "$evidence/scifact-$dtype-shortlist.json.gz" "$evidence/scifact-$dtype-resident.json.gz"
+done
+python3 -B scripts/check-mcp-results.py --compare-policies "$work/scidocs.zip" \
+  "$evidence"/scidocs-bf16-{auto,exhaustive}.json.gz
+```
+
+For an independent numerical check, use the Python 3.13 environment in
+the [encoder audit](../../cuda-audit.md#independent-encoder-reference).
+Use fresh replay reports from the local builds with their matching
+fixture manifests. The CUDA example exports query embeddings, all chunk
+scores, the shortlist and ownership. The checker decodes the actual
+packed index with NumPy and recomputes normalized F32 MaxSim in CPU
+PyTorch. It checks every score with a maximum absolute error of 0.0001,
+the GPU scores shared by the two policies and the ordered semantic
+results for **both** policies through MCP. It reports differences in
+the CPU first hit, top-ten membership and ordering. This isolates the
+scorer. Encoder fidelity is a separate test. Allow several GiB for CPU
+tensors and temporary output.
+
+```bash
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=1
+cargo build --release --locked --features cuda -p docbert-core --example mcp_scores
+scorer="${CARGO_TARGET_DIR:-target}/release/examples/mcp_scores"
+for dtype in bf16 f32; do
+  python -B scripts/check-mcp-scores.py "$scorer" "$work/scifact.zip" "$work/$dtype" \
+    "$work/scifact-$dtype-shortlist.json" "$work/scifact-$dtype-resident.json"
+done
+python -B scripts/check-mcp-scores.py "$scorer" "$work/scidocs.zip" "$work/large" \
+  "$work"/scidocs-bf16-{auto,exhaustive}.json
+```
+
+## Check fresh indexing
+
+Use `lmdb==3.0.0` in the same Python environment. Put the temporary
+directory on local NVMe. Use the same source directory throughout a
+comparison because the absolute path is recorded in the database.
+
+```bash
+mkdir "$work/sync"
+TMPDIR="$work/sync" python -B scripts/bench-sync.py "$mid" "$bin" "$snapshot" \
+  "$work/scifact.zip" "$work/bf16/scifact" --default-model --pairs 6
+```
+
+Each process adds the collection to an empty data directory before
+timing `docbert sync` through process exit. Afterward compare the
+serialized keys and values in every named LMDB database and all PLAID
+file bytes. Transaction IDs and page placement may differ. The harness
+also checks the prepared MCP index hash. It does not compare Tantivy
+segment file bytes. Fresh files here mean fresh database contents.
+The OS file cache was left in place.
