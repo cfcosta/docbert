@@ -108,6 +108,36 @@ is a pair in which B is faster. The CSV reports these fields on the B
 row only when every full result matched across both arms. The verifier
 rejects a ratio in a historical comparison.
 
+### Compare individual requests on the same index
+
+The `original-*` reports match both programs on the original BF16
+index. For each tool, pair the A and B warm durations at the same
+position in the sorted query list. Count strict wins. Each query
+contributes once per pair. Keep the two corpora separate.
+
+```bash
+python3 -B - "$evidence" <<'PY'
+import gzip, json, sys
+from pathlib import Path
+
+for corpus in ("scifact", "scidocs"):
+    paths = sorted(Path(sys.argv[1]).glob(f"{corpus}-bf16-original-*.json.gz"))
+    assert paths
+    for tool in ("semantic_search", "search"):
+        wins = total = 0
+        for path in paths:
+            with gzip.open(path) as f:
+                report = json.load(f)
+            assert report["modes"] == {"a": "original", "b": "shortlist"}
+            for pair in report["pairs"]:
+                a, b = (pair[k][tool]["elapsed_ns"] for k in "ab")
+                assert len(a) == report["responses"][tool]["queries"]
+                wins += sum(x > y for x, y in zip(a, b, strict=True))
+                total += len(a)
+        print(corpus, tool, wins, total)
+PY
+```
+
 ## Build and prepare
 
 Use [the recorded platform](builds.json) for a close comparison. Nix

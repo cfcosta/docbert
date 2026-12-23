@@ -166,6 +166,10 @@ the complete MCP request, including the encoder, PLAID, metadata,
 document reads and reply. Both builds used the shortlist. This
 comparison excludes the new exhaustive GPU cache.
 
+On SciFact the candidate was faster in [all 7,200 matched warm requests](benchmarks/release/README.md#compare-individual-requests-on-the-same-index).
+That covers 300 queries with each tool in 12 pairs across two sessions.
+It excludes the first request and the other warmups.
+
 ![SciFact speedups and warm p50 latency for identical responses in both sessions](benchmarks/release/matched.svg)
 
 **Repeat with load checks.** After observing substantial timing
