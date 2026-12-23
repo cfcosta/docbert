@@ -91,14 +91,15 @@ def cases(tokenizer, config):
 
 
 @torch.inference_mode()
-def generate(snapshot, out, dataset=None):
+def generate(snapshot, out, dataset=None, *, make_cases=cases):
+    """Reuse the same F32 oracle for custom text batches and the stock probes."""
     out.mkdir(parents=True, exist_ok=True)
     config = read(snapshot / "config_sentence_transformers.json")
     tokenizer = Tokenizer.from_file(str(snapshot / "tokenizer.json"))
     tokenizer.no_padding()
     tokenizer.no_truncation()
     if dataset is None:
-        batches = list(cases(tokenizer, config))
+        batches = list(make_cases(tokenizer, config))
         workload = None
     else:
         import scifact

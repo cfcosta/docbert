@@ -1021,6 +1021,27 @@ and against the eager encoder. Across 1,300 distinct judged inputs,
 3,065,216 components matched. This catches stale IDs, stale key counts
 and output buffers overwritten by the next replay.
 
+I also ran the [original F32 checkpoint](#independent-encoder-reference)
+on CPU one query at a time in sorted judgment order. The
+[query comparison](benchmarks/cuda/embedding/reference.py) checks each
+BF16 CUDA dump against the measured digest, then checks lengths, shape
+and normalization against the independently tokenized input. The
+[error distributions](benchmarks/cuda/embedding/checks/reference.json)
+use F64 for the comparison. Cosine distance is one minus token cosine.
+Smaller values indicate closer agreement.
+
+| Corpus  | Error                 | Observations |        p50 |        p99 |       p100 |
+| ------- | --------------------- | -----------: | ---------: | ---------: | ---------: |
+| SciFact | Absolute component    |      826,368 | 0.00038473 | 0.00209259 | 0.03272439 |
+| SciDocs | Absolute component    |    2,238,848 | 0.00040877 | 0.00183778 | 0.03066056 |
+| SciFact | Token cosine distance |        6,456 | 0.00002221 | 0.00015614 | 0.00971098 |
+| SciDocs | Token cosine distance |       17,491 | 0.00002478 | 0.00007443 | 0.00536475 |
+
+These errors apply equally to eager CUDA and replay. All 23,947 query
+tokens had cosine above 0.9902. This comparison covers queries only.
+The [full-corpus experiment](#full-corpus-test-on-scifact) includes
+documents and found three changed BF16 first hits relative to CPU F32.
+
 The tests change text at the same length, vary lengths up to truncation,
 use Unicode, issue requests from different threads and read retained
 outputs after dropping the model. They also force capture failure and
