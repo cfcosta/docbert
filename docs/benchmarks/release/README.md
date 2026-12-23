@@ -325,6 +325,38 @@ shortlist and each higher-budget result with the streamed exhaustive
 run. Check both `responses` objects for each tool. The digests and
 ranked IDs must agree, and only the higher budget should retain rows.
 
+### Replace a loaded index
+
+On Linux, close writers to the two BF16 fixtures from the
+[replay commands](#replay-through-stdio). The
+[replacement test](../../../scripts/check-mcp-reload.py) copies the
+fresh databases and Tantivy files to a temporary directory. The two
+PLAID files use the same chunk IDs and vector data. They differ in
+[how training resolved ties](../../cuda-audit.md#why-the-scifact-index-changed).
+Keep both source trees accessible.
+
+```bash
+python3 -B scripts/check-mcp-reload.py "$bin" "$snapshot" "$work/scifact.zip" \
+  "$work/bf16" "$work/old" > "$work/reload.json"
+diff -u <(jq -S 'del(.binary_sha256)' "$evidence/checks/reload.json") \
+        <(jq -S 'del(.binary_sha256)' "$work/reload.json")
+```
+
+The script first streams all chunks in a separate process for each
+file to establish two references. One new server then handles the
+fresh index, a replacement with the historical index and a second
+replacement with the fresh index. Replacements keep file length and
+modification time fixed and change the inode. Moving the index aside
+must cause both tools to return the missing-index error. Restoring that
+same inode must give all the fresh responses again. The script checks
+the full result of each request, all 2,400 resident dispatches and
+exactly four cache preparations. It reports no timings.
+
+As a negative control, I made the first live replacement publish
+the fresh bytes a second time while keeping the historical reference.
+The check failed on semantic query 1. The [CPU tests](../../../scripts/test_bench_mcp.py)
+also simulate a score-only error and a stale hit after removal.
+
 ## Check the rankings and the stored scores
 
 Recall@10 averages the fraction of each query's positive judgments in

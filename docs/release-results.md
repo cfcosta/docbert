@@ -365,6 +365,21 @@ semantic and hybrid responses. The two lower budgets each used
 700 MiB at both sampling points. The 397 MiB run used 1,052 MiB
 at both points.
 
+### Cache correctness during replacement
+
+In a [live index replacement test](benchmarks/release/README.md#replace-a-loaded-index)
+one server handled both BF16 SciFact indexes. Both files were
+29,481,468 bytes and I fixed their modification times to match.
+With exhaustive scoring the complete semantic responses differed on
+300 queries and hybrid responses on 55. The ordered top tens differed
+on 17 and 19 queries, respectively. Scores alone can reveal stale data.
+
+All [2,400 successful responses](benchmarks/release/checks/reload.json)
+matched their streamed references across two replacements, removal
+and restoration. Both tools returned the expected error while the
+index was missing. This test covers Linux file replacement between
+queries. The [other databases commit separately](storage.md#plaid-index-and-cuda-cache).
+
 ## Fresh indexing
 
 On the same SciFact files, [six paired fresh syncs](benchmarks/release/checks/sync.json)
