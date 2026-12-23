@@ -1,0 +1,65 @@
+{
+  "start": "fd262fc43ead61aa69f6be2ddea4040bcedf029b",
+  "host": {
+    "system": "Linux 6.18.67 x86_64",
+    "cpu": "AMD Ryzen 9 7950X3D",
+    "physical_cores": 16,
+    "logical_cores": 32,
+    "gpu": "NVIDIA GeForce RTX 3080 Ti",
+    "compute_capability": "8.6",
+    "driver": "595.45.04",
+    "gpu_memory_mib": 12288,
+    "power_limit_watts": 350,
+    "storage": "GIGABYTE AG4731TB NVMe"
+  },
+  "build": {
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "1.100.0 (3acc79c0c 2026-11-05)",
+    "nvcc": "13.2.86",
+    "gcc": "15.3.0",
+    "cublas": "13.4.3.11",
+    "cublas_lt_version": 130403,
+    "candle": "0.11.1",
+    "cudarc": "0.19.10",
+    "compute_cap": "80",
+    "max_jobs": 2,
+    "cores": 4,
+    "cargo_lock_sha256": "c0356813760860a8e879fe4bae8c9c4e5ff2555242049bfde42553eec520052d",
+    "flake_lock_sha256": "cb6f868be8c405d0943355449c744a3080b9d8e3c01189048af74db7f13ecd62",
+    "flake_nix_sha256": "205ce3165a6bf4289ba6ce30db0e97ccd3636c5e7b8d7af856c2cfc5fc6e5ae3"
+  },
+  "packages": {
+    "history": {
+      "revision": "13d1a8e144daca741c1bc45eee9f3efd3c140978",
+      "features": ["cuda"],
+      "binary_sha256": "4a90ec57adf154b30aad49c80bbcb931bdab2537b9e70a3f8bab1d625091c041"
+    },
+    "same_index": {
+      "revision": "a3f200d96f72232242d8f1833aecf069fe1ee525",
+      "features": ["cuda"],
+      "binary_sha256": "4ed8aaac50bd7912bf7c02517199ec526b31fa7dcfd726f078df94e2a05c9e2c"
+    },
+    "candidate": {
+      "revision": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
+      "features": ["cuda"],
+      "binary_sha256": "8a2dff7a11e2747602f52992dd5d4f21c03c6a698c7679c57e8006ea861c5010"
+    },
+    "cpu": {
+      "revision": "b4d6c3e84a72fbbc53162e33749c4ecd3bbeb321",
+      "features": [],
+      "binary_sha256": "72de40bfa24d92d429ed418ba52e90809df03cd41e0ad10bef755284c51813e2"
+    }
+  },
+  "replay": {
+    "python": "3.14.10",
+    "RAYON_NUM_THREADS": 6,
+    "HF_HUB_OFFLINE": "1",
+    "cache_mib": 512,
+    "tools": ["semantic_search", "search"],
+    "limit": 10,
+    "warmups_per_tool": 5,
+    "concurrent_clients": 1,
+    "batch_size": 64,
+    "document_length": 300
+  }
+}
