@@ -167,6 +167,35 @@ Three differences affect which reference to use.
   widths 96 and 130. At width 96 two of five winners changed. Keep the
   [checkpoint mask semantics](#what-went-wrong) for this case.
 
+### Direct encoder comparison
+
+The adapter and DocBERT each exported document lengths and embeddings.
+The independent tokenizer supplied query lengths. Comparing the Rust
+outputs directly at F32 preserved all twenty winners
+on each backend. The minimum valid-row cosine was above 0.9999999998.
+These are maximum absolute score differences between the two Rust
+implementations, with prompts aligned for ColBERT-Zero.
+
+| Checkpoint                | [CPU](benchmarks/cuda/direct-cpu.jsonl) | [CUDA](benchmarks/cuda/direct-cuda-f32.jsonl) |
+| ------------------------- | --------------------------------------: | --------------------------------------------: |
+| GTE-ModernColBERT-v1      |                                 3.81e-6 |                                       1.43e-6 |
+| ColBERT-Zero              |                                 2.86e-6 |                                       1.91e-6 |
+| colbertv2.0               |                                 4.77e-6 |                                       2.38e-6 |
+| answerai-colbert-small-v1 |                                 7.63e-6 |                                       5.72e-6 |
+
+Run the adapter with its own CUDA 12.9 libraries and DocBERT with CUDA
+13.2. If both toolkits are on one machine, set `original` to a wrapper
+that sets its library path and forwards all arguments to the adapter.
+Use the respective model's oracle, or the full SciFact directory below.
+
+```bash
+for mode in cpu cuda-f32; do
+  UPSTREAM_WITH_PROMPTS=1 python scripts/check-encoder-reference.py "$snapshot" "$oracle" \
+    check "$bin/encoder_reference" "$mode" --min-cos .9999 --max-score-delta .0001 \
+    --reference-binary "$original"
+done
+```
+
 ### Full-corpus test on SciFact
 
 Use [BEIR SciFact](https://huggingface.co/datasets/BeIR/scifact) with
@@ -200,9 +229,17 @@ The [original pylate-rs CUDA F32](benchmarks/cuda/scifact-upstream-f32.json)
 passed the same test with a minimum cosine of 0.999999977, maximum score
 error of 1.72e-5, zero top-1 changes and 100% top-ten set overlap.
 
+The [direct CUDA F32 comparison](benchmarks/cuda/scifact-direct-f32.json)
+between pylate-rs and DocBERT reproduced the respective embedding hashes
+from the separate PyTorch checks. Across 1,554,900 query-document scores
+the mean absolute difference was 1.18e-6, p99 was 5.72e-6 and the maximum
+was 1.91e-5. All 300 first hits and top-ten sets agreed. Scores differ
+at the bit level. The stricter exact-output requirement below applies to
+an optimization of the same implementation.
+
 The previous encoder uses `93ebc3ac47b1`. The corrected encoder includes
-`705199b60fd8`. All runs had Recall@10 of 0.881222. Only corrected F32
-passed the reference gate. The three changed BF16 queries (275, 587, 775)
+`705199b60fd8`. All runs had Recall@10 of 0.881222. Among DocBERT runs,
+only corrected F32 passed the reference gate. The three changed BF16 queries (275, 587, 775)
 each had a reference margin under 0.001 between the two winners. The same
 holds for both F16 changes (324, 775). Similar relevance metrics can hide
 substantial individual errors. This single corpus does not establish a
@@ -223,6 +260,7 @@ curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scif
 ref=(python scripts/check-encoder-reference.py "$snapshot" "$work/scifact")
 "${ref[@]}" generate --scifact "$work/scifact.zip"
 "${ref[@]}" check "$bin/encoder_reference" cuda-f32 --min-cos .9999 --max-score-delta .0001
+"${ref[@]}" check "$bin/encoder_reference" cuda-f32 --min-cos .9999 --reference-binary "$original"
 # Both of these are diagnostic failures against eager F32 on this corpus.
 "${ref[@]}" check "$bin/encoder_reference" cuda-bf16 --min-cos .99 --max-score-delta .025
 "${ref[@]}" check "$bin/encoder_reference" cuda-f16 --min-cos .99 --max-score-delta .025
