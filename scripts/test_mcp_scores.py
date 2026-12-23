@@ -1,5 +1,6 @@
 """Run with the CPU PyTorch environment used by the model audit."""
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -50,6 +51,19 @@ class Scores(unittest.TestCase):
             self.assertEqual(a.tolist(), [-2, -1])
             self.assertAlmostEqual(b[1], 1 + 0.5**0.5, places=6)
 
+    def test_exports_compare_every_byte_including_the_final_block(self):
+        first = bytes(1024 * 1024)
+        data = first + b"\x00"
+        self.assertEqual(
+            audit.compare_exports(io.BytesIO(data), io.BytesIO(data)),
+            {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+        )
+        for modified in (first, data + b"\x00", first + b"\x01"):
+            with self.assertRaisesRegex(ValueError, "different CUDA exports"):
+                audit.compare_exports(io.BytesIO(data), io.BytesIO(modified))
+        with self.assertRaisesRegex(ValueError, "empty CUDA export"):
+            audit.compare_exports(io.BytesIO(), io.BytesIO())
+
     def test_error_percentiles_weight_every_chunk_including_zeroes(self):
         counts = Counter()
         for values in ([0.0] * 50, [2.0**-20] * 49 + [2.0**-15]):
@@ -94,6 +108,10 @@ class Scores(unittest.TestCase):
             )
 
         result = verify(row)
+        self.assertEqual(
+            result["query_sha256"],
+            hashlib.sha256(struct.pack("<I3f", 1, 1, 0, 0)).hexdigest(),
+        )
         self.assertEqual(result["max_abs_cpu_cuda"], 0)
         errors = result["absolute_errors"]
         self.assertEqual(errors["cpu_cuda"]["frequencies"], [[0.0, 2]])

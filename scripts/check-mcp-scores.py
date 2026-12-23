@@ -4,9 +4,12 @@ Pass mcp_scores, the BEIR ZIP, a --default-model fixture and two
 --samples reports in shortlist, exhaustive order. The CUDA example
 supplies the query vectors, chunk owners and scores. NumPy and CPU
 PyTorch decode the stored bytes and recompute every chunk score.
+Use --compare-eager with a baseline executable to require identical
+BF16 exports when requesting CUDA query replay on the candidate.
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -97,6 +100,25 @@ def error_summary(histogram):
     }
 
 
+def compare_exports(eager, candidate):
+    """Compare the complete export, including metadata and nonwinning scores."""
+    signature = hashlib.sha256()
+    size = 0
+    eager.seek(0)
+    candidate.seek(0)
+    while True:
+        chunk = eager.read(1024 * 1024)
+        if candidate.read(1024 * 1024) != chunk:
+            raise ValueError(f"different CUDA exports in block starting at {size}")
+        if not chunk:
+            break
+        size += len(chunk)
+        signature.update(chunk)
+    if not size:
+        raise ValueError("empty CUDA export")
+    return {"bytes": size, "sha256": signature.hexdigest()}
+
+
 def verify(stream, directory, manifest, corpus, judgments, reports):
     info = json.loads(stream.readline())
     ids, lengths, rows = decode(directory / "data/plaid.idx")
@@ -135,12 +157,17 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
     errors, shared_errors = Counter(), Counter()
     first, different_order, different_set, losses = [], [], [], {}
     keys = sorted(judgments)
+    queries = hashlib.sha256()
     for group in itertools.batched(keys, 8):
         batch = [json.loads(stream.readline()) for _ in group]
         vectors = [
             torch.tensor(r["query"], dtype=torch.float32).reshape(-1, rows.shape[1])
             for r in batch
         ]
+        # Same length-prefixed format as the public query_replay encoder.
+        for vector in vectors:
+            queries.update(struct.pack("<I", len(vector)))
+            queries.update(vector.numpy().astype("<f4", copy=False).tobytes())
         for key, record, cpu in zip(
             group, batch, maxsim(rows, lengths, vectors), strict=True
         ):
@@ -180,6 +207,7 @@ def verify(stream, directory, manifest, corpus, judgments, reports):
         "index": manifest["index"],
         "dtype": info["dtype"],
         "queries": len(keys),
+        "query_sha256": queries.hexdigest(),
         "scores": len(keys) * len(ids),
         "max_abs_cpu_cuda": max(errors),
         "max_abs_shortlist_full_cuda": max(shared_errors),
@@ -198,6 +226,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("exe", "archive", "directory", "shortlist", "exhaustive"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--compare-eager", type=Path, metavar="BASELINE_EXE")
     args = parser.parse_args()
     fixture = json.loads((args.directory / "fixture.json").read_text())
     dataset = fixture["collection"]
@@ -212,17 +241,38 @@ def main():
         raise ValueError("fixture mismatch")
     env = dict(os.environ, HF_HUB_OFFLINE="1", DOCBERT_EMBEDDING_DTYPE=fixture["dtype"])
     env.pop("DOCBERT_MODEL", None)
-    with tempfile.TemporaryFile() as stream:
+    payload = json.dumps({k: queries[k] for k in judgments}).encode()
+
+    def export(executable, stream):
         subprocess.run(
-            [args.exe.resolve()],
+            [executable.resolve()],
             cwd=args.directory,
             check=True,
             env=env,
             stdout=stream,
-            input=json.dumps({k: queries[k] for k in judgments}).encode(),
+            input=payload,
         )
+
+    with tempfile.TemporaryFile() as stream:
+        if args.compare_eager:
+            if fixture["dtype"] != "bf16":
+                parser.error("--compare-eager requires a BF16 fixture")
+            with tempfile.TemporaryFile() as eager:
+                env["DOCBERT_CUDA_QUERY_GRAPH"] = "0"
+                export(args.compare_eager, eager)
+                env["DOCBERT_CUDA_QUERY_GRAPH"] = "1"
+                export(args.exe, stream)
+                comparison = compare_exports(eager, stream)
+        else:
+            export(args.exe, stream)
         stream.seek(0)
         result = verify(stream, args.directory, fixture, corpus, judgments, reports)
+        if args.compare_eager:
+            result["matching_exports"] = {
+                **comparison,
+                "eager": digest(args.compare_eager),
+                "graph_requested": digest(args.exe),
+            }
     print(json.dumps(result, indent=2, allow_nan=False))
 
 
