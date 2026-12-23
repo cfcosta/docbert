@@ -3,8 +3,8 @@
 //! When a document is longer than the configured chunk size, docbert breaks it
 //! into windows that can be embedded one at a time.
 //!
-//! By default, the chunk size matches docbert's standard ColBERT document
-//! length: 519 tokens, or about 2K characters.
+//! The default budget is four characters per token of the fallback
+//! document length (300 tokens, about 1,200 characters).
 
 use std::path::Path;
 
@@ -82,7 +82,8 @@ fn load_document_length(model_dir: &Path) -> Option<usize> {
 /// it into a rough character budget with `document_length * 4`.
 ///
 /// If `model_id` is a remote model name such as `"lightonai/ColBERT-Zero"`,
-/// docbert falls back to its built-in 519-token default.
+/// docbert uses [`DEFAULT_CHUNK_SIZE`] even if the remote checkpoint
+/// declares a different token limit.
 ///
 /// # Examples
 ///
