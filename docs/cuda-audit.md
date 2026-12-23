@@ -562,10 +562,18 @@ cargo build --locked --release -p docbert-plaid --features cuda --example plaid_
 The first CUDA 13.2 run passed 123 PLAID library tests, including
 assignment, tie and scalar pipeline cases under memcheck. The new
 packing, decoding and MaxSim tests also passed memcheck, racecheck,
-initcheck and synccheck. Use filters `codec::cuda::`, `search::cuda::`
-and `search::maxsim::` on the PLAID test executable. Check that each
+initcheck and synccheck. Use filters `codec::cuda::`, `search::cuda::`,
+`search::maxsim::` and `search::centroid::` on the PLAID test executable. Check that each
 filter selected tests. See [measured changes](strata.md#carry-the-packed-representation-through-scoring)
 for paired results and what the tests protect.
+
+At `3f952b036e76` the library passed 141 CUDA tests and 127 CPU tests.
+The eight decoder, MaxSim and centroid tests passed all four sanitizer
+tools, with zero errors or hazards. The [indirect MaxSim path](strata.md#score-large-shortlists-by-centroid-id-on-cuda)
+uses the host F32 dots. Tests compare the exact output bits for negative
+scores, subnormals, cancellation, duplicate and nonconsecutive IDs,
+pruned rows, uneven segments and 1 to 257 query tokens. Negative controls
+include invalid offsets and IDs, masked nonfinite input and sum overflow.
 
 ### Failure handling at the index boundary
 

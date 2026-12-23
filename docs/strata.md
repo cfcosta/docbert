@@ -366,7 +366,8 @@ reuses the same bank across many queries. In PLAID a document's token
 selects one center, shared across every query token. Store center-major
 scores, test the mask once and update all query maxima from a contiguous
 row. The F32 dots, document order within each maximum and final query
-sum are unchanged. This stage runs on the **host** even in a CUDA build.
+sum are unchanged. At this point the stage ran on the host even in a
+CUDA build.
 
 Both trials use `5a7e16aa4a8f` as A. The first, rejected trial used
 `if score > *max { *max = score }`. Inspecting the release executable
@@ -392,6 +393,42 @@ Neither exhaustive synthetic workload runs this stage. The two 80-hit
 versions changed p95 from 13.27 to 13.09 ms and 13.07 to 5.33 ms
 respectively. The median regression in **all** pairs rejected the first
 version. Checking p95 alone would have missed it.
+
+### Score large shortlists by centroid ID on CUDA
+
+At `3f952b036e76` the table is small enough to send once per pass. A
+warp reads consecutive query scores from each selected row, using a
+checked centroid ID. The selector still computes exactly the same dots,
+prunes at the same threshold, sums in query order and breaks ties on the
+host. This applies Strata's indexed access pattern without changing the
+candidate set. Transfer only IDs and segment offsets. A pruned center
+maps to a row of negative infinities **after** checking the unmasked
+table for nonfinite values. An invalid ID fails the entire search even
+when another token already won.
+
+The host handles fewer than eight query tokens, fewer than 256 candidates,
+fewer than 65,536 candidate token rows or a score table above 16 MiB.
+Group up to 4,194,304 IDs per pass, keeping an oversized document intact.
+The following measurements use the one-chunk-per-document replay. A
+uses the host loop in `024999c0af18`, B uses the GPU dispatcher. The
+GEMM dispatch experiment was present on both sides and plays no role
+in replay of precomputed embeddings.
+
+| Workload                                                            | A p50 (ms) | B p50 (ms) | Paired A/B |  Wins |
+| ------------------------------------------------------------------- | ---------: | ---------: | ---------: | ----: |
+| [SciFact 10](benchmarks/cuda/centroidgpu-10.json)                   |      3.027 |      1.526 |     2.128× | 12/12 |
+| [SciFact 80](benchmarks/cuda/centroidgpu-80.json)                   |      4.268 |      2.620 |     1.632× | 12/12 |
+| [SciFact 800](benchmarks/cuda/centroidgpu-800.json)                 |      6.254 |      4.555 |     1.374× | 12/12 |
+| [Unchanged 80](benchmarks/cuda/centroidctl-80.json)                 |      2.694 |      2.652 |     1.011× |  8/12 |
+| [Every document, streamed](benchmarks/cuda/centroidgpu-all.json)    |     12.229 |     12.050 |     1.017× |   6/6 |
+| [Every document, cached](benchmarks/cuda/centroidgpu-resident.json) |      1.438 |      1.437 |     1.001× |   5/8 |
+
+The last two cases bypass centroid interaction, as do the synthetic
+[65,536-row](benchmarks/cuda/centroidgpu.json) and
+[1,024-row](benchmarks/cuda/centroidgpu-small.json) controls (1.000×
+and 0.991×). There is no evidence of a meaningful exhaustive speedup.
+Both the BF16-derived and F32-derived fixtures preserved every ordered
+ID and score bit for all 300 queries at 10, 80 and 800 requested hits.
 
 ## Keep a bounded decoded index on CUDA
 
@@ -455,7 +492,9 @@ GTE snapshot so the chunker reads the 300-token document limit. Run
 is 29,481,468 bytes. Its normalized CUDA copy and 32 batches of offsets
 use 415,927,072 bytes (396.66 MiB) plus allocator overhead.
 
-Run [bench-mcp.py](../scripts/bench-mcp.py) from `33876bc801e1` or later.
+Run the current [bench-mcp.py](../scripts/bench-mcp.py) for preparation
+and replay. Earlier fixtures lacked the input and binary manifest. Use
+a fresh directory when upgrading the harness.
 Use `51a6e3bed841` for `old` and `a3f200d96f72` for `bin` in the display ID
 test. Reuse `bin` for both sides of the cache comparison and control.
 Set the same six Rayon threads, offline model path and CUDA environment
@@ -537,3 +576,44 @@ model and index. In the cache trial this took 860.75 ms streamed and
 and index. The ratios above apply only to repeated requests in a live
 process. The unchanged hybrid result also shows why a small effect can
 look consistent on a shared machine.
+
+### Shortlist performance through MCP
+
+The [SciDocs archive](https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scidocs.zip)
+from [BEIR](https://github.com/beir-cellar/beir/wiki/Datasets-available)
+has 25,657 documents and 4,928 positive judgments for 1,000 test queries.
+Only positive labels count. The harness verifies the SHA-256 of the ZIP
+and checks the input files against the archive on every run. The BF16
+index contains 37,567 chunks and 3,026,227 pooled rows. Its cache bound
+of 1,549,728,760 bytes exceeds 512 MiB, so automatic scoring uses the
+shortlist. On SciFact explicitly select the shortlist on both sides.
+Use the same two builds as in the centroid experiment above.
+
+```bash
+docs="$work/scidocs.zip"
+curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scidocs.zip -o "$docs"
+python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist --baseline "$old" --pairs 6
+large=("$bin" "$snapshot" "$docs" "$work/stdio-scidocs" --dataset scidocs)
+python scripts/bench-mcp.py prepare "${large[@]}"
+python scripts/bench-mcp.py replay "${large[@]}" --baseline "$old" --pairs 4
+python scripts/bench-mcp.py replay "${large[@]}" --baseline-mode shortlist --pairs 2
+```
+
+Median process statistics in ms, with the complete JSON response
+identical in every pair. Each SciDocs process delivered 10,000 hits per
+tool across the judged queries. The control compares forced shortlist with automatic
+selection on the same executable.
+
+| Dataset                                                 | Tool     | A p50 | B p50 | A p95 | B p95 | Paired p50 A/B | Wins |
+| ------------------------------------------------------- | -------- | ----: | ----: | ----: | ----: | -------------: | ---: |
+| [SciFact](benchmarks/cuda/mcp-center-shortlist.json)    | semantic |  7.01 |  4.74 |  9.11 |  5.88 |         1.467× |  6/6 |
+| SciFact                                                 | hybrid   | 13.43 | 10.77 | 18.30 | 14.69 |         1.248× |  6/6 |
+| [SciDocs](benchmarks/cuda/mcp-scidocs-center.json)      | semantic | 14.40 |  6.97 | 18.61 |  8.82 |         2.087× |  4/4 |
+| SciDocs                                                 | hybrid   | 22.62 | 14.58 | 29.37 | 18.22 |         1.551× |  4/4 |
+| [SciDocs control](benchmarks/cuda/mcp-scidocs-ctl.json) | semantic |  6.66 |  6.58 |  8.58 |  8.12 |         1.012× |  1/2 |
+| SciDocs control                                         | hybrid   | 14.64 | 14.01 | 18.66 | 17.63 |         1.045× |  2/2 |
+
+On SciDocs the semantic shortlist obtained Recall@10 of 0.065083 and
+nDCG@10 of 0.071273. Hybrid obtained 0.108967 and 0.105494 respectively.
+The speedup preserved these rankings. Corpus choice and the retrieval
+policy matter when interpreting the much higher SciFact values.

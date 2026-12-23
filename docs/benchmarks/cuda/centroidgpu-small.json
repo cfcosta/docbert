@@ -1,0 +1,181 @@
+{
+  "mode": "plaid",
+  "args": ["1024", "32", "2"],
+  "binaries": {
+    "a": "4fbe072bce01cde709ea96422b32c0d70cfe94895f5b9311a6aca2c63d6d5cdb",
+    "b": "77148038774c271f2ba45da7536bd43f9f4d8f7d0e3549fc3e53f851a74dbc8e"
+  },
+  "pairs": [
+    {
+      "a": {
+        "assignment_ms": 0.024326,
+        "encoding_ms": 0.066164,
+        "search_ms": 0.082705
+      },
+      "b": {
+        "assignment_ms": 0.023534,
+        "encoding_ms": 0.065362,
+        "search_ms": 0.082745
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.023885,
+        "encoding_ms": 0.066084,
+        "search_ms": 0.08243400000000001
+      },
+      "a": {
+        "assignment_ms": 0.025778,
+        "encoding_ms": 0.064641,
+        "search_ms": 0.08066100000000001
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 0.023764,
+        "encoding_ms": 0.06550199999999999,
+        "search_ms": 0.082634
+      },
+      "b": {
+        "assignment_ms": 0.025157,
+        "encoding_ms": 0.06550199999999999,
+        "search_ms": 0.083576
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.030796999999999998,
+        "encoding_ms": 0.064802,
+        "search_ms": 0.087093
+      },
+      "a": {
+        "assignment_ms": 0.024626000000000002,
+        "encoding_ms": 0.069219,
+        "search_ms": 0.08060099999999999
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 0.024936,
+        "encoding_ms": 0.065753,
+        "search_ms": 0.08385699999999999
+      },
+      "b": {
+        "assignment_ms": 0.025117,
+        "encoding_ms": 0.088546,
+        "search_ms": 0.084407
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.024846,
+        "encoding_ms": 0.066234,
+        "search_ms": 0.086922
+      },
+      "a": {
+        "assignment_ms": 0.025027,
+        "encoding_ms": 0.065373,
+        "search_ms": 0.081552
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 0.025238,
+        "encoding_ms": 0.06809699999999999,
+        "search_ms": 0.083446
+      },
+      "b": {
+        "assignment_ms": 0.025187,
+        "encoding_ms": 0.07574199999999999,
+        "search_ms": 0.083245
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.025618000000000002,
+        "encoding_ms": 0.070151,
+        "search_ms": 0.084368
+      },
+      "a": {
+        "assignment_ms": 0.024987,
+        "encoding_ms": 0.087954,
+        "search_ms": 0.08305499999999999
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 0.024927,
+        "encoding_ms": 0.06373899999999999,
+        "search_ms": 0.083296
+      },
+      "b": {
+        "assignment_ms": 0.026098999999999997,
+        "encoding_ms": 0.06639400000000001,
+        "search_ms": 0.085259
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.024545,
+        "encoding_ms": 0.066945,
+        "search_ms": 0.082153
+      },
+      "a": {
+        "assignment_ms": 0.025006,
+        "encoding_ms": 0.064681,
+        "search_ms": 0.084378
+      }
+    },
+    {
+      "a": {
+        "assignment_ms": 0.024975999999999998,
+        "encoding_ms": 0.06828799999999999,
+        "search_ms": 0.081502
+      },
+      "b": {
+        "assignment_ms": 0.025157,
+        "encoding_ms": 0.068929,
+        "search_ms": 0.082073
+      }
+    },
+    {
+      "b": {
+        "assignment_ms": 0.025127,
+        "encoding_ms": 0.06492099999999999,
+        "search_ms": 0.082043
+      },
+      "a": {
+        "assignment_ms": 0.026529,
+        "encoding_ms": 0.06607400000000001,
+        "search_ms": 0.12343
+      }
+    }
+  ],
+  "runtime": {
+    "checked_samples": 21,
+    "rows": 1024,
+    "centroids": 32,
+    "bits": 2
+  },
+  "dump_sha256": "8a5511f83e6f0d7d4a9628fcd95e160c3cc6004be45c5b4b75d52dc5f3f0c2fc",
+  "summary": {
+    "assignment_ms": {
+      "a": 0.024981499999999997,
+      "b": 0.025141999999999998,
+      "median_speedup": 0.9974150187696715,
+      "wins": 6
+    },
+    "encoding_ms": {
+      "a": 0.06591350000000001,
+      "b": 0.06631400000000001,
+      "median_speedup": 0.9888506050351884,
+      "wins": 4
+    },
+    "search_ms": {
+      "a": 0.08288,
+      "b": 0.0834105,
+      "median_speedup": 0.9908858003303648,
+      "wins": 3
+    }
+  }
+}
