@@ -479,6 +479,37 @@ and a budget one byte too small. A separate four-thread test verifies
 sharing and eviction when a file changes. The published file and a live
 GPU snapshot can safely have different lifetimes.
 
+### Select a prefix after scoring every chunk
+
+The 80 and 800 chunk limits matter even when the full index fits.
+At `8b211998c25d`, select the prefix under the same score and numeric
+chunk ID ordering, then sort just those winners. This saves a host
+sort. It never skips a MaxSim score. Retain the stable full sort when
+all hits are requested or a negative zero could make ties on repeated
+IDs distinguishable. A test compares the returned bits against a full
+stable sort in both input orders.
+
+Use the parent revision as A and the same build with prefix selection
+as B. Run the [one-chunk fixture](cuda-audit.md#where-the-shortlist-loses-relevant-documents)
+with `resident-80` or `resident-800` in place of `resident`. Each process
+scores 5,183 documents per query. For the MCP comparison use the
+9,000-chunk default-name BF16 fixture and `--default-model --pairs 8
+--baseline "$old"` on replay. These runs include both the same
+GeGLU guard and the same encoder code on each side. The F32 softmax
+experiment has no effect on BF16. All results matched.
+
+| Trial                                         | A p50 ms | B p50 ms | A p95 ms | B p95 ms | Paired p50 A/B |  Wins |
+| --------------------------------------------- | -------: | -------: | -------: | -------: | -------------: | ----: |
+| [Resident 80](benchmarks/cuda/rank-80.json)   |    1.406 |    1.186 |    1.857 |    1.723 |         1.189× | 12/12 |
+| [Resident 800](benchmarks/cuda/rank-800.json) |    1.406 |    1.236 |    1.829 |    1.794 |         1.139× | 12/12 |
+| [Unchanged 80](benchmarks/cuda/rankctl.json)  |    1.223 |    1.228 |    1.829 |    1.789 |         0.993× |  5/12 |
+| [MCP semantic](benchmarks/cuda/mcp-rank.json) |     4.73 |     4.21 |     5.42 |     4.96 |         1.109× |   8/8 |
+| MCP hybrid                                    |     4.98 |     4.67 |     7.35 |     7.44 |         1.056× |   8/8 |
+
+Hybrid p95 improved in only 3/8 pairs. The lower median applies to
+typical warm requests. The isolated replay excludes encoding and file
+reads, so use the MCP rows for application latency.
+
 ## Measure the stdio server
 
 The [one-chunk experiment](cuda-audit.md#where-the-shortlist-loses-relevant-documents)
