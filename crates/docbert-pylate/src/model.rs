@@ -298,12 +298,31 @@ pub(crate) fn build_dense_layers(
 /// branches are bias-free in every model we ship, and the activation in the
 /// model's `config.json` is always `torch.nn.modules.linear.Identity`, so
 /// this struct doesn't carry an activation.
+#[derive(Clone)]
 pub(crate) struct DenseLayer {
     pub(crate) linear: Linear,
     pub(crate) residual: Option<Linear>,
 }
 
 impl DenseLayer {
+    pub(crate) fn project_all(
+        layers: &[Self],
+        token_embeddings: &Tensor,
+    ) -> candle_core::Result<Tensor> {
+        let mut iter = layers.iter();
+        let first = iter
+            .next()
+            .expect("ColBERT::new guarantees at least one Dense layer");
+        let mut out = first.forward(token_embeddings)?;
+        for layer in iter {
+            out = layer.forward(&out)?;
+        }
+        // Everything downstream (normalization, MaxSim, storage) contracts
+        // on F32 embeddings; a half-precision trunk ends here. No-op clone
+        // when the trunk already runs in F32.
+        out.to_dtype(DType::F32)
+    }
+
     /// Applies the dense layer: `linear(x) + residual(x)` when residual is
     /// present, else just `linear(x)`.
     pub(crate) fn forward(
@@ -325,6 +344,8 @@ impl DenseLayer {
 /// necessary configuration for performing encoding and similarity
 /// calculations based on the ColBERT architecture.
 pub struct ColBERT {
+    #[cfg(feature = "cuda")]
+    pub(crate) query_graph: Option<crate::query_graph::Worker>,
     pub(crate) model: BaseModel,
     pub(crate) dense_layers: Vec<DenseLayer>,
     pub(crate) tokenizer: Tokenizer,
@@ -522,6 +543,8 @@ impl ColBERT {
             let dense_layers =
                 build_dense_layers(&dense_modules, dtype, device)?;
             Ok(Self {
+                #[cfg(feature = "cuda")]
+                query_graph: None,
                 model,
                 dense_layers,
                 tokenizer: tokenizer.clone(),
@@ -606,18 +629,7 @@ impl ColBERT {
         &self,
         token_embeddings: &Tensor,
     ) -> Result<Tensor, candle_core::Error> {
-        let mut iter = self.dense_layers.iter();
-        let first = iter
-            .next()
-            .expect("ColBERT::new guarantees at least one Dense layer");
-        let mut out = first.forward(token_embeddings)?;
-        for layer in iter {
-            out = layer.forward(&out)?;
-        }
-        // Everything downstream (normalization, MaxSim, storage) contracts
-        // on F32 embeddings; a half-precision trunk ends here. No-op clone
-        // when the trunk already runs in F32.
-        out.to_dtype(DType::F32)
+        DenseLayer::project_all(&self.dense_layers, token_embeddings)
     }
 
     /// Compute the post-truncation token count for each document sentence.
@@ -888,7 +900,17 @@ impl ColBERT {
             Vec::with_capacity(sentences.len().div_ceil(self.batch_size));
         let mut lengths: Vec<u32> = Vec::with_capacity(sentences.len());
         for batch_sentences in sentences.chunks(self.batch_size) {
-            let batch = self.tokenize(batch_sentences, is_query)?;
+            let encodings = self.tokenize_inputs(batch_sentences, is_query)?;
+            #[cfg(feature = "cuda")]
+            if is_query && sentences.len() == 1 && self.query_graph.is_some() {
+                if let Some((embedding, len)) =
+                    encodings.first().and_then(|e| self.replay_query(e))
+                {
+                    return Ok((embedding, vec![len]));
+                }
+            }
+            let batch = self.tensorize_encodings(&encodings, is_query)?;
+            drop(encodings);
             lengths.extend(batch.valid_lens.iter().map(|&len| len as u32));
 
             // ModernBERT queries on CUDA skip the eager masked forward:
@@ -1117,6 +1139,15 @@ impl ColBERT {
         texts: &[String],
         is_query: bool,
     ) -> Result<TokenizedBatch, ColbertError> {
+        let encodings = self.tokenize_inputs(texts, is_query)?;
+        self.tensorize_encodings(&encodings, is_query)
+    }
+
+    fn tokenize_inputs(
+        &mut self,
+        texts: &[String],
+        is_query: bool,
+    ) -> Result<Vec<Encoding>, ColbertError> {
         let (prefix, max_length) = if is_query {
             (self.query_prefix.as_str(), self.query_length)
         } else {
@@ -1150,9 +1181,7 @@ impl ColBERT {
         };
         self.tokenizer.with_padding(Some(padding_params));
 
-        let encodings =
-            self.tokenizer.encode_batch_fast(texts_with_prefix, true)?;
-        self.tensorize_encodings(&encodings, is_query)
+        Ok(self.tokenizer.encode_batch_fast(texts_with_prefix, true)?)
     }
 }
 

@@ -47,6 +47,9 @@ pub const DEFAULT_ACCELERATED_EMBEDDING_BATCH_SIZE: usize = 64;
 /// `f16` can overflow ModernBERT activations and is experimental.
 pub const EMBEDDING_DTYPE_ENV_VAR: &str = "DOCBERT_EMBEDDING_DTYPE";
 
+/// Set to `1` to try CUDA graph replay for compatible BF16 singleton queries.
+pub const CUDA_QUERY_GRAPH_ENV_VAR: &str = "DOCBERT_CUDA_QUERY_GRAPH";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ComputeDeviceKind {
     Cpu,
@@ -342,6 +345,8 @@ fn resolve_embedding_dtype(env_dtype: Option<&str>) -> Result<Option<DType>> {
 /// ```
 pub struct ModelManager {
     model: Option<ColBERT>,
+    #[cfg(feature = "cuda")]
+    try_query_graph: bool,
     model_id: String,
     document_length: Option<usize>,
     embedding_batch_size: Option<usize>,
@@ -358,6 +363,9 @@ impl ModelManager {
     fn unloaded(model_id: String) -> Self {
         Self {
             model: None,
+            #[cfg(feature = "cuda")]
+            try_query_graph: std::env::var(CUDA_QUERY_GRAPH_ENV_VAR).as_deref()
+                == Ok("1"),
             model_id,
             document_length: None,
             embedding_batch_size: None,
@@ -525,8 +533,37 @@ impl ModelManager {
     /// Returns a 2D tensor of shape `[Q, D]` where Q is the number of query
     /// tokens and D is the embedding dimension.
     pub fn encode_query(&mut self, query: &str) -> Result<Tensor> {
+        // Index-only users never start a query worker. A failed capture
+        // falls back to eager encoding for this manager's lifetime.
+        #[cfg(feature = "cuda")]
+        let try_graph = std::mem::take(&mut self.try_query_graph);
         let model = self.ensure_loaded()?;
+        #[cfg(feature = "cuda")]
+        let before = {
+            if try_graph {
+                match model.enable_cuda_query_graph() {
+                    Ok(true) => tracing::debug!("CUDA query graph enabled"),
+                    Ok(false) => tracing::debug!(
+                        "CUDA query graph unsupported for this model"
+                    ),
+                    Err(err) => {
+                        tracing::warn!(%err, "CUDA query graph unavailable")
+                    }
+                }
+            }
+            model.cuda_query_graph_replays()
+        };
         let embeddings = model.encode(&[query.to_string()], true)?;
+        #[cfg(feature = "cuda")]
+        if let Some(previous) = before {
+            match model.cuda_query_graph_replays() {
+                Some(n) if n > previous => {
+                    tracing::debug!("CUDA query graph replay")
+                }
+                Some(_) => tracing::debug!("CUDA query graph bypass"),
+                None => tracing::warn!("CUDA query graph disabled"),
+            }
+        }
         // Squeeze the batch dimension: [1, Q, D] -> [Q, D]
         Ok(embeddings.squeeze(0)?)
     }

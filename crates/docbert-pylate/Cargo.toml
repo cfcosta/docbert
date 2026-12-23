@@ -54,5 +54,9 @@ harness = false
 name = "attention_parity"
 required-features = ["cuda"]
 
+[[example]]
+name = "query_replay"
+required-features = ["cuda"]
+
 [build-dependencies]
 cudaforge = { version = "0.1.6", optional = true }

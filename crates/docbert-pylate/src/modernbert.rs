@@ -1218,11 +1218,52 @@ impl ModernBert {
         {
             return self.forward(xs, &Self::prefix_mask(xs, valid_lens)?);
         }
+        self.forward_query_flash(xs, valid_lens, window, None)
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn supports_query_graph(&self, width: usize) -> bool {
+        self.can_use_flash()
+            && self.layers.len() == 22
+            && self.layers[0].attn.num_attention_heads == 12
+            && self.layers[0].attn.attention_head_size == 64
+            && self.word_embeddings.embeddings().dtype() == DType::BF16
+            && width <= self.max_positions
+            && flash_window(width, self.local_attention_size).is_none()
+    }
+
+    /// A single sequence starts at offset zero. Keep K and V at their
+    /// padded strides and let FlashAttention read the true end on device.
+    /// This is valid only when every local window covers the whole query.
+    #[cfg(feature = "cuda")]
+    pub(crate) fn forward_graph_query(
+        &self,
+        xs: &Tensor,
+        key_offsets: &Tensor,
+    ) -> Result<Tensor> {
+        let (batch, width) = xs.dims2()?;
+        if batch != 1 || !self.supports_query_graph(width) {
+            candle_core::bail!("unsupported query graph shape")
+        }
+        self.forward_query_flash(xs, &[width], None, Some(key_offsets))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn forward_query_flash(
+        &self,
+        xs: &Tensor,
+        valid_lens: &[usize],
+        window: Option<usize>,
+        key_offsets: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let (batch, seq_len) = xs.dims2()?;
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
         let uniform_q = vec![seq_len; batch];
         let (seqlens_q, _) = cumulative_seqlens(&uniform_q, xs.device())?;
-        let (seqlens_k, max_seqlen_k) =
-            cumulative_seqlens(valid_lens, xs.device())?;
+        let (seqlens_k, max_seqlen_k) = match key_offsets {
+            Some(offsets) => (offsets.clone(), seq_len),
+            None => cumulative_seqlens(valid_lens, xs.device())?,
+        };
         let mut pending = None;
         for layer in self.layers.iter() {
             let effective_window =

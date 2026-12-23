@@ -32,6 +32,25 @@ vectors from a different precision or an earlier encoder implementation.
 The storage format still rounds normalized components to BF16 and
 quantizes the PLAID residuals. See the [CUDA audit](cuda-audit.md).
 
+## CUDA query replay
+
+For a long-running MCP server with the default GTE model, set
+`DOCBERT_CUDA_QUERY_GRAPH=1` in the server environment and restart it.
+The default is off. The first eligible search records the GPU operations
+and costs extra time and memory. Later calls to `semantic_search` and
+`search` can reuse the recorded operations with new query tokens.
+No reindex is needed. Remove the variable and restart to turn it off.
+
+This option applies to single padded BF16 CUDA queries with the tested
+48-position ModernBERT layout. Full-length queries, batches, expansion,
+unsupported models and other devices use the ordinary encoder. A graph
+failure disables replay for that model and retries the query normally.
+The PLAID cache budget and ranking policy are independent of replay.
+
+Use `DOCBERT_LOG=warn,docbert_core::model_manager=debug` to check stderr.
+`CUDA query graph replay` indicates a completed launch. A bypass uses the
+ordinary encoder for that request.
+
 ## Semantic search settings
 
 Set these variables in the MCP server environment. Restart the server

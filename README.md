@@ -272,6 +272,11 @@ RRF ignores `--min-score` because the RRF scores are not on the BM25 scale. docb
 
 Semantic-only search does not do a BM25 search. This search ranks the documents directly with the PLAID index.
 
+For repeated searches with the default BF16 CUDA encoder, the MCP server
+can [replay a CUDA graph](docs/mcp.md#cuda-query-replay). Set
+`DOCBERT_CUDA_QUERY_GRAPH=1` to opt in. The first eligible query pays
+the capture cost. Existing indexes work unchanged.
+
 **CUDA scoring policy.** By default, MCP and CLI score all indexed
 chunks when the decoded rows and offsets fit a 512 MiB CUDA cache.
 MCP reuses those rows across requests. Larger indexes and CPU searches
