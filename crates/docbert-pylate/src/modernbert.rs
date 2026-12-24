@@ -972,6 +972,62 @@ pub struct ModernBert {
 }
 
 impl ModernBert {
+    #[cfg(feature = "cuda")]
+    pub(crate) fn supports_document_stream(&self) -> bool {
+        self.is_gte_bf16()
+            && self.word_embeddings.embeddings().dims() == [50370, 768]
+            && self.layers[0].mlp.wi.weight().dims() == [2304, 768]
+    }
+
+    #[cfg(feature = "cuda")]
+    // A different Candle CUDA device owns an independent stream and
+    // cuBLAS handle. Preserve the exact rounded weights on that stream.
+    // Packed positions, masks and rotary tables must never cross streams.
+    pub(crate) fn on_document_stream(&self, device: &Device) -> Result<Self> {
+        let mut model = self.clone();
+        let norm = |x: &EncoderNorm| {
+            EncoderNorm::with_zero_bias(
+                x.inner().weight().to_device(device)?,
+                x.inner().eps(),
+            )
+        };
+        model.word_embeddings = Embedding::new(
+            self.word_embeddings.embeddings().to_device(device)?,
+            self.word_embeddings.hidden_size(),
+        );
+        model.norm = norm(&self.norm)?;
+        model.final_norm = norm(&self.final_norm)?;
+        model.local_attention_masks = Arc::new(LastUsedCache::new());
+        model.varlen_positions = Arc::new(LastUsedCache::new());
+        let mut tables = [None, None];
+        for layer in &mut model.layers {
+            let attn = &mut layer.attn;
+            let mlp = &mut layer.mlp;
+            for linear in
+                [&mut attn.qkv, &mut attn.proj, &mut mlp.wi, &mut mlp.wo]
+            {
+                *linear = Linear::new(
+                    linear.weight().to_device(device)?,
+                    linear.bias().map(|x| x.to_device(device)).transpose()?,
+                );
+            }
+            layer.attn_norm = layer.attn_norm.as_ref().map(norm).transpose()?;
+            layer.mlp_norm = norm(&layer.mlp_norm)?;
+            let slot = &mut tables[usize::from(layer.uses_local_attention)];
+            let rotary = if let Some(table) = slot {
+                table
+            } else {
+                slot.insert(Arc::new(RotaryEmbedding {
+                    sin: attn.rotary_emb.sin.to_device(device)?,
+                    cos: attn.rotary_emb.cos.to_device(device)?,
+                    packed_cos_sin: Arc::new(LastUsedCache::new()),
+                }))
+            };
+            attn.rotary_emb = Arc::clone(rotary);
+        }
+        Ok(model)
+    }
+
     pub fn load(vb: VarBuilder, config: &Config) -> Result<Self> {
         config.validate()?;
         let word_embeddings = embedding(
@@ -1222,12 +1278,17 @@ impl ModernBert {
     }
 
     #[cfg(feature = "cuda")]
-    pub(crate) fn supports_query_graph(&self, width: usize) -> bool {
+    fn is_gte_bf16(&self) -> bool {
         self.can_use_flash()
             && self.layers.len() == 22
             && self.layers[0].attn.num_attention_heads == 12
             && self.layers[0].attn.attention_head_size == 64
             && self.word_embeddings.embeddings().dtype() == DType::BF16
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn supports_query_graph(&self, width: usize) -> bool {
+        self.is_gte_bf16()
             && width <= self.max_positions
             && flash_window(width, self.local_attention_size).is_none()
     }

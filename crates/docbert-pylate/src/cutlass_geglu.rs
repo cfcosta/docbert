@@ -371,9 +371,11 @@ mod tests {
     #[test]
     #[ignore = "requires CUDA and cached GTE-ModernColBERT-v1; run alone"]
     fn dual_dispatch_preserves_document_and_query_bits() -> anyhow::Result<()> {
+        // The reference override and dispatch counter are thread-local.
+        // Keep both arms on this explicit stream for the kernel comparison.
         let mut model: crate::ColBERT =
             crate::ColBERT::from("lightonai/GTE-ModernColBERT-v1")
-                .with_device(Device::new_cuda(0)?)
+                .with_device(Device::new_cuda_with_stream(0)?)
                 .with_dtype(DType::BF16)
                 .try_into()?;
         print_device(&model.device)?;
@@ -412,9 +414,11 @@ mod tests {
     #[test]
     #[ignore = "requires RTX 3080 Ti, a verified cuBLASLt and cached GTE-ModernColBERT-v1; run alone"]
     fn measure_dual_geglu_document_batches() -> anyhow::Result<()> {
+        // The reference override and dispatch counter are thread-local.
+        // Keep both arms on this explicit stream for the kernel comparison.
         let mut model: crate::ColBERT =
             crate::ColBERT::from("lightonai/GTE-ModernColBERT-v1")
-                .with_device(Device::new_cuda(0)?)
+                .with_device(Device::new_cuda_with_stream(0)?)
                 .with_dtype(DType::BF16)
                 .try_into()?;
         model.document_length = 180;

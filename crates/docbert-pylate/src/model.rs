@@ -346,6 +346,8 @@ impl DenseLayer {
 pub struct ColBERT {
     #[cfg(feature = "cuda")]
     pub(crate) query_graph: crate::query_graph::QueryGraph,
+    #[cfg(feature = "cuda")]
+    pub(crate) document_batches: crate::document_stream::DocumentBatches,
     pub(crate) model: BaseModel,
     pub(crate) dense_layers: Vec<DenseLayer>,
     pub(crate) tokenizer: Tokenizer,
@@ -469,6 +471,8 @@ impl ColBERT {
         Ok(Self {
             #[cfg(feature = "cuda")]
             query_graph: Default::default(),
+            #[cfg(feature = "cuda")]
+            document_batches: Default::default(),
             model,
             dense_layers,
             tokenizer,
@@ -591,8 +595,8 @@ impl ColBERT {
     /// Encodes a batch of sentences (queries or documents) into embeddings.
     ///
     /// On CPU, this method leverages Rayon for parallel batch processing
-    /// to accelerate encoding. CUDA documents share one set of weights
-    /// and run in length-sorted batches within the token budget.
+    /// to accelerate encoding. CUDA documents run in length-sorted
+    /// batches. Eligible batches can overlap on separate GPU streams.
     pub fn encode(
         &mut self,
         sentences: &[String],
@@ -726,12 +730,24 @@ impl ColBERT {
             );
             let max_tokens_per_batch =
                 self.batch_size * self.document_length.max(1);
+            let count = |input: &[Encoding]| {
+                (max_tokens_per_batch / input[0].len().max(1))
+                    .clamp(1, input.len())
+            };
             let mut remaining = sorted_encodings.as_mut_slice();
-            while let Some(first) = remaining.first() {
-                let longest = first.len().max(1);
-                let count =
-                    (max_tokens_per_batch / longest).clamp(1, remaining.len());
-                let (batch, rest) = remaining.split_at_mut(count);
+            while !remaining.is_empty() {
+                let (batch, rest) = remaining.split_at_mut(count(remaining));
+                #[cfg(feature = "cuda")]
+                if !rest.is_empty() {
+                    let n = count(rest);
+                    if let Some(pair) =
+                        self.try_document_pair(batch, &mut rest[..n])?
+                    {
+                        all_embeddings.extend(pair);
+                        remaining = &mut rest[n..];
+                        continue;
+                    }
+                }
                 all_embeddings.push(self.encode_document_batch(batch)?);
                 remaining = rest;
             }
@@ -757,7 +773,8 @@ impl ColBERT {
                     return Ok((embedding, vec![len]));
                 }
             }
-            let batch = self.tensorize_encodings(&encodings, is_query)?;
+            let batch =
+                self.tensorize_encodings(&encodings, is_query, &self.device)?;
             drop(encodings);
             lengths.extend(batch.valid_lens.iter().map(|&len| len as u32));
 
@@ -836,9 +853,24 @@ impl ColBERT {
         compute_raw_similarity(queries_embeddings, documents_embeddings)
     }
 
-    fn encode_document_batch(
+    pub(crate) fn encode_document_batch(
+        &self,
+        enc: &mut [Encoding],
+    ) -> Result<Tensor, ColbertError> {
+        self.encode_document_batch_on(
+            enc,
+            &self.model,
+            &self.dense_layers,
+            &self.device,
+        )
+    }
+
+    pub(crate) fn encode_document_batch_on(
         &self,
         batch_encodings: &mut [Encoding],
+        model: &BaseModel,
+        dense_layers: &[DenseLayer],
+        device: &Device,
     ) -> Result<Tensor, ColbertError> {
         let first_len = batch_encodings
             .first()
@@ -846,8 +878,7 @@ impl ColBERT {
         let last_len = batch_encodings
             .last()
             .map_or(0, |encoding| encoding.get_ids().len());
-        let has_padding = first_len != last_len;
-        if has_padding {
+        if first_len != last_len {
             pad_encodings(
                 batch_encodings,
                 &PaddingParams {
@@ -860,28 +891,30 @@ impl ColBERT {
         // which keep zeros on padding — never from the padded
         // encoding widths, or flash varlen would attend [PAD]
         // keys.
-        let batch = self.tensorize_encodings(batch_encodings, false)?;
+        let batch = self.tensorize_encodings(batch_encodings, false, device)?;
 
         let token_embeddings = {
             #[cfg(feature = "cuda")]
             {
-                if !has_padding {
-                    if let BaseModel::ModernBert(model) = &self.model {
+                // An allocation retry may receive already padded encodings.
+                // The masks still hold the original row lengths.
+                if batch.valid_lens.iter().all(|&len| len == first_len) {
+                    if let BaseModel::ModernBert(model) = model {
                         model.forward_unmasked(&batch.token_ids)?
                     } else {
-                        self.model.forward(
+                        model.forward(
                             &batch.token_ids,
                             &batch.attention_mask,
                             &batch.token_type_ids,
                         )?
                     }
-                } else if let BaseModel::ModernBert(model) = &self.model {
+                } else if let BaseModel::ModernBert(model) = model {
                     model.forward_varlen_padded(
                         &batch.token_ids,
                         &batch.valid_lens,
                     )?
                 } else {
-                    self.model.forward(
+                    model.forward(
                         &batch.token_ids,
                         &batch.attention_mask,
                         &batch.token_type_ids,
@@ -890,7 +923,7 @@ impl ColBERT {
             }
             #[cfg(not(feature = "cuda"))]
             {
-                self.model.forward(
+                model.forward(
                     &batch.token_ids,
                     &batch.attention_mask,
                     &batch.token_type_ids,
@@ -902,7 +935,8 @@ impl ColBERT {
         } else {
             token_embeddings.contiguous()?
         };
-        let projected_embeddings = self.project(&token_embeddings)?;
+        let projected_embeddings =
+            DenseLayer::project_all(dense_layers, &token_embeddings)?;
         self.finalize_embeddings(
             &projected_embeddings,
             &batch.attention_mask,
@@ -916,8 +950,8 @@ impl ColBERT {
         &self,
         encodings: &[Encoding],
         is_query: bool,
+        device: &Device,
     ) -> Result<TokenizedBatch, ColbertError> {
-        let device = &self.device;
         let batch_size = encodings.len();
         if batch_size == 0 {
             return Err(ColbertError::Operation(
@@ -988,7 +1022,7 @@ impl ColBERT {
         is_query: bool,
     ) -> Result<TokenizedBatch, ColbertError> {
         let encodings = self.tokenize_inputs(texts, is_query)?;
-        self.tensorize_encodings(&encodings, is_query)
+        self.tensorize_encodings(&encodings, is_query, &self.device)
     }
 
     fn tokenize_inputs(
@@ -2010,6 +2044,7 @@ mod sorted_batches {
             assert!(padding.iter().flatten().all(|&x| x == 0.0));
         }
         assert_eq!(model.cuda_query_graph_replays(), None);
+        assert!(model.cuda_document_pairs() > 0);
         Ok(())
     }
 }

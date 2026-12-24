@@ -44,6 +44,14 @@ subsequent queries cannot overwrite it. The read-only
 `cuda_query_graph_replays()` counter reports successful launches on
 the active graph.
 
+Document batches can overlap on two streams when the default BF16
+GTE model has at least two batches to encode, the token budget is
+at most 19,200 per batch and at least 2 GiB is free on the GPU.
+The first such pair creates a second copy of the weights on the same
+GPU. Queries and single batches alone never request it. Explicit
+streams stay under the caller's control. `cuda_document_pairs()`
+counts the pairs completed by the model.
+
 ## License
 
 This crate has the MIT license. The upstream `pylate-rs` has the same license.
