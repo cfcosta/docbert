@@ -2,8 +2,9 @@
 
 Run prepare once with a fresh directory and an offline model snapshot.
 Reuse the same files and model for all subsequent runs.
-Use cpu-policy with a CPU-only executable and a small F32 CUDA fixture
-to compare automatic dispatch and a forced shortlist without timing claims.
+Run a different build via --baseline. Both processes use their own defaults.
+Use cpu-policy with a CPU-only executable and an F32 CUDA fixture to
+check automatic shortlist selection without timing claims.
 """
 
 import argparse
@@ -218,17 +219,8 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None, graph=None
     env = dict(
         env,
         DOCBERT_LOG="warn,docbert_core::plaid=debug,docbert_core::model_manager=debug",
-        DOCBERT_PLAID_SEARCH={"stream": "exhaustive"}.get(mode, mode),
-        DOCBERT_PLAID_CACHE_MIB="0" if mode == "stream" else "512",
     )
-    # The original revision predates the policy and dispatch diagnostics.
-    # Only the baseline can use it. A same-index replay still checks
-    # every response against the candidate's forced shortlist.
-    if mode in ("auto", "original"):
-        del env["DOCBERT_PLAID_SEARCH"]
-        del env["DOCBERT_PLAID_CACHE_MIB"]
-    if mode == "auto" and args.cache_mib is not None:
-        env["DOCBERT_PLAID_CACHE_MIB"] = str(args.cache_mib)
+    # A pre-audit release predates the policy and dispatch diagnostics.
     if mode == "original":
         help_text = subprocess.check_output(
             [exe, "rebuild", "--help"], env=env, text=True
@@ -361,28 +353,27 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None, graph=None
                 print(logs[-3000:], file=sys.stderr)
     if server.returncode:
         raise RuntimeError(logs[-3000:])
-    dispatch = graph_dispatch(logs, seq - 1, env.get("DOCBERT_CUDA_QUERY_GRAPH") == "1")
+    # Only an older baseline can lack automatic replay on BF16. Never
+    # accept a silent fallback from the candidate or a same-build control.
+    baseline = getattr(args, "baseline", None)
+    legacy = baseline and exe != args.exe and "CUDA query graph" not in logs
+    dispatch = graph_dispatch(logs, seq - 1, args.dtype == "bf16" and not legacy)
     if graph is not None:
         graph.update(dispatch)
     if mode == "original":
         if "PLAID exhaustive search" in logs or "PLAID shortlist search" in logs:
             raise ValueError("the original executable predates policy dispatch")
         return output
-    expected = {
-        "auto": "exhaustive search with resident rows"
-        if args.fits
-        else "shortlist search",
-        "shortlist": "shortlist search",
-        "stream": "exhaustive search with streamed rows",
-    }[mode]
+    expected = (
+        "exhaustive search with resident rows" if args.fits else "shortlist search"
+    )
     if logs.count("PLAID " + expected) != seq - 1:
         raise ValueError(f"expected {seq - 1} {expected} dispatches. {logs[-1500:]}")
-    preparations = int(mode == "auto" and args.fits)
+    preparations = int(args.fits)
     if logs.count("PLAID prepared CUDA snapshot") != preparations:
         raise ValueError(f"expected {preparations} snapshot preparations")
     if args.memory:
-        budget = 512 if args.cache_mib is None else args.cache_mib
-        size = snapshot_bytes(logs, preparations, budget)
+        size = snapshot_bytes(logs, preparations)
         for row in output.values():
             row["memory"]["retained_index_bytes"] = size
     return output
@@ -391,7 +382,7 @@ def replay(args, env, exe, mode, queries, judgments, *, capture=None, graph=None
 def paired(args, env, queries, judgments):
     pools = {tool: {"a": [], "b": []} for tool in args.tools}
     a = args.baseline.resolve() if args.baseline else args.exe
-    modes = {"a": args.baseline_mode or args.mode, "b": args.mode}
+    modes = {"a": "auto", "b": "auto"}
     exes = {"a": a, "b": args.exe}
     historical = args.action == "release"
     if historical:
@@ -402,7 +393,7 @@ def paired(args, env, queries, judgments):
         "pairs": [],
         "responses": {},
     }
-    if args.query_graph:
+    if args.dtype == "bf16":
         result["query_graph"] = {}
     for i in range(args.pairs):
         pair = {}
@@ -418,12 +409,7 @@ def paired(args, env, queries, judgments):
                     side_env = dict(
                         env, DOCBERT_DATA_DIR=str(args.baseline_directory / "data")
                     )
-            graph = None
-            if args.query_graph:
-                graph = {}
-                side_env = dict(
-                    side_env, DOCBERT_CUDA_QUERY_GRAPH="1" if side == "b" else "0"
-                )
+            graph = {} if args.dtype == "bf16" else None
             run = replay(
                 args, side_env, exes[side], modes[side], queries, judgments, graph=graph
             )
@@ -519,9 +505,10 @@ def device_errors(cpu, cuda):
 
 
 def cpu_policy(args, env, queries, judgments, data):
-    """The same small index that qualifies on CUDA must still shortlist on CPU."""
-    if not 0 < data["layout"]["cache_bound_bytes"] <= 512 << 20:
-        raise ValueError("expected an index that fits the default CUDA budget")
+    """Check CPU dispatch, comparing devices only when both shortlist."""
+    size = data["layout"]["cache_bound_bytes"]
+    if size <= 0 or (args.compare_cuda and size <= 512 << 20):
+        raise ValueError("a device comparison requires an index above 512 MiB")
     args.fits = False
     result = {
         "index": data["index"],
@@ -530,36 +517,22 @@ def cpu_policy(args, env, queries, judgments, data):
         "prepared_device": data["device"],
         "dtype": data["dtype"],
         "mode": "auto",
-        "checked_against": "shortlist",
+        "scoring": "shortlist",
         "queries": args.count,
     }
     cpu = {} if args.compare_cuda else None
-    for mode in ("auto", "shortlist"):
-        run = replay(
-            args,
-            env,
-            args.exe,
-            mode,
-            queries,
-            judgments,
-            capture=cpu if mode == "shortlist" else None,
-        )
-        for tool in args.tools:
-            summary = {
-                k: run[tool][k]
-                for k in ("queries", "hits", "digest", "recall10", "ndcg10")
-            }
-            if result.setdefault(tool, summary) != summary:
-                raise ValueError(
-                    f"{tool} CPU responses differ between auto and shortlist"
-                )
+    run = replay(args, env, args.exe, "auto", queries, judgments, capture=cpu)
+    for tool in args.tools:
+        result[tool] = {
+            k: run[tool][k] for k in ("queries", "hits", "digest", "recall10", "ndcg10")
+        }
     if args.compare_cuda:
         exe = args.compare_cuda.resolve()
         doctor = json.loads(subprocess.check_output([exe, "doctor", "--json"], env=env))
         if doctor["selected_device"] != "cuda" or not doctor["cuda"]["usable"]:
             raise RuntimeError("comparison requires CUDA")
         cuda = {}
-        run = replay(args, env, exe, "shortlist", queries, judgments, capture=cuda)
+        run = replay(args, env, exe, "auto", queries, judgments, capture=cuda)
         result["cuda_shortlist"] = {"executable": digest(exe)}
         for tool in args.tools:
             result["cuda_shortlist"][tool] = {
@@ -589,12 +562,7 @@ def main():
     parser.add_argument(
         "--compare-cuda",
         type=Path,
-        help="also check the CPU shortlist against this CUDA binary in cpu-policy",
-    )
-    parser.add_argument(
-        "--query-graph",
-        action="store_true",
-        help="require BF16 CUDA query replay in the candidate (B) or single process",
+        help="compare the CPU and CUDA shortlists on an index above 512 MiB",
     )
     parser.add_argument(
         "--default-model",
@@ -612,15 +580,8 @@ def main():
         help="sample process VRAM with nvidia-smi during a separate unpaired replay",
     )
     parser.add_argument(
-        "--cache-mib",
-        type=int,
-        help="override the automatic CUDA cache budget in this replay only",
-    )
-    parser.add_argument(
         "--count", type=int, help="number of judged queries (default all)"
     )
-    modes = ("auto", "shortlist", "stream")
-    parser.add_argument("--mode", choices=modes, default="auto")
     parser.add_argument(
         "--pairs",
         type=int,
@@ -631,38 +592,17 @@ def main():
         "--baseline", type=Path, help="binary for A (defaults to the same binary)"
     )
     parser.add_argument(
-        "--baseline-mode",
-        choices=(*modes, "original"),
-        help="mode for A. Use original with --mode shortlist on the pre-audit index",
-    )
-    parser.add_argument(
         "--baseline-directory",
         type=Path,
         help="separate pre-audit fixture for the release action only",
     )
     args = parser.parse_args()
-    if args.query_graph and (args.action != "replay" or args.dtype != "bf16"):
-        parser.error("--query-graph requires a BF16 replay")
-    if args.cache_mib is not None and (
-        args.action != "replay" or args.mode != "auto" or args.cache_mib < 0
-    ):
-        parser.error("--cache-mib needs a nonnegative budget and an auto replay")
     if args.memory and (args.action != "replay" or args.pairs):
         parser.error("--memory requires a separate replay without --pairs")
-    original = args.baseline_mode == "original"
-    if original and (
-        args.action != "replay" or not args.baseline or args.mode != "shortlist"
-    ):
-        parser.error("original requires replay with --baseline and --mode shortlist")
     if args.action == "release":
-        if (
-            not args.baseline
-            or not args.baseline_directory
-            or args.baseline_mode
-            or not args.pairs
-        ):
+        if not args.baseline or not args.baseline_directory or not args.pairs:
             parser.error(
-                "release requires --baseline, --baseline-directory and --pairs, with no --baseline-mode"
+                "release requires --baseline, --baseline-directory and --pairs"
             )
         args.baseline_directory = args.baseline_directory.resolve()
         if args.directory.resolve() == args.baseline_directory:
@@ -674,23 +614,15 @@ def main():
         args.count = total
     if len(set(args.tools)) != len(args.tools) or not 5 <= args.count <= total:
         parser.error(f"use distinct tools and 5 to {total} queries")
-    if (
-        args.pairs < 0
-        or args.pairs % 2
-        or ((args.baseline or args.baseline_mode) and not args.pairs)
-    ):
+    if args.pairs < 0 or args.pairs % 2 or (args.baseline and not args.pairs):
         parser.error("use a positive even number of pairs for comparisons")
     if args.action == "prepare" and (args.pairs or args.samples):
         parser.error("collect samples and pairs during replay or release")
     cpu = args.action == "cpu-policy"
     if args.compare_cuda and not cpu:
         parser.error("use --compare-cuda only with cpu-policy")
-    if cpu and (
-        args.pairs or args.samples or args.dtype != "f32" or args.mode != "auto"
-    ):
-        parser.error(
-            "cpu-policy needs --dtype f32 without pairs, samples or mode overrides"
-        )
+    if cpu and (args.pairs or args.samples or args.dtype != "f32"):
+        parser.error("cpu-policy needs --dtype f32 without pairs or samples")
     if not args.model.is_dir():
         parser.error("use a local model snapshot")
     args.model = args.model.resolve()
@@ -704,12 +636,21 @@ def main():
         DOCBERT_MODEL=str(args.model.resolve()),
         DOCBERT_DATA_DIR=str(args.directory / "data"),
         DOCBERT_EMBEDDING_DTYPE=args.dtype,
-        DOCBERT_CUDA_QUERY_GRAPH="1" if args.query_graph else "0",
         HF_HUB_OFFLINE="1",
     )
+    # Ignore inherited controls when reproducing a baseline from an older build.
+    for key in (
+        "DOCBERT_CUDA_QUERY_GRAPH",
+        "DOCBERT_PLAID_SEARCH",
+        "DOCBERT_PLAID_CACHE_MIB",
+    ):
+        env.pop(key, None)
     if args.default_model:
         del env["DOCBERT_MODEL"]
         env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
+        if args.dtype == "bf16":
+            # Exercise the CUDA model's real default, including first use.
+            del env["DOCBERT_EMBEDDING_DTYPE"]
     for exe in {args.exe, (args.baseline or args.exe).resolve()}:
         doctor = json.loads(subprocess.check_output([exe, "doctor", "--json"], env=env))
         if cpu:
@@ -720,13 +661,7 @@ def main():
     if args.action == "prepare":
         prepare(args, corpus, env)
     report = fixture(args, args.directory, corpus, preparing=args.action == "prepare")
-    if original and report["prepared_by"] != digest(args.baseline):
-        raise ValueError("use the index prepared by the original executable")
-    if args.cache_mib is not None:
-        report["auto_cache_mib"] = args.cache_mib
-    args.fits = (
-        report["layout"]["cache_bound_bytes"] <= report.get("auto_cache_mib", 512) << 20
-    )
+    args.fits = report["layout"]["cache_bound_bytes"] <= 512 << 20
     checks = [(args.directory, report)]
     if args.action == "release":
         baseline = fixture(args, args.baseline_directory, corpus)
@@ -749,16 +684,16 @@ def main():
         report["command"] = digest(args.exe)
         if args.action == "replay":
             report.update(
-                mode=args.mode,
+                mode="auto",
                 responses=replay(
                     args,
                     env,
                     args.exe,
-                    args.mode,
+                    "auto",
                     queries,
                     judgments,
                     graph=report.setdefault("query_graph", {})
-                    if args.query_graph
+                    if args.dtype == "bf16"
                     else None,
                 ),
             )

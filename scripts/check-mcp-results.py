@@ -81,13 +81,16 @@ def verify(report, corpus, judgments):
     if "query_graph" in report:
         graph = report["query_graph"]
         if "pairs" in report:
-            if graph.get("a") != {"launches": 0, "bypasses": 0}:
-                raise ValueError("graph activity in the eager baseline")
+            baseline = graph.get("a")
             graph = graph["b"]
-        expected = len(responses) * (len(judgments) + 5)
+            if baseline != {"launches": 0, "bypasses": 0} and (
+                historical or baseline != graph
+            ):
+                raise ValueError("inconsistent query graph baseline")
+        tools = responses["b"] if historical else responses
+        expected = len(tools) * (len(judgments) + 5)
         if (
-            historical
-            or report.get("dtype") != "bf16"
+            report.get("dtype") != "bf16"
             or any(type(graph[k]) is not int for k in ("launches", "bypasses"))
             or graph["launches"] <= 0
             or graph["bypasses"] < 0

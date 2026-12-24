@@ -1,7 +1,8 @@
 """Verify CUDA index replacement in a single long-lived MCP session on Unix.
 
 Use the two SciFact BF16 fixtures from docs/benchmarks/release. Only
-disposable copies change. The reference replays stream every chunk.
+disposable copies change. A fresh MCP process supplies the reference
+responses for each index.
 """
 
 import argparse
@@ -70,7 +71,7 @@ def check_pending(server, seq, tool, batch, queries):
             raise ValueError(f"unexpected reply: {reply}")
         key, expected = pending.pop(reply["id"])
         if canonical(reply["result"]) != canonical(expected):
-            raise ValueError(f"queued {tool} {key} differed from streaming")
+            raise ValueError(f"queued {tool} {key} differed from the fresh process")
 
 
 def check_live(server, index, sources, modified, reference, queries, *, queued=False):
@@ -104,7 +105,9 @@ def check_live(server, index, sources, modified, reference, queries, *, queued=F
             for key, expected in answers.items():
                 got = call(tool, queries[key])
                 if canonical(got) != canonical(expected):
-                    raise ValueError(f"{label} {tool} {key} differed from streaming")
+                    raise ValueError(
+                        f"{label} {tool} {key} differed from the fresh process"
+                    )
 
     # Preserve the mtime across both index replacements.
     check("fresh")
@@ -135,7 +138,6 @@ def compare(args, root):
         dtype="bf16",
         count=len(judgments),
         tools=("semantic_search", "search"),
-        cache_mib=None,
         memory=False,
         pairs=0,
         samples=False,
@@ -166,15 +168,12 @@ def compare(args, root):
     env = dict(
         os.environ,
         DOCBERT_DATA_DIR=str(data),
-        DOCBERT_EMBEDDING_DTYPE="bf16",
         HF_HUB_OFFLINE="1",
-        DOCBERT_CUDA_QUERY_GRAPH="0",
         DOCBERT_LOG="warn,docbert_core::plaid=debug,docbert_core::model_manager=debug",
     )
     for key in (
-        "DOCBERT_PLAID_SEARCH",
-        "DOCBERT_PLAID_CACHE_MIB",
         "DOCBERT_EMBEDDING_BATCH_SIZE",
+        "DOCBERT_EMBEDDING_DTYPE",
         "DOCBERT_MODEL",
     ):
         env.pop(key, None)
@@ -185,7 +184,7 @@ def compare(args, root):
         publish(index, sources[label], modified)
         capture = {}
         replay = bench["replay"](
-            settings, env, args.exe, "stream", queries, judgments, capture=capture
+            settings, env, args.exe, "auto", queries, judgments, capture=capture
         )
         reference[label] = capture
         records[label] = {
@@ -208,8 +207,6 @@ def compare(args, root):
     different = changed(canonical)
     if min(different.values()) == 0:
         raise ValueError("an unchanged response set cannot detect stale results")
-    if args.query_graph:
-        env["DOCBERT_CUDA_QUERY_GRAPH"] = "1"
     with (
         tempfile.TemporaryFile(mode="w+t") as log,
         subprocess.Popen(
@@ -247,16 +244,16 @@ def compare(args, root):
         raise ValueError(
             f"unexpected dispatch, snapshots={snapshots}, log tail {logs[-500:]}"
         )
-    dispatch = bench["graph_dispatch"](logs, successful, args.query_graph)
+    dispatch = bench["graph_dispatch"](logs, successful, True)
     return {
-        **({"query_graph": dispatch} if args.query_graph else {}),
+        "query_graph": dispatch,
         **({"window": 8} if args.queued else {}),
         "binary_sha256": digest(args.exe),
         "collection": settings.dataset,
         "dtype": settings.dtype,
         "queries": len(judgments),
         "bytes": index.stat().st_size,
-        "streamed": records,
+        "fresh_processes": records,
         "changed_responses_by_tool": different,
         "changed_top_tens_by_tool": changed(hits),
         "live_order": ["fresh", "historical", "fresh", "missing", "restored"],
@@ -270,11 +267,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("exe", "snapshot", "archive", "fresh", "historical"):
         parser.add_argument(name, type=Path)
-    parser.add_argument(
-        "--query-graph",
-        action="store_true",
-        help="compare CUDA graph replay with eager streamed responses",
-    )
     parser.add_argument(
         "--queued",
         action="store_true",

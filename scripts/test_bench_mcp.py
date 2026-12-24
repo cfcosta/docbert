@@ -111,7 +111,7 @@ class IndexReplacement(unittest.TestCase):
                     )
 
             check_live("current")
-            with self.assertRaisesRegex(ValueError, "differed from streaming"):
+            with self.assertRaisesRegex(ValueError, "differed from the fresh process"):
                 check_live("stale after replacement")
             with self.assertRaisesRegex(ValueError, "without an index"):
                 check_live("stale after removal")
@@ -175,27 +175,17 @@ class CpuPolicy(unittest.TestCase):
                 }
             }
 
-        def compare(other):
-            with patch.object(
-                bench, "replay", side_effect=[run("a", 1), run(other, 2)]
-            ) as replay:
-                result = bench.cpu_policy(args, {}, {}, {}, data)
-                self.assertEqual(
-                    [c.args[3] for c in replay.call_args_list], ["auto", "shortlist"]
-                )
-                return result
-
-        result = compare("a")
+        with patch.object(bench, "replay", return_value=run("a", 1)) as replay:
+            result = bench.cpu_policy(args, {}, {}, {}, data)
+            replay.assert_called_once()
+            self.assertEqual(replay.call_args.args[3], "auto")
         self.assertFalse(args.fits)
         self.assertEqual(result["device"], "cpu")
         self.assertEqual(result["prepared_device"], "cuda")
         self.assertNotIn("p50", result["search"])
-        with self.assertRaisesRegex(ValueError, "responses differ"):
-            compare("b")
-        for size in (0, (512 << 20) + 1):
-            data["layout"]["cache_bound_bytes"] = size
-            with self.assertRaisesRegex(ValueError, "fits"):
-                compare("a")
+        args.compare_cuda = Path(__file__)
+        with self.assertRaisesRegex(ValueError, "above 512"):
+            bench.cpu_policy(args, {}, {}, {}, data)
 
 
 class Memory(unittest.TestCase):
@@ -426,13 +416,11 @@ class Comparisons(unittest.TestCase):
         self.args = SimpleNamespace(
             exe=Path(__file__),
             baseline=Path(__file__),
-            mode="auto",
-            baseline_mode=None,
             pairs=2,
             tools=["search"],
             samples=False,
             action="replay",
-            query_graph=False,
+            dtype="f32",
             baseline_directory=Path("original"),
         )
 
@@ -461,14 +449,12 @@ class Comparisons(unittest.TestCase):
         ):
             return bench.paired(self.args, {}, {}, {})
 
-    def test_graph_only_runs_on_the_candidate(self):
-        self.args.query_graph = True
-        switches = []
+    def test_same_build_controls_use_the_same_automatic_dispatch(self):
+        self.args.dtype = "bf16"
 
         def replay(args, env, *_, graph):
-            enabled = env["DOCBERT_CUDA_QUERY_GRAPH"]
-            switches.append(enabled)
-            graph.update(launches=int(enabled), bypasses=0)
+            self.assertEqual(env, {})
+            graph.update(launches=1, bypasses=0)
             return {
                 "search": {
                     "digest": "same",
@@ -481,10 +467,10 @@ class Comparisons(unittest.TestCase):
             }
 
         with patch.object(bench, "replay", replay), redirect_stderr(io.StringIO()):
-            run = bench.paired(self.args, {"DOCBERT_CUDA_QUERY_GRAPH": "1"}, {}, {})
-        self.assertEqual(switches, ["0", "1", "1", "0"])
+            run = bench.paired(self.args, {}, {}, {})
         self.assertEqual(run["query_graph"]["b"]["launches"], 1)
-        self.assertEqual(run["query_graph"]["a"]["launches"], 0)
+        self.assertEqual(run["query_graph"]["a"], run["query_graph"]["b"])
+        self.assertEqual(run["modes"], {"a": "auto", "b": "auto"})
 
     def test_replay_requires_identical_output_every_time(self):
         result = self.compare("aaaa")
@@ -496,14 +482,29 @@ class Comparisons(unittest.TestCase):
             ):
                 self.compare(digests)
 
-    def test_original_shortlist_requires_exact_responses_on_one_index(self):
-        self.args.baseline_mode = "original"
-        self.args.mode = "shortlist"
-        report = self.compare("aaaa")
-        self.assertEqual(report["modes"], {"a": "original", "b": "shortlist"})
-        self.assertEqual(report["summary"]["search"]["p50"]["median_speedup"], 1)
-        with self.assertRaisesRegex(ValueError, "responses changed"):
-            self.compare("abba")
+    def test_reject_inconsistent_graph_coverage_across_pairs(self):
+        self.args.dtype = "bf16"
+        counts = iter([1, 1, 2, 1])
+
+        def replay(*_, graph):
+            graph.update(launches=next(counts), bypasses=0)
+            return {
+                "search": {
+                    "digest": "same",
+                    "first_ms": 1,
+                    "p50": 1,
+                    "p95": 1,
+                    "total_ms": 1,
+                    "elapsed_ns": [1000000],
+                }
+            }
+
+        with (
+            patch.object(bench, "replay", replay),
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "graph coverage changed"),
+        ):
+            bench.paired(self.args, {}, {}, {})
 
     def test_release_keeps_arm_results_separate_and_checks_repeats(self):
         self.args.action = "release"
@@ -582,6 +583,8 @@ class Comparisons(unittest.TestCase):
             "b": {"launches": 24, "bypasses": 1},
         }
         check.verify(dict(report, query_graph=dispatch), corpus, judgments)
+        control = dict(dispatch, a=dispatch["b"])
+        check.verify(dict(report, query_graph=control), corpus, judgments)
         for side in ("a", "b"):
             changed = deepcopy(dispatch)
             changed[side]["launches"] += 1

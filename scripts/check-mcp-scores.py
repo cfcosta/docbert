@@ -4,8 +4,8 @@ Pass mcp_scores, the BEIR ZIP, a --default-model fixture and two
 --samples reports in shortlist, exhaustive order. The CUDA example
 supplies the query vectors, chunk owners and scores. NumPy and CPU
 PyTorch decode the stored bytes and recompute every chunk score.
-Use --compare-eager with a baseline executable to require identical
-BF16 exports when requesting CUDA query replay on the candidate.
+Use --compare-eager with an earlier executable to compare the complete
+BF16 exports from the two builds with their default query paths.
 """
 
 import argparse
@@ -241,6 +241,7 @@ def main():
         raise ValueError("fixture mismatch")
     env = dict(os.environ, HF_HUB_OFFLINE="1", DOCBERT_EMBEDDING_DTYPE=fixture["dtype"])
     env.pop("DOCBERT_MODEL", None)
+    env.pop("DOCBERT_CUDA_QUERY_GRAPH", None)  # Older reference executables
     payload = json.dumps({k: queries[k] for k in judgments}).encode()
 
     def export(executable, stream):
@@ -257,10 +258,10 @@ def main():
         if args.compare_eager:
             if fixture["dtype"] != "bf16":
                 parser.error("--compare-eager requires a BF16 fixture")
+            if digest(args.compare_eager) == digest(args.exe):
+                parser.error("compare two different builds")
             with tempfile.TemporaryFile() as eager:
-                env["DOCBERT_CUDA_QUERY_GRAPH"] = "0"
                 export(args.compare_eager, eager)
-                env["DOCBERT_CUDA_QUERY_GRAPH"] = "1"
                 export(args.exe, stream)
                 comparison = compare_exports(eager, stream)
         else:
@@ -271,7 +272,7 @@ def main():
             result["matching_exports"] = {
                 **comparison,
                 "eager": digest(args.compare_eager),
-                "graph_requested": digest(args.exe),
+                "automatic": digest(args.exe),
             }
     print(json.dumps(result, indent=2, allow_nan=False))
 
