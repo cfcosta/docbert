@@ -395,7 +395,9 @@ pub struct ColBERT {
 /// so they must never be read from padded encoding widths.
 pub(crate) struct TokenizedBatch {
     pub(crate) token_ids: Tensor,
-    pub(crate) attention_mask: Tensor,
+    /// `None` when every token in the batch is valid (all-ones mask) on a
+    /// CUDA ModernBERT path that needs neither masking nor host upload.
+    pub(crate) attention_mask: Option<Tensor>,
     pub(crate) token_type_ids: Tensor,
     /// Longest valid row in the batch (never zero).
     pub(crate) max_valid_len: usize,
@@ -523,29 +525,35 @@ impl ColBERT {
     fn finalize_embeddings(
         &self,
         projected_embeddings: &Tensor,
-        attention_mask: &Tensor,
+        attention_mask: Option<&Tensor>,
         max_valid_len: usize,
         is_query: bool,
     ) -> Result<Tensor, candle_core::Error> {
-        if is_query && self.do_query_expansion {
-            #[cfg(feature = "cuda")]
-            if let Some(normalized) =
-                crate::l2norm_cuda::try_l2norm_unmasked(projected_embeddings)?
-            {
-                return Ok(normalized);
+        match attention_mask {
+            Some(attention_mask) if !(is_query && self.do_query_expansion) => {
+                normalize_mask_and_truncate_right_padded(
+                    projected_embeddings,
+                    attention_mask,
+                    max_valid_len,
+                )
             }
-            let embeddings = if projected_embeddings.dtype() == DType::BF16 {
-                projected_embeddings.to_dtype(DType::F32)?
-            } else {
-                projected_embeddings.clone()
-            };
-            normalize_l2(&embeddings).map_err(candle_core::Error::from)
-        } else {
-            normalize_mask_and_truncate_right_padded(
-                projected_embeddings,
-                attention_mask,
-                max_valid_len,
-            )
+            _ => {
+                #[cfg(feature = "cuda")]
+                if let Some(normalized) =
+                    crate::l2norm_cuda::try_l2norm_unmasked(
+                        projected_embeddings,
+                    )?
+                {
+                    return Ok(normalized);
+                }
+                let embeddings = if projected_embeddings.dtype() == DType::BF16
+                {
+                    projected_embeddings.to_dtype(DType::F32)?
+                } else {
+                    projected_embeddings.clone()
+                };
+                normalize_l2(&embeddings).map_err(candle_core::Error::from)
+            }
         }
     }
 
@@ -679,9 +687,13 @@ impl ColBERT {
             let all_embeddings = tokenized_batches
                 .into_par_iter()
                 .map(|batch: TokenizedBatch| -> Result<Tensor, ColbertError> {
+                    let attention_mask = batch
+                        .attention_mask
+                        .as_ref()
+                        .expect("CPU batches always carry an attention mask");
                     let token_embeddings = self.model.forward(
                         &batch.token_ids,
-                        &batch.attention_mask,
+                        attention_mask,
                         &batch.token_type_ids,
                     )?;
                     let token_embeddings = if token_embeddings.is_contiguous() {
@@ -694,7 +706,7 @@ impl ColBERT {
 
                     self.finalize_embeddings(
                         &projected_embeddings,
-                        &batch.attention_mask,
+                        Some(attention_mask),
                         batch.max_valid_len,
                         is_query,
                     )
@@ -820,22 +832,29 @@ impl ColBERT {
                 if batch.valid_lens.iter().all(|&len| len == seq_len) {
                     model.forward_unmasked(&batch.token_ids)?
                 } else {
-                    model.forward_query_varlen(
+                    model.forward_query_varlen_with_mask(
                         &batch.token_ids,
                         &batch.valid_lens,
+                        batch.attention_mask.as_ref(),
                     )?
                 }
             } else {
                 self.model.forward(
                     &batch.token_ids,
-                    &batch.attention_mask,
+                    batch
+                        .attention_mask
+                        .as_ref()
+                        .expect("eager forward requires an attention mask"),
                     &batch.token_type_ids,
                 )?
             };
             #[cfg(not(feature = "cuda"))]
             let token_embeddings = self.model.forward(
                 &batch.token_ids,
-                &batch.attention_mask,
+                batch
+                    .attention_mask
+                    .as_ref()
+                    .expect("non-CUDA forward requires an attention mask"),
                 &batch.token_type_ids,
             )?;
 
@@ -858,7 +877,7 @@ impl ColBERT {
 
             let final_embeddings = self.finalize_embeddings(
                 &projected_embeddings,
-                &batch.attention_mask,
+                batch.attention_mask.as_ref(),
                 batch.max_valid_len,
                 is_query,
             )?;
@@ -942,19 +961,24 @@ impl ColBERT {
                     } else {
                         model.forward(
                             &batch.token_ids,
-                            &batch.attention_mask,
+                            batch.attention_mask.as_ref().expect(
+                                "non-ModernBERT forward requires an attention mask",
+                            ),
                             &batch.token_type_ids,
                         )?
                     }
                 } else if let BaseModel::ModernBert(model) = model {
-                    model.forward_varlen_padded(
+                    model.forward_varlen_padded_with_mask(
                         &batch.token_ids,
                         &batch.valid_lens,
+                        batch.attention_mask.as_ref(),
                     )?
                 } else {
                     model.forward(
                         &batch.token_ids,
-                        &batch.attention_mask,
+                        batch.attention_mask.as_ref().expect(
+                            "non-ModernBERT forward requires an attention mask",
+                        ),
                         &batch.token_type_ids,
                     )?
                 }
@@ -963,7 +987,10 @@ impl ColBERT {
             {
                 model.forward(
                     &batch.token_ids,
-                    &batch.attention_mask,
+                    batch
+                        .attention_mask
+                        .as_ref()
+                        .expect("non-CUDA forward requires an attention mask"),
                     &batch.token_type_ids,
                 )?
             }
@@ -986,7 +1013,7 @@ impl ColBERT {
             DenseLayer::project_all(dense_layers, &token_embeddings)?;
         self.finalize_embeddings(
             &projected_embeddings,
-            &batch.attention_mask,
+            batch.attention_mask.as_ref(),
             batch.max_valid_len,
             false,
         )
@@ -1014,18 +1041,27 @@ impl ColBERT {
         let seq_len = encodings.first().map_or(0, |e| e.get_ids().len());
         let attend_to_all = is_query && self.attend_to_expansion_tokens;
         let needs_token_type_ids = matches!(&self.model, BaseModel::Bert(_));
+        let can_omit_uniform_mask =
+            device.is_cuda() && matches!(&self.model, BaseModel::ModernBert(_));
         let flat_len = batch_size * seq_len;
         let mut ids_vec = Vec::<u32>::with_capacity(flat_len);
-        let mut mask_vec = Vec::<u32>::with_capacity(flat_len);
+        let mut mask_vec =
+            (!attend_to_all).then(|| Vec::<u32>::with_capacity(flat_len));
         let mut valid_lens = Vec::with_capacity(batch_size);
+        let mut all_ones = seq_len > 0;
         let mut type_ids_vec =
             needs_token_type_ids.then(|| Vec::<u32>::with_capacity(flat_len));
         for enc in encodings {
             ids_vec.extend(enc.get_ids());
             let mut valid_len = 0usize;
-            for &mask in enc.get_attention_mask() {
-                valid_len += mask as usize;
-                mask_vec.push(mask);
+            if let Some(mask_vec) = mask_vec.as_mut() {
+                for &mask in enc.get_attention_mask() {
+                    if mask != 1 {
+                        all_ones = false;
+                    }
+                    valid_len += mask as usize;
+                    mask_vec.push(mask);
+                }
             }
             valid_lens.push(if attend_to_all {
                 seq_len.max(1)
@@ -1040,18 +1076,27 @@ impl ColBERT {
 
         let token_ids =
             Tensor::from_vec(ids_vec, (batch_size, seq_len), device)?;
-        let mut attention_mask =
-            Tensor::from_vec(mask_vec, (batch_size, seq_len), device)?;
+        let attention_mask = if attend_to_all {
+            if can_omit_uniform_mask {
+                None
+            } else {
+                Some(Tensor::ones((batch_size, seq_len), DType::U32, device)?)
+            }
+        } else if all_ones && can_omit_uniform_mask {
+            None
+        } else {
+            Some(Tensor::from_vec(
+                mask_vec.expect("allocated when !attend_to_all"),
+                (batch_size, seq_len),
+                device,
+            )?)
+        };
         let token_type_ids = match type_ids_vec {
             Some(type_ids_vec) => {
                 Tensor::from_vec(type_ids_vec, (batch_size, seq_len), device)?
             }
             None => Tensor::zeros((1, 1), DType::U32, device)?,
         };
-
-        if attend_to_all {
-            attention_mask = attention_mask.ones_like()?;
-        }
 
         Ok(TokenizedBatch {
             token_ids,

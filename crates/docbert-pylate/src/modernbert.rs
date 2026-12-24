@@ -1211,10 +1211,27 @@ impl ModernBert {
         xs: &Tensor,
         valid_lens: &[usize],
     ) -> Result<Tensor> {
+        self.forward_varlen_padded_with_mask(xs, valid_lens, None)
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn forward_varlen_padded_with_mask(
+        &self,
+        xs: &Tensor,
+        valid_lens: &[usize],
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
         validate_lengths(xs.dims2()?, self.max_positions, Some(valid_lens))?;
         if !self.can_use_flash() {
-            let mask = Self::prefix_mask(xs, valid_lens)?;
-            let output = self.forward(xs, &mask)?;
+            let owned_mask;
+            let mask = match attention_mask {
+                Some(mask) => mask,
+                None => {
+                    owned_mask = Self::prefix_mask(xs, valid_lens)?;
+                    &owned_mask
+                }
+            };
+            let output = self.forward(xs, mask)?;
             let width = valid_lens.iter().copied().max().unwrap_or(0);
             // Preserve the packed API's trimmed width and positive zero padding.
             let keep = mask.unsqueeze(2)?.broadcast_as(output.dims())?;
@@ -1289,6 +1306,16 @@ impl ModernBert {
         xs: &Tensor,
         valid_lens: &[usize],
     ) -> Result<Tensor> {
+        self.forward_query_varlen_with_mask(xs, valid_lens, None)
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn forward_query_varlen_with_mask(
+        &self,
+        xs: &Tensor,
+        valid_lens: &[usize],
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
         let (batch, seq_len) = xs.dims2()?;
         validate_lengths(
             (batch, seq_len),
@@ -1303,7 +1330,10 @@ impl ModernBert {
         if !self.can_use_flash()
             || (window.is_some() && valid_lens.iter().any(|&len| len < seq_len))
         {
-            return self.forward(xs, &Self::prefix_mask(xs, valid_lens)?);
+            return match attention_mask {
+                Some(mask) => self.forward(xs, mask),
+                None => self.forward(xs, &Self::prefix_mask(xs, valid_lens)?),
+            };
         }
         self.forward_query_flash(xs, valid_lens, window, None, None)
     }
