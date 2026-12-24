@@ -131,6 +131,11 @@ including warmup and controls. Retain all outliers from completed runs.
 
 ## Build isolated executables
 
+These comparisons used a build that could select either implementation
+at runtime. The current server chooses automatically. Use the archived
+drivers below to reproduce the original comparison, including the
+controls and forced search modes.
+
 Use the [release setup](../../release/README.md#build-and-prepare) for the
 Nix environment, local `snapshot` and driver. Use the GTE snapshot directory
 named `25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639`. Keep the two ZIPs and
@@ -190,17 +195,21 @@ The replacement check also accepts a Cargo build of that source revision.
 
 ```bash
 declare -A roots=([scifact]="$work/bf16" [scidocs]="$work/large")
-bench=(python3 -B scripts/bench-mcp.py)
+harness="$work/harness"
+mkdir -p "$harness"
+git archive c6322d5fa026 scripts docs/benchmarks/cuda/encoder/measure.py \
+  docs/benchmarks/release/builds.json | tar -xf - -C "$harness"
+bench=(python3 -B "$harness/scripts/bench-mcp.py")
 for ds in scifact scidocs; do
   "${bench[@]}" prepare "$plain/docbert" "$snapshot" "$work/$ds.zip" \
     "${roots[$ds]}" --dataset "$ds" --default-model > "$work/$ds-prepare.json"
 done
 "${bench[@]}" prepare "$old" "$snapshot" "$work/scifact.zip" \
   "$work/old" --default-model > "$work/old-prepare.json"
-python3 -B scripts/check-mcp-reload.py "$candidate/docbert" "$snapshot" \
+python3 -B "$harness/scripts/check-mcp-reload.py" "$candidate/docbert" "$snapshot" \
   "$work/scifact.zip" "$work/bf16" "$work/old" --query-graph --queued \
   > "$out/checks/reload.json"
-python3 -B scripts/check-mcp-reload.py "$current" "$snapshot" \
+python3 -B "$harness/scripts/check-mcp-reload.py" "$current" "$snapshot" \
   "$work/scifact.zip" "$work/bf16" "$work/old" --query-graph --queued \
   > "$out/checks/reload-installed.json"
 ```
@@ -213,7 +222,7 @@ both sides. Compare all runs with the recorded baseline for the same text.
 The earlier [private prototype](../encoder/README.md) has its own timings.
 
 ```bash
-meter="$study/../encoder/measure.py"
+meter="$harness/docs/benchmarks/cuda/encoder/measure.py"
 for task in scifact-replay scidocs-replay scidocs-control scifact-control \
             scidocs-repeat scifact-repeat; do
   ds=${task%%-*}
@@ -338,7 +347,7 @@ At batch 64 the index output must also match the previous
 and checkpoint with three repetitions.
 
 ```bash
-batch=(python3 -B scripts/bench-cuda.py)
+batch=(python3 -B "$harness/scripts/bench-cuda.py")
 for size in 64 16; do
   flags=(--model "$snapshot" --docs 128 --batch-size "$size" --repeats 10)
   "${batch[@]}" documents "$plain/examples/encode_speed" \
@@ -373,7 +382,7 @@ path-dependent configuration may change with the working directory.
 Within a comparison the paths must be identical.
 
 ```bash
-sync_bench=(python3 -B scripts/bench-sync.py)
+sync_bench=(python3 -B "$harness/scripts/bench-sync.py")
 for ds in scifact scidocs; do
   common=("$snapshot" "$work/$ds.zip" "${roots[$ds]}/$ds" --default-model --dataset "$ds")
   "${sync_bench[@]}" "$prior" "$current" "${common[@]}" --pairs 8 --require-packed \
@@ -451,7 +460,7 @@ PY
 ## Replay search requests through stdio MCP
 
 Use the same installed binary and the same index on both sides.
-`--query-graph` in a paired replay enables the opt-in only for B.
+In the archived harness, `--query-graph` enabled replay only for B.
 The harness checks debug logs on both arms. It collects GPU memory
 in separate single-process runs. The last two single runs force
 the other policy so we can check the same vectors and search scores.
@@ -526,11 +535,11 @@ percentiles can be checked without storing every score.
 scorer="$candidate/examples/mcp_scores"
 (
   export OMP_NUM_THREADS=6 MKL_NUM_THREADS=6 OPENBLAS_NUM_THREADS=1
-  python3 -B scripts/check-mcp-scores.py "$scorer" "$work/scifact.zip" "$work/bf16" \
+  python3 -B "$harness/scripts/check-mcp-scores.py" "$scorer" "$work/scifact.zip" "$work/bf16" \
     "$out/mcp/scifact-shortlist.json" "$out/mcp/scifact-memory.json" \
     --compare-eager "$plain/examples/mcp_scores" \
     > "$out/checks/scifact-scores.json"
-  python3 -B scripts/check-mcp-scores.py "$scorer" "$work/scidocs.zip" "$work/large" \
+  python3 -B "$harness/scripts/check-mcp-scores.py" "$scorer" "$work/scidocs.zip" "$work/large" \
     "$out/mcp/scidocs-memory.json" "$out/mcp/scidocs-stream.json" \
     --compare-eager "$plain/examples/mcp_scores" \
     > "$out/checks/scidocs-scores.json"

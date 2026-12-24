@@ -3,6 +3,8 @@
 Use the same source directory for both programs. Requires Python lmdb.
 Every process gets its own empty data directory. Compare logical LMDB
 records as serialized bytes, independent of page placement and txn IDs.
+With the pinned default model require both executables to pack all CUDA
+pooling inputs. Use the archived runner for historical dense baselines.
 """
 
 import argparse
@@ -70,7 +72,7 @@ def transfer_counts(logs, chunks):
     }
 
 
-def run(exe, args, side):
+def run(exe, args):
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
         env = dict(
@@ -80,12 +82,11 @@ def run(exe, args, side):
             DOCBERT_DATA_DIR=tmp,
             HF_HUB_OFFLINE="1",
         )
-        if args.require_packed:
-            env["DOCBERT_LOG"] = "warn,docbert_core::embedding::cuda=debug"
-        cwd = args.source.parent if args.default_model else None
         if args.default_model:
+            env["DOCBERT_LOG"] = "warn,docbert_core::embedding::cuda=debug"
             del env["DOCBERT_MODEL"]
             env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
+        cwd = args.source.parent if args.default_model else None
         subprocess.run(
             [exe, "collection", "add", args.source, "--name", args.dataset],
             cwd=cwd,
@@ -119,12 +120,7 @@ def run(exe, args, side):
         count = report["embedding"]["embeddings"]["count"]
         if not count or count != report["config"]["chunk_owners"]["count"]:
             raise ValueError("unexpected owner count")
-        transfer = None
-        if args.require_packed:
-            if side == "b":
-                transfer = transfer_counts(logs, count)
-            elif "CUDA packed pooling inputs" in logs:
-                raise ValueError("expected the dense baseline")
+        transfer = transfer_counts(logs, count) if args.default_model else None
         return elapsed, report, transfer
 
 
@@ -138,11 +134,6 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument(
         "source", type=Path, help="corpus subdirectory created by bench-mcp.py prepare"
-    )
-    parser.add_argument(
-        "--require-packed",
-        action="store_true",
-        help="check that only B packed pooling inputs and require coverage of every chunk",
     )
     parser.add_argument("--dataset", choices=DATASETS, default="scifact")
     parser.add_argument("--pairs", type=int, default=4)
@@ -185,7 +176,7 @@ def main():
     for i in range(args.pairs):
         pair = {}
         for key in "ab" if i % 2 == 0 else "ba":
-            elapsed, data, transfer = run(exes[key], args, key)
+            elapsed, data, transfer = run(exes[key], args)
             if (
                 transfer is not None
                 and result.setdefault("transfer", transfer) != transfer

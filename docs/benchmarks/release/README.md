@@ -229,13 +229,17 @@ persisted index before replay. Use a new directory for each preparation.
 
 ## Replay through stdio
 
-The following commands use the current benchmark scripts with the
-three installed executables. Keep one GPU workload active at a time.
+The following commands use the archived benchmark scripts with the
+three installed executables. This preserves the original forced search
+modes for these historical measurements. Current builds select the
+scorer automatically. Keep one GPU workload active at a time.
 The historical SciDocs arm can take substantially longer than the
 other replays.
 
 ```bash
-bench=(python3 -B scripts/bench-mcp.py)
+mkdir -p "$work/harness"
+git archive c6322d5fa026 scripts | tar -xf - -C "$work/harness"
+bench=(python3 -B "$work/harness/scripts/bench-mcp.py")
 s=("$snapshot" "$work/scifact.zip")
 l=("$snapshot" "$work/scidocs.zip")
 b=("${s[@]}" "$work/bf16" --default-model)
@@ -457,7 +461,7 @@ PLAID files use the same chunk IDs and vector data. They differ in
 Keep both source trees accessible.
 
 ```bash
-python3 -B scripts/check-mcp-reload.py "$bin" "$snapshot" "$work/scifact.zip" \
+python3 -B "$work/harness/scripts/check-mcp-reload.py" "$bin" "$snapshot" "$work/scifact.zip" \
   "$work/bf16" "$work/old" > "$work/reload.json"
 diff -u <(jq -S 'del(.binary_sha256)' "$evidence/checks/reload.json") \
         <(jq -S 'del(.binary_sha256)' "$work/reload.json")
@@ -748,7 +752,7 @@ comparison because the absolute path is recorded in the database.
 
 ```bash
 mkdir "$work/sync"
-TMPDIR="$work/sync" python -B scripts/bench-sync.py "$mid" "$bin" "$snapshot" \
+TMPDIR="$work/sync" python -B "$work/harness/scripts/bench-sync.py" "$mid" "$bin" "$snapshot" \
   "$work/scifact.zip" "$work/bf16/scifact" --default-model --pairs 6
 ```
 
