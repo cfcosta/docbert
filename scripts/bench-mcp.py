@@ -20,11 +20,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 
 from bench_fixture import DEFAULT_MODEL, DEFAULT_REVISION, digest, model_files
-from latency import percentiles_ms
+from latency import error_summary, percentiles_ms
 from scifact import DATASETS, read_archive
 
 
@@ -499,6 +500,7 @@ def device_errors(cpu, cuda):
         "changed_summaries": changed_text,
         "scores": len(errors),
         "changed_scores": len(errors) - errors.count(0),
+        "absolute_errors": error_summary(Counter(errors)),
         "max_abs": max(errors),
         "mean_abs": statistics.fmean(errors),
     }

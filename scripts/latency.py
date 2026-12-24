@@ -1,7 +1,9 @@
-"""Summarize individual timed calls, keeping the slowest observation."""
+"""Report p50, nearest-rank p99 and the maximum for timings and score errors."""
 
+import itertools
 import math
 import statistics
+from bisect import bisect_left
 
 
 def percentiles_ms(samples, *, ns=False):
@@ -19,4 +21,22 @@ def percentiles_ms(samples, *, ns=False):
         "p50_ms": statistics.median(ordered) / unit,
         "p99_ms": ordered[(99 * n - 1) // 100] / unit,
         "p100_ms": ordered[-1] / unit,
+    }
+
+
+def error_summary(histogram):
+    """Summarize absolute errors without expanding millions of entries."""
+    values = sorted(histogram)
+    cumulative = list(itertools.accumulate(histogram[v] for v in values))
+    count = cumulative[-1]
+
+    def rank(n):
+        return values[bisect_left(cumulative, n)]
+
+    return {
+        "samples": count,
+        "p50": (rank((count + 1) // 2) + rank(count // 2 + 1)) / 2,
+        "p99": rank((99 * count + 99) // 100),
+        "p100": values[-1],
+        "frequencies": [[v, histogram[v]] for v in values],
     }

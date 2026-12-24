@@ -141,7 +141,11 @@ class CpuPolicy(unittest.TestCase):
         self.assertEqual(row["changed_summaries"], 1)
         self.assertEqual(row["changed_scores"], 1)
         self.assertAlmostEqual(row["max_abs"], 0.000002)
-        self.assertEqual(bench.device_errors(a, a)["changed_scores"], 0)
+        for percentile in ("p50", "p99", "p100"):
+            self.assertEqual(row["absolute_errors"][percentile], row["max_abs"])
+        identical = bench.device_errors(a, a)
+        self.assertEqual(identical["changed_scores"], 0)
+        self.assertEqual(identical["absolute_errors"]["frequencies"], [[0.0, 1]])
         for score in (1.001, float("inf"), float("nan")):
             with self.assertRaisesRegex(ValueError, "tolerance"):
                 bench.device_errors(a, results(score))

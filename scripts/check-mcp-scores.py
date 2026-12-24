@@ -16,13 +16,13 @@ import os
 import struct
 import subprocess
 import tempfile
-from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import torch
 from bench_fixture import DEFAULT_MODEL, check_default, digest, read_report
+from latency import error_summary
 from scifact import DATASETS, read_archive
 
 
@@ -81,23 +81,6 @@ def check_errors(reference, scores, histogram):
     # avoids storing one Python object per query/chunk pair.
     values, counts = np.unique(errors, return_counts=True)
     histogram.update(dict(zip(values.tolist(), counts.tolist(), strict=True)))
-
-
-def error_summary(histogram):
-    values = sorted(histogram)
-    cumulative = list(itertools.accumulate(histogram[v] for v in values))
-    count = cumulative[-1]
-
-    def rank(n):
-        return values[bisect_left(cumulative, n)]
-
-    return {
-        "samples": count,
-        "p50": (rank((count + 1) // 2) + rank(count // 2 + 1)) / 2,
-        "p99": rank((99 * count + 99) // 100),
-        "p100": values[-1],
-        "frequencies": [[v, histogram[v]] for v in values],
-    }
 
 
 def compare_exports(eager, candidate):
