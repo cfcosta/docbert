@@ -32,7 +32,7 @@
 //! probed candidate decodes, no pruning) can pass
 //! `n_candidate_docs = None` and `centroid_score_threshold = None`.
 
-use candle_core::{Device, Tensor};
+use candle_core::{DType, Device, Tensor};
 
 #[cfg(feature = "cuda")]
 mod centroid;
@@ -635,6 +635,54 @@ fn document_batches<'a>(
 /// the pre-chunked implementation byte-for-byte.
 ///
 /// [`batch_maxsim`]: crate::search::batch_maxsim
+/// Exhaustively score every nonempty document in `index` against a 2-D
+/// F32 `[n_query_tokens, dim]` query tensor without bouncing the query
+/// through host memory when it already lives on [`default_device()`].
+///
+/// Produces bit-identical scores and rankings to
+/// [`search(index, query_slice, SearchParams::exhaustive(top_k))`](search).
+pub fn search_exhaustive_tensor(
+    index: &Index,
+    query: &Tensor,
+    top_k: usize,
+) -> Result<Vec<SearchResult>> {
+    let (n_q, dim) = query.dims2()?;
+    if top_k == 0 || dim != index.params.dim || query.dtype() != DType::F32 {
+        return Err(crate::PlaidError::InvalidIndex(
+            "invalid exhaustive search shape, dtype, or limit".into(),
+        ));
+    }
+    if n_q == 0 {
+        return Ok(Vec::new());
+    }
+    let candidate_idxs: Vec<usize> = (0..index.num_documents())
+        .filter(|&idx| index.doc_token_count(idx) > 0)
+        .collect();
+    if candidate_idxs.is_empty() {
+        let flat = query
+            .contiguous()?
+            .to_device(&Device::Cpu)?
+            .flatten_all()?
+            .to_vec1::<f32>()?;
+        crate::error::check_finite(&flat, "query tokens")?;
+        return Ok(Vec::new());
+    }
+    let q_t = query.to_device(default_device())?;
+    let scored: Vec<SearchResult> = batch_maxsim_tensor_with_cap(
+        &q_t,
+        &candidate_idxs,
+        index,
+        decode_chunk_capacity(dim),
+    )?
+    .into_iter()
+    .map(|(doc_idx, score)| SearchResult {
+        doc_id: index.doc_ids[doc_idx],
+        score,
+    })
+    .collect();
+    Ok(rank(scored, top_k))
+}
+
 fn batch_maxsim_with_cap(
     query_tokens: &[f32],
     candidate_idxs: &[usize],
@@ -643,6 +691,32 @@ fn batch_maxsim_with_cap(
     max_tokens_per_chunk: usize,
 ) -> Result<Vec<(usize, f32)>> {
     let n_q = query_tokens.len() / dim;
+    let total_tokens: usize = candidate_idxs
+        .iter()
+        .map(|&i| index.doc_token_count(i))
+        .sum();
+
+    if total_tokens == 0 || n_q == 0 {
+        return Ok(candidate_idxs.iter().map(|&i| (i, 0.0)).collect());
+    }
+
+    let device = default_device();
+    let q_t = Tensor::from_slice(query_tokens, (n_q, dim), device)?;
+    batch_maxsim_tensor_with_cap(
+        &q_t,
+        candidate_idxs,
+        index,
+        max_tokens_per_chunk,
+    )
+}
+
+fn batch_maxsim_tensor_with_cap(
+    q_t: &Tensor,
+    candidate_idxs: &[usize],
+    index: &Index,
+    max_tokens_per_chunk: usize,
+) -> Result<Vec<(usize, f32)>> {
+    let (n_q, dim) = q_t.dims2()?;
 
     let decode_table = DecodeTable::new(&index.codec);
     let total_tokens: usize = candidate_idxs
@@ -667,7 +741,6 @@ fn batch_maxsim_with_cap(
         }
         _ => Backend::Cpu,
     };
-    let q_t = Tensor::from_slice(query_tokens, (n_q, dim), device)?;
     let q_transposed = q_t.t()?.contiguous()?;
 
     let mut out = Vec::with_capacity(candidate_idxs.len());

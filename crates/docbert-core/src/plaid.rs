@@ -433,15 +433,26 @@ impl CachedIndex {
         query: &Tensor,
         top_k: usize,
     ) -> Result<Vec<PlaidResult>> {
-        let flat = flatten_query(&self.index, query)?;
+        validate_query_dim(&self.index, query)?;
         let bound = cuda_cache_bytes(&self.index);
         #[cfg(feature = "cuda")]
-        if let Some(bytes) = bound
-            && let Some(snapshot) = self.snapshot(bytes)?
-        {
-            tracing::debug!("PLAID exhaustive search with resident rows");
-            return Ok(convert_results(snapshot.search(&flat, top_k)?));
+        if let Some(bytes) = bound {
+            if let Some(snapshot) = self.snapshot(bytes)? {
+                tracing::debug!("PLAID exhaustive search with resident rows");
+                return Ok(convert_results(
+                    snapshot.search_tensor(query, top_k)?,
+                ));
+            }
+            tracing::debug!("PLAID exhaustive search with streamed rows");
+            return Ok(convert_results(
+                plaid_search::search_exhaustive_tensor(
+                    &self.index,
+                    query,
+                    top_k,
+                )?,
+            ));
         }
+        let flat = flatten_query(&self.index, query)?;
         search_uncached(&self.index, &flat, top_k, bound)
     }
 
@@ -518,8 +529,18 @@ pub fn search(
     query_embedding: &Tensor,
     top_k: usize,
 ) -> Result<Vec<PlaidResult>> {
+    validate_query_dim(index, query_embedding)?;
+    let bound = cuda_cache_bytes(index);
+    if bound.is_some() && query_embedding.device().is_cuda() {
+        tracing::debug!("PLAID exhaustive search with streamed rows");
+        return Ok(convert_results(plaid_search::search_exhaustive_tensor(
+            index,
+            query_embedding,
+            top_k,
+        )?));
+    }
     let query = flatten_query(index, query_embedding)?;
-    search_uncached(index, &query, top_k, cuda_cache_bytes(index))
+    search_uncached(index, &query, top_k, bound)
 }
 
 fn search_uncached(
@@ -538,10 +559,10 @@ fn search_uncached(
     Ok(convert_results(plaid_search::search(index, query, params)?))
 }
 
-fn flatten_query(
+fn validate_query_dim(
     index: &PlaidIndex,
     query_embedding: &Tensor,
-) -> Result<Vec<f32>> {
+) -> Result<(usize, usize)> {
     let (query_tokens, query_dim) = query_embedding.dims2()?;
     if query_dim != index.params.dim {
         return Err(Error::Config(format!(
@@ -549,6 +570,14 @@ fn flatten_query(
             index.params.dim,
         )));
     }
+    Ok((query_tokens, query_dim))
+}
+
+fn flatten_query(
+    index: &PlaidIndex,
+    query_embedding: &Tensor,
+) -> Result<Vec<f32>> {
+    let (query_tokens, query_dim) = validate_query_dim(index, query_embedding)?;
     let query_flat: Vec<f32> = query_embedding
         .contiguous()?
         .to_device(&candle_core::Device::Cpu)?

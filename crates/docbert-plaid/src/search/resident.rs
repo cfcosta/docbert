@@ -1,6 +1,6 @@
 //! Reuse the same normalized document rows for repeated exhaustive searches.
 
-use candle_core::Tensor;
+use candle_core::{DType, Tensor};
 
 use super::{
     DecodeCtx,
@@ -139,9 +139,40 @@ impl ResidentIndex {
         )?
         .t()?
         .contiguous()?;
+        self.score_transposed(&q, top_k)
+    }
+
+    /// Score every nonempty document in the snapshot using a 2-D F32
+    /// `[n_query_tokens, dim]` tensor without bouncing it through host
+    /// memory. When `query` already lives on [`default_device()`], no
+    /// host↔device transfer occurs; non-finite query entries still fail
+    /// inside the MaxSim reduction kernel.
+    pub fn search_tensor(
+        &self,
+        query: &Tensor,
+        top_k: usize,
+    ) -> Result<Vec<SearchResult>> {
+        let (n_q, dim) = query.dims2()?;
+        if top_k == 0 || dim != self.dim || query.dtype() != DType::F32 {
+            return Err(PlaidError::InvalidIndex(
+                "invalid resident search shape, dtype, or limit".into(),
+            ));
+        }
+        if n_q == 0 {
+            return Ok(Vec::new());
+        }
+        let q = query.to_device(default_device())?.t()?.contiguous()?;
+        self.score_transposed(&q, top_k)
+    }
+
+    fn score_transposed(
+        &self,
+        q: &Tensor,
+        top_k: usize,
+    ) -> Result<Vec<SearchResult>> {
         let mut results = Vec::with_capacity(self.chunks.len());
         for chunk in &self.chunks {
-            let scores = chunk.rows.matmul(&q)?;
+            let scores = chunk.rows.matmul(q)?;
             results.push(chunk.segments.totals(&scores)?);
         }
         // A single synchronized transfer for all chunks.
@@ -300,6 +331,63 @@ mod tests {
             resident.search(&[f32::MAX; 13], 1),
             Err(PlaidError::NonFinite(_))
         ));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires CUDA"]
+    fn search_tensor_and_exhaustive_tensor_match_slice_bits() -> Result<()> {
+        let device = default_device();
+        let index = fixture(13, 2);
+        let resident = ResidentIndex::try_new(&index, 1 << 20)?.unwrap();
+        for nq in [1, 19, 33, 65] {
+            let q: Vec<f32> = (0..nq * 13)
+                .map(|i| (i * 13 % 19) as f32 / 30. - 0.27)
+                .collect();
+            let expected = search(&index, &q, SearchParams::exhaustive(10))?;
+            let q_tensor = Tensor::from_slice(&q, (nq, 13), device)?;
+            assert_eq!(
+                bits(&resident.search_tensor(&q_tensor, 10)?),
+                bits(&expected),
+                "resident search_tensor mismatch for nq={nq}"
+            );
+            assert_eq!(
+                bits(&crate::search::search_exhaustive_tensor(
+                    &index, &q_tensor, 10
+                )?),
+                bits(&expected),
+                "streamed search_exhaustive_tensor mismatch for nq={nq}"
+            );
+        }
+        let empty = Tensor::zeros((0, 13), DType::F32, device)?;
+        assert!(resident.search_tensor(&empty, 10)?.is_empty());
+        assert!(
+            crate::search::search_exhaustive_tensor(&index, &empty, 10)?
+                .is_empty()
+        );
+        let bad_dim = Tensor::zeros((1, 12), DType::F32, device)?;
+        assert!(resident.search_tensor(&bad_dim, 10).is_err());
+        assert!(
+            crate::search::search_exhaustive_tensor(&index, &bad_dim, 10)
+                .is_err()
+        );
+        let bad_dtype = Tensor::zeros((1, 13), DType::BF16, device)?;
+        assert!(resident.search_tensor(&bad_dtype, 10).is_err());
+        assert!(
+            crate::search::search_exhaustive_tensor(&index, &bad_dtype, 10)
+                .is_err()
+        );
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+            let bad_q = Tensor::from_slice(&[bad; 13], (1, 13), device)?;
+            assert!(matches!(
+                resident.search_tensor(&bad_q, 1),
+                Err(PlaidError::NonFinite(_))
+            ));
+            assert!(matches!(
+                crate::search::search_exhaustive_tensor(&index, &bad_q, 1),
+                Err(PlaidError::NonFinite(_))
+            ));
+        }
         Ok(())
     }
 }

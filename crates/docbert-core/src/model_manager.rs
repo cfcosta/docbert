@@ -225,6 +225,17 @@ fn default_device() -> SelectedDevice {
 
     #[cfg(feature = "cuda")]
     {
+        // Reuse docbert-plaid's cached CUDA device so query embeddings
+        // produced by ModelManager share the same Candle DeviceId as
+        // PLAID's resident index and MaxSim kernels (zero-copy handoff).
+        let plaid_device = docbert_plaid::device::default_device();
+        if plaid_device.is_cuda() {
+            return SelectedDevice {
+                device: plaid_device.clone(),
+                kind: ComputeDeviceKind::Cuda,
+                fallback_note: None,
+            };
+        }
         match Device::new_cuda(0) {
             Ok(device) => {
                 return SelectedDevice {
