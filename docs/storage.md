@@ -311,8 +311,8 @@ with their previous version. Two versions may briefly occupy memory
 during a refresh. On systems without Unix file identity, avoid replacing
 an index externally while preserving both length and modification time.
 
-For eligible CUDA searches the process also keeps a decoded copy of
-that version. Its upper bound in bytes is
+For CUDA searches the process also keeps a decoded copy of that
+version when its size bound fits 512 MiB. The bound in bytes is
 `4 × pooled_token_count × dimension + 8 × indexed_chunk_count`.
 The actual allocation for offsets depends on the number of nonempty
 chunks and batches. Before preparing the copy, docbert checks for at

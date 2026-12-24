@@ -20,8 +20,6 @@
 //! MCP semantic and hybrid search share the last deserialized index.
 //! Publishing a new file invalidates the snapshot on the next load.
 
-mod policy;
-
 use std::sync::{Arc, Mutex, OnceLock};
 
 use candle_core::Tensor;
@@ -36,7 +34,6 @@ use docbert_plaid::{
     search::{self as plaid_search, SearchParams},
     update::{self as plaid_update, IndexUpdate},
 };
-use policy::SearchPolicy;
 
 use crate::{
     data_dir::DataDir,
@@ -411,54 +408,47 @@ pub(crate) fn for_search(data_dir: &DataDir) -> Result<Arc<CachedIndex>> {
     cached_index(data_dir, plaid_index_cache())?.ok_or(Error::PlaidIndexMissing)
 }
 
+// The ranking policy depends on the index and device alone. Transient
+// memory pressure can change how we read rows, never which rows we score.
+const CACHE_BUDGET: usize = 512 << 20;
+
+fn cache_bound(tokens: usize, dim: usize, docs: usize) -> Option<usize> {
+    // F32 rows and at most two U32 offsets per document, including
+    // the end of each decode batch. Overflow always means too large.
+    let rows = tokens.checked_mul(dim)?.checked_mul(4)?;
+    let bytes = rows.checked_add(docs.checked_mul(8)?)?;
+    (rows > 0 && docs > 0 && bytes <= CACHE_BUDGET).then_some(bytes)
+}
+
+fn cuda_cache_bytes(index: &PlaidIndex) -> Option<usize> {
+    if !docbert_plaid::device::default_device().is_cuda() {
+        return None;
+    }
+    cache_bound(index.num_tokens(), index.params.dim, index.num_documents())
+}
+
 impl CachedIndex {
     pub(crate) fn search(
         &self,
         query: &Tensor,
         top_k: usize,
     ) -> Result<Vec<PlaidResult>> {
-        self.search_with(query, top_k, SearchPolicy::from_env()?)
-    }
-
-    fn search_with(
-        &self,
-        query: &Tensor,
-        top_k: usize,
-        policy: SearchPolicy,
-    ) -> Result<Vec<PlaidResult>> {
         let flat = flatten_query(&self.index, query)?;
-        let plan = policy.plan(
-            self.index.num_tokens(),
-            self.index.params.dim,
-            self.index.num_documents(),
-            docbert_plaid::device::default_device().is_cuda(),
-        );
+        let bound = cuda_cache_bytes(&self.index);
         #[cfg(feature = "cuda")]
-        if let Some(bytes) = plan.cache_bytes
-            && let Some(snapshot) = self.snapshot(bytes, policy.budget)?
+        if let Some(bytes) = bound
+            && let Some(snapshot) = self.snapshot(bytes)?
         {
             tracing::debug!("PLAID exhaustive search with resident rows");
             return Ok(convert_results(snapshot.search(&flat, top_k)?));
         }
-        let params = if plan.exhaustive {
-            tracing::debug!("PLAID exhaustive search with streamed rows");
-            SearchParams::exhaustive(top_k)
-        } else {
-            tracing::debug!("PLAID shortlist search");
-            SearchParams::paper_defaults(top_k)
-        };
-        Ok(convert_results(plaid_search::search(
-            &self.index,
-            &flat,
-            params,
-        )?))
+        search_uncached(&self.index, &flat, top_k, bound)
     }
 
     #[cfg(feature = "cuda")]
     fn snapshot(
         &self,
         bytes: usize,
-        budget: usize,
     ) -> Result<Option<Arc<plaid_search::ResidentIndex>>> {
         // Serialize preparation only. Once built, all callers share the
         // immutable snapshot without holding either cache lock.
@@ -477,7 +467,7 @@ impl CachedIndex {
             return Ok(None);
         }
         let Some(resident) =
-            plaid_search::ResidentIndex::try_new(&self.index, budget)?
+            plaid_search::ResidentIndex::try_new(&self.index, CACHE_BUDGET)?
         else {
             return Ok(None);
         };
@@ -520,20 +510,32 @@ pub fn release_cached_device_memory() -> Result<()> {
 /// top-`top_k` `(doc_id, score)` pairs.
 ///
 /// `query_embedding` must be a 2-D tensor of shape `[n_query_tokens, dim]`
-/// — i.e. the direct output of `ModelManager::encode_query`. The tensor
-/// is flattened to a contiguous f32 buffer and handed to
-/// `docbert_plaid::search::search` with PLAID paper Table 2 defaults
-/// derived from `top_k` (see [`SearchParams::paper_defaults`]).
+/// as returned by [`crate::ModelManager::encode_query`]. This one-shot
+/// call uses the same scoring policy as MCP. On eligible CUDA indexes
+/// it streams every row because the caller has no persistent cache.
 pub fn search(
     index: &PlaidIndex,
     query_embedding: &Tensor,
     top_k: usize,
 ) -> Result<Vec<PlaidResult>> {
     let query = flatten_query(index, query_embedding)?;
-    let params = SearchParams::paper_defaults(top_k);
-    Ok(convert_results(plaid_search::search(
-        index, &query, params,
-    )?))
+    search_uncached(index, &query, top_k, cuda_cache_bytes(index))
+}
+
+fn search_uncached(
+    index: &PlaidIndex,
+    query: &[f32],
+    top_k: usize,
+    cache_bound: Option<usize>,
+) -> Result<Vec<PlaidResult>> {
+    let params = if cache_bound.is_some() {
+        tracing::debug!("PLAID exhaustive search with streamed rows");
+        SearchParams::exhaustive(top_k)
+    } else {
+        tracing::debug!("PLAID shortlist search");
+        SearchParams::paper_defaults(top_k)
+    };
+    Ok(convert_results(plaid_search::search(index, query, params)?))
 }
 
 fn flatten_query(
@@ -742,7 +744,23 @@ mod tests {
     }
 
     #[test]
-    fn explicit_modes_choose_the_requested_candidate_set() {
+    fn cache_budget_includes_offsets_and_rejects_overflow() {
+        assert_eq!(CACHE_BUDGET, 512 * 1024 * 1024);
+        let rows = (CACHE_BUDGET - 8) / 4;
+        assert_eq!(cache_bound(rows, 1, 1), Some(CACHE_BUDGET));
+        assert_eq!(cache_bound(rows + 1, 1, 1), None);
+        assert_eq!(cache_bound(rows, 1, 2), None);
+        assert_eq!(cache_bound(812_287, 128, 9_000), Some(415_962_944));
+        assert_eq!(cache_bound(3_026_227, 128, 37_567), None);
+        for n in [0, usize::MAX] {
+            assert_eq!(cache_bound(n, 1, 1), None);
+            assert_eq!(cache_bound(1, n, 1), None);
+            assert_eq!(cache_bound(1, 1, n), None);
+        }
+    }
+
+    #[test]
+    fn small_index_scores_every_chunk_only_on_cuda() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = DataDir::new(tmp.path());
         let db = EmbeddingDb::open(&dir.embeddings_db()).unwrap();
@@ -757,29 +775,17 @@ mod tests {
         let query =
             Tensor::from_slice(&[0f32, 0.], (1, 2), &candle_core::Device::Cpu)
                 .unwrap();
-        let run = |mode, budget| {
-            entry
-                .search_with(
-                    &query,
-                    10,
-                    SearchPolicy::parse(mode, budget).unwrap(),
-                )
-                .unwrap()
-        };
-        let all = run("exhaustive", "0");
-        assert_eq!(
-            all.iter()
-                .map(|r| (r.doc_id, r.score.to_bits()))
-                .collect::<Vec<_>>(),
-            [(1, 0), (2, 0), (3, 0)]
-        );
-        assert!(run("shortlist", "512").is_empty());
-        assert!(run("auto", "0").is_empty());
-        assert_eq!(run("exhaustive", "512"), all);
+        let hits = entry.search(&query, 10).unwrap();
+        assert_eq!(hits, search(&index, &query, 10).unwrap());
         if docbert_plaid::device::default_device().is_cuda() {
-            assert_eq!(run("auto", "512"), all);
+            assert_eq!(
+                hits.iter()
+                    .map(|r| (r.doc_id, r.score.to_bits()))
+                    .collect::<Vec<_>>(),
+                [(1, 0), (2, 0), (3, 0)]
+            );
         } else {
-            assert!(run("auto", "512").is_empty());
+            assert!(hits.is_empty());
         }
     }
 
@@ -797,19 +803,15 @@ mod tests {
         persistence::save(&index, &dir.plaid_index()).unwrap();
         let first = cached_index(&dir, &cache).unwrap().unwrap();
         // Simulate insufficient headroom without exhausting the device.
-        assert!(first.snapshot(usize::MAX, 512 << 20).unwrap().is_none());
+        assert!(first.snapshot(usize::MAX).unwrap().is_none());
         let q = Tensor::from_slice(
             &[0.4f32, 0.2],
             (1, 2),
             &candle_core::Device::Cpu,
         )
         .unwrap();
-        let policy = SearchPolicy::parse("auto", "512").unwrap();
-        let run =
-            |entry: &CachedIndex| entry.search_with(&q, 3, policy).unwrap();
-        let expected = first
-            .search_with(&q, 3, SearchPolicy::parse("exhaustive", "0").unwrap())
-            .unwrap();
+        let run = |entry: &CachedIndex| entry.search(&q, 3).unwrap();
+        let expected = search(&index, &q, 3).unwrap();
         std::thread::scope(|scope| {
             let workers = (0..4)
                 .map(|_| {
