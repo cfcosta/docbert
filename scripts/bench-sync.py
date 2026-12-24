@@ -72,6 +72,16 @@ def transfer_counts(logs, chunks):
     }
 
 
+def document_pairs(logs):
+    """Older builds do not report overlap. Keep those separate by binary."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", logs)
+    marker = "CUDA document pairs"
+    counts = [int(x) for x in re.findall(marker + r"\s+pairs=(\d+)(?=\s|$)", plain)]
+    if len(counts) != plain.count(marker) or any(n < 1 for n in counts):
+        raise ValueError("invalid CUDA document pair diagnostics")
+    return sum(counts)
+
+
 def run(exe, args):
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
@@ -83,7 +93,10 @@ def run(exe, args):
             HF_HUB_OFFLINE="1",
         )
         if args.default_model:
-            env["DOCBERT_LOG"] = "warn,docbert_core::embedding::cuda=debug"
+            env["DOCBERT_LOG"] = (
+                "warn,docbert_core::embedding::cuda=debug,"
+                "docbert_core::model_manager=debug"
+            )
             del env["DOCBERT_MODEL"]
             env.pop("DOCBERT_EMBEDDING_BATCH_SIZE", None)
         cwd = args.source.parent if args.default_model else None
@@ -121,7 +134,7 @@ def run(exe, args):
         if not count or count != report["config"]["chunk_owners"]["count"]:
             raise ValueError("unexpected owner count")
         transfer = transfer_counts(logs, count) if args.default_model else None
-        return elapsed, report, transfer
+        return elapsed, report, transfer, document_pairs(logs)
 
 
 def main():
@@ -176,7 +189,9 @@ def main():
     for i in range(args.pairs):
         pair = {}
         for key in "ab" if i % 2 == 0 else "ba":
-            elapsed, data, transfer = run(exes[key], args)
+            elapsed, data, transfer, pairs = run(exes[key], args)
+            if result.setdefault("document_pairs", {}).setdefault(key, pairs) != pairs:
+                raise ValueError("CUDA document pair count changed between runs")
             if (
                 transfer is not None
                 and result.setdefault("transfer", transfer) != transfer

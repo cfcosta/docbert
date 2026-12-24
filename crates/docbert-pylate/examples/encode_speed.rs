@@ -453,6 +453,8 @@ fn main() {
         .expect("warmup");
     device.synchronize().expect("sync");
 
+    #[cfg(feature = "cuda")]
+    let before = model.cuda_document_pairs();
     let capture = timed && (dump_path.is_some() || compare_path.is_some());
     let mut measured_docs: Option<Dump> = None;
     let mut measured_queries = vec![];
@@ -497,6 +499,11 @@ fn main() {
         "tokens_per_sec_best": total_tokens as f64 / (best / 1e3),
     });
     add_timings(&mut result, "wall_ms", &wall_ms);
+    #[cfg(feature = "cuda")]
+    {
+        result["cuda_document_pairs"] =
+            (model.cuda_document_pairs() - before).into();
+    }
 
     if bench_queries {
         let queries = build_queries(QUERY_COUNT);

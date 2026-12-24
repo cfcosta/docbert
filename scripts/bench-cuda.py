@@ -83,6 +83,7 @@ def run(exe, mode, flags, dump, cpu_replay=False):
             "submission_batch",
             "docs",
             "total_valid_tokens",
+            "cuda_document_pairs",
             "repeats",
             "rows",
             "centroids",
@@ -217,6 +218,21 @@ def main():
                     output.setdefault("preparation", {}).setdefault(key, []).append(
                         setup
                     )
+                if args.mode == "documents":
+                    count = runtime.pop("cuda_document_pairs", None)
+                    if count is not None and (
+                        type(count) is not int
+                        or count < 0
+                        or count % runtime["repeats"]
+                    ):
+                        raise ValueError("invalid CUDA document pair count")
+                    if (
+                        output.setdefault("document_pairs", {}).setdefault(key, count)
+                        != count
+                    ):
+                        raise ValueError("CUDA document pair count changed")
+                else:
+                    runtime.pop("cuda_document_pairs", None)
                 if output.setdefault("runtime", runtime) != runtime:
                     raise ValueError(f"runtime changed in pair {i + 1}, binary {key}")
                 if output.setdefault("dump_sha256", digest) != digest:

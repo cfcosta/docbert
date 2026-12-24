@@ -17,12 +17,26 @@ spec.loader.exec_module(bench)
 
 
 class Transfer(unittest.TestCase):
-    def test_count_every_packed_chunk_and_include_metadata(self):
+    @staticmethod
+    def load_sync():
         spec = importlib.util.spec_from_file_location(
             "bench_sync", Path(__file__).with_name("bench-sync.py")
         )
         sync = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sync)
+        return sync
+
+    def test_count_only_completed_cuda_pairs(self):
+        sync = self.load_sync()
+        line = "CUDA document pairs \x1b[1mpairs\x1b[0m=2\n"
+        self.assertEqual(sync.document_pairs("other log"), 0)
+        self.assertEqual(sync.document_pairs(line * 2), 4)
+        for malformed in ("", "-2", "0", "2oops"):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                sync.document_pairs(line + line.replace("=2", "=" + malformed))
+
+    def test_count_every_packed_chunk_and_include_metadata(self):
+        sync = self.load_sync()
         line = "CUDA packed pooling inputs documents=2 dense=16 packed=10\n"
         self.assertEqual(
             sync.transfer_counts(line * 2, 4),
@@ -49,9 +63,10 @@ class Transfer(unittest.TestCase):
 
 
 class Encoder(unittest.TestCase):
-    def compare(self, samples, mode="documents", count=3):
+    def compare(self, samples, mode="documents", count=3, pairs=()):
         args = ["bench-cuda.py", mode, __file__, __file__, "2"]
         inputs = iter(samples)
+        diagnostics = iter(pairs)
 
         def encode(cmd):
             cmd[3].write_bytes(b"same output")
@@ -59,6 +74,9 @@ class Encoder(unittest.TestCase):
             data = {"device": "cuda", "checked_samples": count, "repeats": count}
             if mode == "documents":
                 data["wall_ms"] = times
+                n = next(diagnostics, None)
+                if n is not None:
+                    data["cuda_document_pairs"] = n
             elif mode == "index":
                 data.update(times)
             else:
@@ -75,6 +93,17 @@ class Encoder(unittest.TestCase):
         ):
             bench.main()
         return json.loads(report.getvalue())
+
+    def test_preserve_different_dispatch_for_identical_outputs(self):
+        times = [[1, 2, 3]] * 4
+        report = self.compare(times, pairs=[None, 6, 6, None])
+        self.assertEqual(report["document_pairs"], {"a": None, "b": 6})
+        for n in (None, -3, 2, 0, 9, 6.0):
+            with (
+                self.subTest(pairs=n),
+                self.assertRaisesRegex(ValueError, "pair count"),
+            ):
+                self.compare(times, pairs=[None, 6, n, None])
 
     def test_slowest_call_survives_per_process_reduction(self):
         report = self.compare([[1, 2, 50], [2, 3, 1], [1, 2, 3], [4, 5, 6]])

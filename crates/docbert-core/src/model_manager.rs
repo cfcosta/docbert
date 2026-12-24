@@ -514,7 +514,17 @@ impl ModelManager {
         texts: &[String],
     ) -> Result<(Tensor, Vec<u32>)> {
         let model = self.ensure_loaded()?;
-        Ok(model.encode_documents_with_lengths(texts)?)
+        #[cfg(feature = "cuda")]
+        let before = model.cuda_document_pairs();
+        let result = model.encode_documents_with_lengths(texts)?;
+        #[cfg(feature = "cuda")]
+        {
+            let pairs = model.cuda_document_pairs() - before;
+            if pairs > 0 {
+                tracing::debug!(pairs, "CUDA document pairs");
+            }
+        }
+        Ok(result)
     }
 
     /// Encodes a query string into ColBERT token-level embeddings.
