@@ -345,7 +345,7 @@ impl DenseLayer {
 /// calculations based on the ColBERT architecture.
 pub struct ColBERT {
     #[cfg(feature = "cuda")]
-    pub(crate) query_graph: Option<crate::query_graph::Worker>,
+    pub(crate) query_graph: crate::query_graph::QueryGraph,
     pub(crate) model: BaseModel,
     pub(crate) dense_layers: Vec<DenseLayer>,
     pub(crate) tokenizer: Tokenizer,
@@ -479,9 +479,9 @@ impl ColBERT {
 
         // BF16 reduces GEMM traffic and uses tensor cores. It changes
         // embeddings and can change rankings. See docs/cuda-audit.md.
-        // Only ModernBERT is validated in half precision; other
-        // architectures keep F32 unless the caller opts in explicitly.
-        // F16 can overflow outside ±65504. Keep it opt-in.
+        // Preserve an explicit precision for existing indexes. Only
+        // ModernBERT is validated in BF16. F16 can overflow outside
+        // ±65504, so it is never chosen automatically.
         let dtype = dtype.unwrap_or({
             if architectures == "ModernBertModel" && device.is_cuda() {
                 DType::BF16
@@ -544,7 +544,7 @@ impl ColBERT {
                 build_dense_layers(&dense_modules, dtype, device)?;
             Ok(Self {
                 #[cfg(feature = "cuda")]
-                query_graph: None,
+                query_graph: Default::default(),
                 model,
                 dense_layers,
                 tokenizer: tokenizer.clone(),
@@ -902,7 +902,7 @@ impl ColBERT {
         for batch_sentences in sentences.chunks(self.batch_size) {
             let encodings = self.tokenize_inputs(batch_sentences, is_query)?;
             #[cfg(feature = "cuda")]
-            if is_query && sentences.len() == 1 && self.query_graph.is_some() {
+            if is_query && sentences.len() == 1 {
                 if let Some((embedding, len)) =
                     encodings.first().and_then(|e| self.replay_query(e))
                 {

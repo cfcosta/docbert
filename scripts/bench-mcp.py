@@ -201,17 +201,20 @@ def snapshot_bytes(logs, count, budget_mib=512):
 
 
 def graph_dispatch(logs, requests, enabled):
+    # Both judged corpora fit the supported singleton path, including
+    # full-width and truncated queries. Reject any unmeasured fallback.
     launches = logs.count("CUDA query graph replay")
     bypasses = logs.count("CUDA query graph bypass")
     if enabled:
         if (
             logs.count("CUDA query graph enabled") != 1
-            or not launches
-            or launches + bypasses != requests
+            or not requests
+            or launches != requests
+            or bypasses
             or "CUDA query graph disabled" in logs
         ):
             raise ValueError(f"missing CUDA query graph dispatches. {logs[-1500:]}")
-    elif launches or bypasses or "CUDA query graph enabled" in logs:
+    elif "CUDA query graph" in logs:
         raise ValueError("unexpected CUDA query graph activity")
     return {"launches": launches, "bypasses": bypasses}
 

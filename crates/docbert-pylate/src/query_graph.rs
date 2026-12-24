@@ -1,4 +1,4 @@
-//! Optional, model-local CUDA graph for padded GTE singleton queries.
+//! Model-local CUDA graph for GTE singleton queries.
 //!
 //! The graph and all captured pointers stay on one thread, including when
 //! MCP dispatches the next request on a different Tokio worker. Only host
@@ -37,6 +37,16 @@ struct Request {
     reply: mpsc::Sender<Result<Tensor>>,
 }
 
+/// Starting the thread is deferred until a supported singleton arrives.
+/// Keep a failed worker retired for the rest of the model's lifetime.
+#[derive(Default)]
+pub(crate) enum QueryGraph {
+    #[default]
+    Pending,
+    Active(Worker),
+    Unavailable,
+}
+
 pub(crate) struct Worker {
     requests: Option<mpsc::SyncSender<Request>>,
     thread: Option<thread::JoinHandle<()>>,
@@ -56,30 +66,23 @@ impl Drop for Worker {
 }
 
 impl ColBERT {
-    /// Opt into replay for the validated BF16 GTE layout. Other models,
-    /// expansion, explicit streams and non-CUDA devices keep eager encoding.
-    /// Capture happens on the first eligible request.
-    pub fn enable_cuda_query_graph(&mut self) -> Result<bool> {
-        if self.query_graph.is_some() {
-            return Ok(true);
-        }
+    fn start_query_graph(&self) -> Result<QueryGraph> {
         let (BaseModel::ModernBert(model), Device::Cuda(device), [head]) =
             (&self.model, &self.device, self.dense_layers.as_slice())
         else {
-            return Ok(false);
+            return Ok(QueryGraph::Unavailable);
         };
         let stream = device.cuda_stream();
         if self.dtype != DType::BF16
             || self.query_length != WIDTH
             || self.do_query_expansion
-            || !self.query_prompt.is_empty()
             || head.residual.is_some()
             || head.linear.weight().dims() != [DIM, 768]
             || !model.supports_query_graph(WIDTH)
             || stream.cu_stream()
                 != stream.context().per_thread_stream().cu_stream()
         {
-            return Ok(false);
+            return Ok(QueryGraph::Unavailable);
         }
         // The weights may still be loading on this thread's default stream.
         stream.synchronize().w()?;
@@ -105,40 +108,54 @@ impl ColBERT {
                     }
                 }
             })?;
-        self.query_graph = Some(Worker {
+        Ok(QueryGraph::Active(Worker {
             requests: Some(requests),
             thread: Some(thread),
             stream,
             replays: 0,
-        });
-        Ok(true)
+        }))
     }
 
-    /// Successful launches for this model. None means replay is disabled.
+    /// Successful launches on this model, or None before the first launch
+    /// and when the device or model cannot replay queries.
     pub fn cuda_query_graph_replays(&self) -> Option<usize> {
-        self.query_graph.as_ref().map(|w| w.replays)
+        match &self.query_graph {
+            QueryGraph::Active(worker) => Some(worker.replays),
+            _ => None,
+        }
     }
 
     pub(crate) fn replay_query(
         &mut self,
         encoding: &Encoding,
     ) -> Option<(Tensor, u32)> {
-        let worker = self.query_graph.as_mut()?;
-        let device = self.device.as_cuda_device().ok()?;
         if self.dtype != DType::BF16
-            || !Arc::ptr_eq(&worker.stream, &device.cuda_stream())
+            || matches!(self.query_graph, QueryGraph::Unavailable)
         {
             return None;
         }
+        let device = self.device.as_cuda_device().ok()?;
         let (input, valid) =
             pack_input(encoding.get_ids(), encoding.get_attention_mask())?;
+        if matches!(self.query_graph, QueryGraph::Pending) {
+            self.query_graph = self.start_query_graph().unwrap_or_else(|err| {
+                eprintln!("docbert: CUDA query graph unavailable: {err}");
+                QueryGraph::Unavailable
+            });
+        }
+        let QueryGraph::Active(worker) = &mut self.query_graph else {
+            return None;
+        };
+        if !Arc::ptr_eq(&worker.stream, &device.cuda_stream()) {
+            return None;
+        }
         match worker.encode(input) {
             Ok(output) => {
                 worker.replays += 1;
                 Some((output, valid))
             }
             Err(err) => {
-                self.query_graph = None;
+                self.query_graph = QueryGraph::Unavailable;
                 // The caller still has the original encoding. Retry it
                 // eagerly and leave replay off for subsequent queries.
                 eprintln!(
@@ -154,12 +171,10 @@ fn pack_input(ids: &[u32], mask: &[u32]) -> Option<(Vec<u32>, u32)> {
     if ids.len() != WIDTH || mask.len() != WIDTH {
         return None;
     }
-    // A full-width query uses the original unmasked attention kernel.
-    let valid = mask.iter().position(|&x| x == 0)?;
-    if valid == 0
-        || mask[..valid].iter().any(|&x| x != 1)
-        || mask[valid..].iter().any(|&x| x != 0)
-    {
+    // A full-width query uses the same packed strides. Its final key
+    // offset is simply WIDTH. Reject holes and non-binary masks.
+    let valid = mask.iter().take_while(|&&x| x == 1).count();
+    if valid == 0 || mask[valid..].iter().any(|&x| x != 0) {
         return None;
     }
     let mut input = Vec::with_capacity(2 * WIDTH + 2);
@@ -287,7 +302,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn packs_only_nonempty_right_padded_prefixes() {
+    fn packs_nonempty_prefixes_with_or_without_right_padding() {
         let ids = [5; WIDTH];
         let mut mask = [0; WIDTH];
         assert!(pack_input(&ids, &mask).is_none());
@@ -304,7 +319,9 @@ mod tests {
         mask[3] = 2;
         assert!(pack_input(&ids, &mask).is_none());
         mask.fill(1);
-        assert!(pack_input(&ids, &mask).is_none());
+        let (packed, n) = pack_input(&ids, &mask).unwrap();
+        assert_eq!(n, WIDTH as u32);
+        assert_eq!(&packed[2 * WIDTH..], &[0, n]);
     }
 
     fn gte(device: Device) -> ColBERT {
@@ -338,20 +355,43 @@ mod tests {
             "long query ".repeat(128),
         ];
         queries.extend((0..=WIDTH).rev().map(|i| "a ".repeat(i)));
+        for i in 0..64 {
+            queries.push(format!(
+                "paper {i} {}",
+                "attention, retrieval 東京 ação 🦀 ".repeat(12)
+            ));
+        }
+        // An explicit stream cannot use the per-thread capture worker.
+        // Compare with that independent encoder, including padded prefixes.
+        let mut reference = gte(Device::new_cuda_with_stream(0).unwrap());
         let eager: Vec<_> = queries
             .iter()
             .map(|q| {
-                bits(&model.encode(std::slice::from_ref(q), true).unwrap())
+                bits(&reference.encode(std::slice::from_ref(q), true).unwrap())
             })
             .collect();
+        // Prompts are part of the text before tokenization. They require
+        // no separate graph and must not be dropped on replay.
+        let prompt = "Find a paper about ";
+        reference.query_prompt = prompt.into();
+        let prompted = bits(&reference.encode(&queries[..1], true).unwrap());
+        assert_ne!(prompted, eager[0]);
+        assert_eq!(reference.cuda_query_graph_replays(), None);
+        drop(reference);
         assert!(eager.iter().any(|(dims, _)| dims[1] == WIDTH));
         assert!(eager.iter().any(|(dims, _)| dims[1] < WIDTH));
         let pair = &queries[1..3];
         let batch = bits(&model.encode(pair, true).unwrap());
         let docs = bits(&model.encode(pair, false).unwrap());
-        assert!(model.enable_cuda_query_graph().unwrap());
+        assert!(matches!(model.query_graph, QueryGraph::Pending));
+        // Capture with no padding first, then alternate short, full
+        // and truncated inputs on the very same graph.
+        assert_eq!(
+            bits(&model.encode(&queries[4..5], true).unwrap()),
+            eager[4]
+        );
+        assert_eq!(model.cuda_query_graph_replays(), Some(1));
         let mut results = Vec::new();
-        let mut count = 0;
         for (i, q) in queries.iter().enumerate() {
             let mut encode =
                 || model.encode(std::slice::from_ref(q), true).unwrap();
@@ -360,18 +400,20 @@ mod tests {
             } else {
                 encode()
             };
-            count += usize::from(eager[i].0[1] < WIDTH);
-            assert_eq!(model.cuda_query_graph_replays(), Some(count));
+            assert_eq!(model.cuda_query_graph_replays(), Some(i + 2));
             results.push(t);
         }
-        assert!(model.enable_cuda_query_graph().unwrap());
         assert_eq!(bits(&model.encode(pair, true).unwrap()), batch);
         assert_eq!(bits(&model.encode(pair, false).unwrap()), docs);
-        assert_eq!(model.cuda_query_graph_replays(), Some(count));
+        assert_eq!(model.cuda_query_graph_replays(), Some(queries.len() + 1));
         drop(model);
         for (i, (result, expected)) in results.iter().zip(eager).enumerate() {
             assert_eq!(bits(result), expected, "query {i}");
         }
+        let mut model = gte(Device::new_cuda(0).unwrap());
+        model.query_prompt = prompt.into();
+        assert_eq!(bits(&model.encode(&queries[..1], true).unwrap()), prompted);
+        assert_eq!(model.cuda_query_graph_replays(), Some(1));
     }
 
     #[test]
@@ -391,19 +433,20 @@ mod tests {
         let mut model = gte(device);
         let query = ["same input".into()];
         let expected = bits(&model.encode(&query, true).unwrap());
-        assert!(model.enable_cuda_query_graph().unwrap());
-        assert_eq!(
-            bits(&model.encode(&["another".into()], true).unwrap()).0[0],
-            1
+        assert_ne!(
+            bits(&model.encode(&["another".into()], true).unwrap()),
+            expected
         );
-        assert_eq!(model.cuda_query_graph_replays(), Some(1));
-        model.query_graph.as_mut().unwrap().requests.take();
-        assert_eq!(bits(&model.encode(&query, true).unwrap()), expected);
-        assert_eq!(model.cuda_query_graph_replays(), None);
-        assert_eq!(bits(&model.encode(&query, true).unwrap()), expected);
-        assert!(model.enable_cuda_query_graph().unwrap());
-        assert_eq!(bits(&model.encode(&query, true).unwrap()), expected);
-        assert_eq!(model.cuda_query_graph_replays(), Some(1));
+        assert_eq!(model.cuda_query_graph_replays(), Some(2));
+        let QueryGraph::Active(worker) = &mut model.query_graph else {
+            panic!("the first padded query should start a worker")
+        };
+        worker.requests.take();
+        for _ in 0..2 {
+            assert_eq!(bits(&model.encode(&query, true).unwrap()), expected);
+            assert!(matches!(model.query_graph, QueryGraph::Unavailable));
+            assert_eq!(model.cuda_query_graph_replays(), None);
+        }
     }
 
     #[test]
@@ -411,18 +454,27 @@ mod tests {
     fn unsupported_settings_stay_eager() {
         let mut model = gte(Device::new_cuda(0).unwrap());
         model.do_query_expansion = true;
-        assert!(!model.enable_cuda_query_graph().unwrap());
+        assert!(matches!(
+            model.start_query_graph().unwrap(),
+            QueryGraph::Unavailable
+        ));
         model.do_query_expansion = false;
-        model.query_prompt.push('x');
-        assert!(!model.enable_cuda_query_graph().unwrap());
-        model.query_prompt.clear();
         model.query_length -= 1;
-        assert!(!model.enable_cuda_query_graph().unwrap());
+        assert!(matches!(
+            model.start_query_graph().unwrap(),
+            QueryGraph::Unavailable
+        ));
         model.query_length = WIDTH;
         model.dtype = DType::F16;
-        assert!(!model.enable_cuda_query_graph().unwrap());
+        assert!(matches!(
+            model.start_query_graph().unwrap(),
+            QueryGraph::Unavailable
+        ));
         drop(model);
-        let mut model = gte(Device::new_cuda_with_stream(0).unwrap());
-        assert!(!model.enable_cuda_query_graph().unwrap());
+        let model = gte(Device::new_cuda_with_stream(0).unwrap());
+        assert!(matches!(
+            model.start_query_graph().unwrap(),
+            QueryGraph::Unavailable
+        ));
     }
 }

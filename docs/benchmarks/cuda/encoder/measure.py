@@ -1,4 +1,4 @@
-"""Compare GTE BF16 queries with one CUDA graph in a disposable build."""
+"""Compare automatic GTE BF16 replay with a separate pre-replay build."""
 
 import argparse
 import gzip
@@ -16,6 +16,7 @@ from latency import percentiles_ms
 from scifact import DATASETS, read_archive
 
 MODEL = json.loads((ROOT / "docs/benchmarks/release/builds.json").read_text())["model"]
+PREFIXES = "scifact-prefixes"
 
 
 def sha256(path):
@@ -35,12 +36,21 @@ def stats(times):
 
 def summarize(report):
     dataset = report["dataset"]
-    digest, _, n, _ = DATASETS[dataset]
+    if dataset == PREFIXES:
+        digest, n, _, _ = DATASETS["scifact"]
+    else:
+        digest, _, n, _ = DATASETS[dataset]
     if (report["archive"], report["model"]) != (digest, MODEL["model"]):
         raise ValueError("unexpected fixture")
     lengths = report["lengths"]
     if len(lengths) != n or not all(1 <= x <= 48 for x in lengths):
         raise ValueError("invalid query lengths")
+    if dataset == PREFIXES and lengths.count(48) < n * 0.95:
+        raise ValueError("expected full-width queries in the paper prefix check")
+    if "executables" in report:
+        a, b = (report["executables"][s] for s in "ab")
+        if (a == b) != report["control"]:
+            raise ValueError("invalid build identities")
     pairs = report["pairs"]
     if len(pairs) < 2 or len(pairs) % 2:
         raise ValueError("need an even number of pairs")
@@ -48,8 +58,14 @@ def summarize(report):
         if "".join(pair) != ("ab", "ba")[i % 2]:
             raise ValueError("incorrect process order")
         for side, run in pair.items():
-            if run["graph"] != (side == "b" and not report["control"]):
-                raise ValueError("unexpected graph dispatch")
+            if "executables" in report:
+                if run["graph"] != (side == "b" or report["control"]):
+                    raise ValueError("unexpected automatic dispatch")
+                expected = 2 * n if run["graph"] else 0
+                if run["launches"] != expected:
+                    raise ValueError("unexpected number of launches")
+            elif run["graph"] != (side == "b" and not report["control"]):
+                raise ValueError("unexpected historical dispatch")
             if run["sha256"] != report["dump_sha256"]:
                 raise ValueError("changed output")
             if len(run["ns"]) != 2 or any(
@@ -106,14 +122,22 @@ def measure(args):
     for name, expected in MODEL["model_files"].items():
         if sha256(args.model / name) != expected:
             raise ValueError(f"unexpected {name}")
-    _, queries, judgments = read_archive(args.archive, args.dataset)
-    texts = [queries[k] for k in sorted(judgments)]
+    dataset = "scifact" if args.dataset == PREFIXES else args.dataset
+    corpus, queries, judgments = read_archive(args.archive, dataset)
+    # Exercise the 48-token limit with real text. Keep this workload
+    # separate from judged queries and never use it to report recall.
+    if args.dataset == PREFIXES:
+        texts = [corpus[k][:640] for k in sorted(corpus)]
+    else:
+        texts = [queries[k] for k in sorted(judgments)]
+    builds = {"a": args.baseline or args.binary, "b": args.binary}
+    executables = {key: sha256(exe) for key, exe in builds.items()}
     report = {
         "dataset": args.dataset,
-        "archive": DATASETS[args.dataset][0],
+        "archive": DATASETS[dataset][0],
         "model": MODEL["model"],
-        "executable": sha256(args.binary),
-        "control": args.control,
+        "executables": executables,
+        "control": executables["a"] == executables["b"],
         "pairs": [],
     }
     with tempfile.TemporaryDirectory() as tmp:
@@ -122,10 +146,9 @@ def measure(args):
         for i in range(args.pairs):
             pair = {}
             for side in ("ab", "ba")[i % 2]:
-                graph = side == "b" and not args.control
-                mode = "graph" if graph else "eager"
+                graph = side == "b" or report["control"]
                 run = json.loads(
-                    subprocess.check_output([args.binary, args.model, path, mode, dump])
+                    subprocess.check_output([builds[side], args.model, path, dump])
                 )
                 lengths = run.pop("lengths")
                 if report.setdefault("lengths", lengths) != lengths:
@@ -144,7 +167,7 @@ def measure(args):
             print(
                 args.dataset,
                 i + 1,
-                {s: stats(r["ns"][1])["p50_ms"] for s, r in pair.items()},
+                {s: percentiles_ms(r["ns"][1], ns=True) for s, r in pair.items()},
                 file=sys.stderr,
                 flush=True,
             )
@@ -161,11 +184,15 @@ def main():
     run = modes.add_parser("run")
     run.add_argument("binary", type=Path)
     run.add_argument("model", type=Path)
-    run.add_argument("dataset", choices=DATASETS)
+    run.add_argument("dataset", choices=[*DATASETS, PREFIXES])
     run.add_argument("archive", type=Path)
     run.add_argument("out", type=Path)
     run.add_argument("--pairs", type=int, default=12)
-    run.add_argument("--control", action="store_true")
+    run.add_argument(
+        "--baseline",
+        type=Path,
+        help="same driver with the previous eager encoder (omit for a same-build control)",
+    )
     verify = modes.add_parser("verify")
     verify.add_argument("reports", nargs="+", type=Path)
     args = parser.parse_args()

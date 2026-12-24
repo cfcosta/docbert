@@ -35,11 +35,9 @@ spec.loader.exec_module(reload_check)
 
 class GraphDispatch(unittest.TestCase):
     def test_reject_silent_fallback_and_activity_in_control(self):
-        messages = (
-            "CUDA query graph enabled\nCUDA query graph replay\nCUDA query graph bypass"
-        )
+        messages = "CUDA query graph enabled" + "\nCUDA query graph replay" * 2
         self.assertEqual(
-            bench.graph_dispatch(messages, 2, True), {"launches": 1, "bypasses": 1}
+            bench.graph_dispatch(messages, 2, True), {"launches": 2, "bypasses": 0}
         )
         self.assertEqual(
             bench.graph_dispatch("", 2, False), {"launches": 0, "bypasses": 0}
@@ -47,8 +45,9 @@ class GraphDispatch(unittest.TestCase):
         for logs in [
             "",
             messages + "\nCUDA query graph disabled",
-            messages.replace("replay", "bypass"),
-            messages.replace("bypass", "unknown"),
+            messages + "\nCUDA query graph bypass",
+            messages.replace("replay", "bypass", 1),
+            messages.replace("replay", "unknown", 1),
         ]:
             with self.assertRaisesRegex(ValueError, "missing CUDA"):
                 bench.graph_dispatch(logs, 2, True)
