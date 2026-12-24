@@ -1,7 +1,15 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    let kernels = ["geglu", "residual_norm", "rope_pair", "scaled_softmax"];
+    let kernels = [
+        "geglu",
+        "gemm_m48",
+        "l2norm_mask",
+        "query_attn",
+        "residual_norm",
+        "rope_pair",
+        "scaled_softmax",
+    ];
     println!("cargo::rerun-if-changed=build.rs");
     for kernel in kernels {
         println!("cargo::rerun-if-changed=src/kernels/{kernel}.cu");

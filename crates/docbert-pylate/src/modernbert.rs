@@ -393,7 +393,11 @@ impl ModernBertAttention {
     ) -> Result<Tensor> {
         let xs = hidden_states.clone();
         let (b, seq_len, d) = xs.dims3()?;
-        let qkv = xs.apply(&self.qkv)?;
+        let qkv = match crate::gemm_m48_cuda::try_gemm_m48_k768(&xs, &self.qkv)?
+        {
+            Some(qkv) => qkv,
+            None => xs.apply(&self.qkv)?,
+        };
 
         let (q, k, v) = self.split_qkv(&qkv)?;
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
@@ -440,7 +444,13 @@ impl ModernBertAttention {
         local_window: Option<usize>,
     ) -> Result<Tensor> {
         let (total_tokens, d) = packed_hidden_states.dims2()?;
-        let qkv = packed_hidden_states.apply(&self.qkv)?;
+        let qkv = match crate::gemm_m48_cuda::try_gemm_m48_k768(
+            packed_hidden_states,
+            &self.qkv,
+        )? {
+            Some(qkv) => qkv,
+            None => packed_hidden_states.apply(&self.qkv)?,
+        };
 
         let (q, k, v) = self.split_qkv(&qkv.unsqueeze(0)?)?;
         let v = v.squeeze(0)?;
@@ -493,10 +503,28 @@ impl ModernBertAttention {
         local_window: Option<usize>,
     ) -> Result<Tensor> {
         let (b, seq_len, d) = hidden_states.dims3()?;
-        let qkv = hidden_states.apply(&self.qkv)?;
+        let qkv = match crate::gemm_m48_cuda::try_gemm_m48_k768(
+            hidden_states,
+            &self.qkv,
+        )? {
+            Some(qkv) => qkv,
+            None => hidden_states.apply(&self.qkv)?,
+        };
 
         let (q, k, v) = self.split_qkv(&qkv)?;
         let (q, k) = self.rotary_emb.apply_rotary_emb_thd(&q, &k)?;
+        if local_window.is_none() && b == 1 && seq_len == 48 {
+            if let Some(xs) = crate::query_attn_cuda::try_singleton_query_attn(
+                &q.squeeze(0)?,
+                &k.squeeze(0)?,
+                &v.squeeze(0)?,
+                seqlens_k,
+                self.score_scale(),
+            )? {
+                let xs = xs.reshape((b, seq_len, d))?;
+                return xs.apply(&self.proj);
+            }
+        }
         let q = q.reshape((
             b * seq_len,
             self.num_attention_heads,
@@ -905,6 +933,9 @@ fn pack_varlen_bsd(xs: &Tensor, valid_lens: &[usize]) -> Result<Tensor> {
 /// valid prefix only.
 #[cfg(feature = "cuda")]
 fn pack_varlen_thd(xs: &Tensor, valid_lens: &[usize]) -> Result<Tensor> {
+    if let [len] = valid_lens {
+        return xs.squeeze(0)?.narrow(0, 0, *len);
+    }
     let mut packed = Vec::with_capacity(valid_lens.len());
     for (batch_idx, &len) in valid_lens.iter().enumerate() {
         packed.push(xs.i(batch_idx)?.narrow(0, 0, len)?);
@@ -1274,7 +1305,7 @@ impl ModernBert {
         {
             return self.forward(xs, &Self::prefix_mask(xs, valid_lens)?);
         }
-        self.forward_query_flash(xs, valid_lens, window, None)
+        self.forward_query_flash(xs, valid_lens, window, None, None)
     }
 
     #[cfg(feature = "cuda")]
@@ -1294,19 +1325,26 @@ impl ModernBert {
     }
 
     /// A single sequence starts at offset zero. Keep K and V at their
-    /// padded strides and let FlashAttention read the true end on device.
+    /// padded strides and let attention read the true end on device.
     /// This is valid only when every local window covers the whole query.
     #[cfg(feature = "cuda")]
     pub(crate) fn forward_graph_query(
         &self,
         xs: &Tensor,
+        query_offsets: &Tensor,
         key_offsets: &Tensor,
     ) -> Result<Tensor> {
         let (batch, width) = xs.dims2()?;
         if batch != 1 || !self.supports_query_graph(width) {
             candle_core::bail!("unsupported query graph shape")
         }
-        self.forward_query_flash(xs, &[width], None, Some(key_offsets))
+        self.forward_query_flash(
+            xs,
+            &[width],
+            None,
+            Some(query_offsets),
+            Some(key_offsets),
+        )
     }
 
     #[cfg(feature = "cuda")]
@@ -1315,12 +1353,18 @@ impl ModernBert {
         xs: &Tensor,
         valid_lens: &[usize],
         window: Option<usize>,
+        query_offsets: Option<&Tensor>,
         key_offsets: Option<&Tensor>,
     ) -> Result<Tensor> {
         let (batch, seq_len) = xs.dims2()?;
         let mut xs = xs.apply(&self.word_embeddings)?.apply(&self.norm)?;
-        let uniform_q = vec![seq_len; batch];
-        let (seqlens_q, _) = cumulative_seqlens(&uniform_q, xs.device())?;
+        let seqlens_q = match query_offsets {
+            Some(offsets) => offsets.clone(),
+            None => {
+                let uniform_q = vec![seq_len; batch];
+                cumulative_seqlens(&uniform_q, xs.device())?.0
+            }
+        };
         let (seqlens_k, max_seqlen_k) = match key_offsets {
             Some(offsets) => (offsets.clone(), seq_len),
             None => cumulative_seqlens(valid_lens, xs.device())?,

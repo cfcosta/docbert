@@ -66,7 +66,18 @@ pub(crate) fn normalize_and_mask_padded(
     embeddings: &Tensor,
     attention_mask: &Tensor,
 ) -> Result<Tensor, candle_core::Error> {
-    let normalized = normalize_l2(embeddings)?;
+    #[cfg(feature = "cuda")]
+    if let Some(masked) =
+        crate::l2norm_cuda::try_l2norm_masked(embeddings, attention_mask)?
+    {
+        return Ok(masked);
+    }
+    let embeddings = if embeddings.dtype() == DType::BF16 {
+        embeddings.to_dtype(DType::F32)?
+    } else {
+        embeddings.clone()
+    };
+    let normalized = normalize_l2(&embeddings)?;
     let mask = attention_mask.to_dtype(normalized.dtype())?.unsqueeze(2)?;
     normalized.broadcast_mul(&mask)
 }
@@ -305,7 +316,7 @@ pub(crate) struct DenseLayer {
 }
 
 impl DenseLayer {
-    pub(crate) fn project_all(
+    pub(crate) fn project_raw(
         layers: &[Self],
         token_embeddings: &Tensor,
     ) -> candle_core::Result<Tensor> {
@@ -317,10 +328,17 @@ impl DenseLayer {
         for layer in iter {
             out = layer.forward(&out)?;
         }
+        Ok(out)
+    }
+
+    pub(crate) fn project_all(
+        layers: &[Self],
+        token_embeddings: &Tensor,
+    ) -> candle_core::Result<Tensor> {
         // Everything downstream (normalization, MaxSim, storage) contracts
         // on F32 embeddings; a half-precision trunk ends here. No-op clone
         // when the trunk already runs in F32.
-        out.to_dtype(DType::F32)
+        Self::project_raw(layers, token_embeddings)?.to_dtype(DType::F32)
     }
 
     /// Applies the dense layer: `linear(x) + residual(x)` when residual is
@@ -510,7 +528,18 @@ impl ColBERT {
         is_query: bool,
     ) -> Result<Tensor, candle_core::Error> {
         if is_query && self.do_query_expansion {
-            normalize_l2(projected_embeddings).map_err(candle_core::Error::from)
+            #[cfg(feature = "cuda")]
+            if let Some(normalized) =
+                crate::l2norm_cuda::try_l2norm_unmasked(projected_embeddings)?
+            {
+                return Ok(normalized);
+            }
+            let embeddings = if projected_embeddings.dtype() == DType::BF16 {
+                projected_embeddings.to_dtype(DType::F32)?
+            } else {
+                projected_embeddings.clone()
+            };
+            normalize_l2(&embeddings).map_err(candle_core::Error::from)
         } else {
             normalize_mask_and_truncate_right_padded(
                 projected_embeddings,
@@ -816,6 +845,15 @@ impl ColBERT {
                 token_embeddings.contiguous()?
             };
 
+            #[cfg(feature = "cuda")]
+            let projected_embeddings = if token_embeddings.device().is_cuda()
+                && token_embeddings.dtype() == DType::BF16
+            {
+                DenseLayer::project_raw(&self.dense_layers, &token_embeddings)?
+            } else {
+                self.project(&token_embeddings)?
+            };
+            #[cfg(not(feature = "cuda"))]
             let projected_embeddings = self.project(&token_embeddings)?;
 
             let final_embeddings = self.finalize_embeddings(
@@ -935,6 +973,15 @@ impl ColBERT {
         } else {
             token_embeddings.contiguous()?
         };
+        #[cfg(feature = "cuda")]
+        let projected_embeddings = if token_embeddings.device().is_cuda()
+            && token_embeddings.dtype() == DType::BF16
+        {
+            DenseLayer::project_raw(dense_layers, &token_embeddings)?
+        } else {
+            DenseLayer::project_all(dense_layers, &token_embeddings)?
+        };
+        #[cfg(not(feature = "cuda"))]
         let projected_embeddings =
             DenseLayer::project_all(dense_layers, &token_embeddings)?;
         self.finalize_embeddings(
@@ -1036,11 +1083,6 @@ impl ColBERT {
             (self.document_prefix.as_str(), self.document_length)
         };
 
-        let texts_with_prefix: Vec<_> = texts
-            .iter()
-            .map(|text| format!("{}{}", prefix, text))
-            .collect();
-
         let _ = self.tokenizer.with_truncation(Some(
             tokenizers::TruncationParams {
                 max_length,
@@ -1063,6 +1105,23 @@ impl ColBERT {
         };
         self.tokenizer.with_padding(Some(padding_params));
 
+        if let [single] = texts {
+            let text_with_prefix = if prefix.is_empty() {
+                single.as_str()
+            } else {
+                // Allocate only when a prefix is configured.
+                let prefixed = format!("{prefix}{single}");
+                return Ok(vec![self.tokenizer.encode_fast(prefixed, true)?]);
+            };
+            return Ok(vec![
+                self.tokenizer.encode_fast(text_with_prefix, true)?,
+            ]);
+        }
+
+        let texts_with_prefix: Vec<_> = texts
+            .iter()
+            .map(|text| format!("{}{}", prefix, text))
+            .collect();
         Ok(self.tokenizer.encode_batch_fast(texts_with_prefix, true)?)
     }
 }

@@ -28,7 +28,7 @@ thread_local! {
     };
 }
 
-fn is_supported_device(input: &Tensor) -> bool {
+pub(crate) fn is_supported_device(input: &Tensor) -> bool {
     let Ok(device) = input.device().as_cuda_device() else {
         return false;
     };
@@ -100,6 +100,11 @@ pub(crate) fn project_geglu(
             crate::geglu_cuda::apply_geglu(&input.apply(projection)?)?;
         compare_real_activations(input, projection.weight(), &expected)?;
         return Ok(expected);
+    }
+    if let Some(output) =
+        crate::gemm_m48_cuda::try_fused_wi_geglu_m48(input, projection)?
+    {
+        return Ok(output);
     }
     if projection.bias().is_none()
         && can_apply_dual_geglu(input, projection.weight())

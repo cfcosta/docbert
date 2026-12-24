@@ -1,20 +1,23 @@
 //! Model-local CUDA graph for GTE singleton queries.
 //!
-//! The graph and all captured pointers stay on one thread, including when
-//! MCP dispatches the next request on a different Tokio worker. Only host
-//! token IDs and a completed, independently owned result cross that boundary.
+//! All captured buffers live inside `Slot` (no thread-local HtoD cache), so
+//! the graph runs directly on the caller's thread without a worker-thread hop
+//! even when MCP dispatches requests across different Tokio workers.
 
-use std::{
-    sync::{Arc, mpsc},
-    thread,
-};
+use std::sync::Arc;
 
 use candle_core::{
+    CpuStorage,
+    CudaStorage,
     DType,
     Device,
+    InplaceOp1,
+    Layout,
     Result,
     Tensor,
+    backend::BackendStorage,
     cuda_backend::{
+        CudaStorageSlice,
         WrapErr,
         cudarc::driver::{CudaGraph, CudaStream, sys},
     },
@@ -25,43 +28,107 @@ use crate::{
     BaseModel,
     ColBERT,
     ColbertError,
+    l2norm_cuda,
     model::{DenseLayer, normalize_and_mask_padded},
     modernbert::ModernBert,
 };
 
 const WIDTH: usize = 48;
 const DIM: usize = 128;
+const PACKED_U32S: usize = 2 * WIDTH + 4;
 
-struct Request {
-    input: Vec<u32>,
-    reply: mpsc::Sender<Result<Tensor>>,
-}
-
-/// Starting the thread is deferred until a supported singleton arrives.
-/// Keep a failed worker retired for the rest of the model's lifetime.
+/// Graph capture is deferred until the first eligible singleton arrives.
+/// Keep a failed graph retired for the rest of the model's lifetime.
 #[derive(Default)]
 pub(crate) enum QueryGraph {
     #[default]
     Pending,
-    Active(Worker),
+    Active(Box<QueryRunner>),
     Unavailable,
 }
 
-pub(crate) struct Worker {
-    requests: Option<mpsc::SyncSender<Request>>,
-    thread: Option<thread::JoinHandle<()>>,
+/// Owns a `CudaGraph` with explicit CUDA context binding on `Drop`.
+///
+/// `CudaGraph` is `!Send`/`!Sync` because `CUgraphExec` is not internally
+/// synchronized and `CudaGraph::drop` omits `bind_to_thread()`. `SendGraph`
+/// exposes only `&mut self` access (`launch` and `Drop`), so sharing
+/// `&SendGraph` across threads cannot touch the underlying CUDA handles,
+/// while exclusive `&mut` calls serialize every CUDA graph operation and bind
+/// the CUDA context first.
+struct SendGraph {
+    graph: Option<CudaGraph>,
     stream: Arc<CudaStream>,
-    replays: usize,
 }
 
-impl Drop for Worker {
+// SAFETY: No thread-local pointers are captured in the graph, and `launch` /
+// `Drop` bind the CUDA primary context to the active thread before calling CUDA.
+unsafe impl Send for SendGraph {}
+// SAFETY: `SendGraph` has private fields and no `&self` methods touching
+// `CudaGraph`, so shared references cannot access the graph concurrently.
+unsafe impl Sync for SendGraph {}
+
+impl SendGraph {
+    fn launch(&mut self) -> Result<()> {
+        self.graph
+            .as_ref()
+            .expect("graph alive until Drop")
+            .launch()
+            .w()
+    }
+}
+
+impl Drop for SendGraph {
     fn drop(&mut self) {
-        // Close the channel before waiting. The worker drops the graph
-        // before its weight references and thread-local constant cache.
-        self.requests.take();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let _ = self.stream.context().bind_to_thread();
+        self.graph.take();
+    }
+}
+
+struct Slot {
+    graph: SendGraph,
+    input: Tensor,
+    output: Tensor,
+}
+
+pub(crate) struct QueryRunner {
+    // Drop the captured graph before the weight tensors it references.
+    slot: Option<Slot>,
+    encoder: ModernBert,
+    projection: DenseLayer,
+    device: Device,
+    stream: Arc<CudaStream>,
+    replays: usize,
+    #[cfg(test)]
+    fail_next: bool,
+}
+
+struct UploadU32<'a>(&'a [u32; PACKED_U32S]);
+
+impl InplaceOp1 for UploadU32<'_> {
+    fn name(&self) -> &'static str {
+        "docbert_query_upload_u32"
+    }
+
+    fn cpu_fwd(&self, _: &mut CpuStorage, _: &Layout) -> Result<()> {
+        candle_core::bail!("query upload CUDA op received CPU storage")
+    }
+
+    fn cuda_fwd(
+        &self,
+        storage: &mut CudaStorage,
+        layout: &Layout,
+    ) -> Result<()> {
+        if !layout.is_contiguous() || layout.dims() != [PACKED_U32S] {
+            candle_core::bail!("unexpected query input buffer layout")
         }
+        let stream = storage.device().cuda_stream();
+        let CudaStorageSlice::U32(slice) = &mut storage.slice else {
+            candle_core::bail!("query input buffer must be U32")
+        };
+        let mut dst = slice.slice_mut(
+            layout.start_offset()..layout.start_offset() + PACKED_U32S,
+        );
+        stream.memcpy_htod(self.0.as_slice(), &mut dst).w()
     }
 }
 
@@ -84,43 +151,25 @@ impl ColBERT {
         {
             return Ok(QueryGraph::Unavailable);
         }
-        // The weights may still be loading on this thread's default stream.
-        stream.synchronize().w()?;
-        let encoder = model.clone();
-        let projection = head.clone();
-        let device = self.device.clone();
-        let (requests, queue) = mpsc::sync_channel::<Request>(0);
-        let thread = thread::Builder::new()
-            .name("docbert-query".into())
-            .spawn(move || {
-                let mut slot = None;
-                for request in queue {
-                    let result = run(
-                        &encoder,
-                        &projection,
-                        &device,
-                        &mut slot,
-                        request.input,
-                    );
-                    let failed = result.is_err();
-                    if request.reply.send(result).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
-        Ok(QueryGraph::Active(Worker {
-            requests: Some(requests),
-            thread: Some(thread),
+        // The weights may still be loading on another thread's per-thread stream.
+        stream.context().synchronize().w()?;
+        Ok(QueryGraph::Active(Box::new(QueryRunner {
+            slot: None,
+            encoder: model.clone(),
+            projection: head.clone(),
+            device: self.device.clone(),
             stream,
             replays: 0,
-        }))
+            #[cfg(test)]
+            fail_next: false,
+        })))
     }
 
     /// Successful launches on this model, or None before the first launch
     /// and when the device or model cannot replay queries.
     pub fn cuda_query_graph_replays(&self) -> Option<usize> {
         match &self.query_graph {
-            QueryGraph::Active(worker) => Some(worker.replays),
+            QueryGraph::Active(runner) => Some(runner.replays),
             _ => None,
         }
     }
@@ -143,15 +192,15 @@ impl ColBERT {
                 QueryGraph::Unavailable
             });
         }
-        let QueryGraph::Active(worker) = &mut self.query_graph else {
+        let QueryGraph::Active(runner) = &mut self.query_graph else {
             return None;
         };
-        if !Arc::ptr_eq(&worker.stream, &device.cuda_stream()) {
+        if !Arc::ptr_eq(&runner.stream, &device.cuda_stream()) {
             return None;
         }
-        match worker.encode(input) {
+        match runner.encode(&input, valid as usize) {
             Ok(output) => {
-                worker.replays += 1;
+                runner.replays += 1;
                 Some((output, valid))
             }
             Err(err) => {
@@ -167,7 +216,7 @@ impl ColBERT {
     }
 }
 
-fn pack_input(ids: &[u32], mask: &[u32]) -> Option<(Vec<u32>, u32)> {
+fn pack_input(ids: &[u32], mask: &[u32]) -> Option<([u32; PACKED_U32S], u32)> {
     if ids.len() != WIDTH || mask.len() != WIDTH {
         return None;
     }
@@ -177,57 +226,54 @@ fn pack_input(ids: &[u32], mask: &[u32]) -> Option<(Vec<u32>, u32)> {
     if valid == 0 || mask[valid..].iter().any(|&x| x != 0) {
         return None;
     }
-    let mut input = Vec::with_capacity(2 * WIDTH + 2);
-    input.extend_from_slice(ids);
-    input.extend_from_slice(mask);
-    input.extend([0, valid as u32]);
+    let mut input = [0u32; PACKED_U32S];
+    input[..WIDTH].copy_from_slice(ids);
+    input[WIDTH..2 * WIDTH].copy_from_slice(mask);
+    input[2 * WIDTH] = 0;
+    input[2 * WIDTH + 1] = WIDTH as u32;
+    input[2 * WIDTH + 2] = 0;
+    input[2 * WIDTH + 3] = valid as u32;
     Some((input, valid as u32))
 }
 
-impl Worker {
+impl QueryRunner {
     fn encode(
-        &self,
-        input: Vec<u32>,
+        &mut self,
+        input: &[u32; PACKED_U32S],
+        len: usize,
     ) -> std::result::Result<Tensor, ColbertError> {
-        let stopped =
-            || ColbertError::Operation("CUDA query worker stopped".into());
-        let (reply, receiver) = mpsc::channel();
-        self.requests
-            .as_ref()
-            .ok_or_else(stopped)?
-            .send(Request { input, reply })
-            .map_err(|_| stopped())?;
-        Ok(receiver.recv().map_err(|_| stopped())??)
+        #[cfg(test)]
+        if self.fail_next {
+            self.fail_next = false;
+            return Err(ColbertError::Operation(
+                "forced query graph failure".into(),
+            ));
+        }
+        self.stream.context().bind_to_thread().w()?;
+        let cached = if let Some(slot) = self.slot.as_mut() {
+            slot.input.inplace_op1(&UploadU32(input))?;
+            slot
+        } else {
+            let input_tensor = Tensor::from_slice(
+                input.as_slice(),
+                PACKED_U32S,
+                &self.device,
+            )?;
+            self.slot.insert(Slot::capture(
+                &self.encoder,
+                &self.projection,
+                input_tensor,
+                &self.stream,
+            )?)
+        };
+        cached.graph.launch()?;
+        // Copy only the valid prefix (len * 128 floats), not all 48 rows.
+        let output = cached.output.narrow(1, 0, len)?.force_contiguous()?;
+        // Complete both graph execution and the copy before returning so the
+        // result is safe on any thread/stream and slot buffers are idle.
+        self.stream.synchronize().w()?;
+        Ok(output)
     }
-}
-
-struct Slot {
-    graph: CudaGraph,
-    input: Tensor,
-    output: Tensor,
-}
-
-fn run(
-    model: &ModernBert,
-    projection: &DenseLayer,
-    device: &Device,
-    slot: &mut Option<Slot>,
-    input: Vec<u32>,
-) -> Result<Tensor> {
-    let stream = device.as_cuda_device()?.cuda_stream();
-    let len = input[2 * WIDTH + 1] as usize;
-    let input = Tensor::from_vec(input, 2 * WIDTH + 2, device)?;
-    let cached = if let Some(slot) = slot.as_ref() {
-        slot.input.slice_set(&input, 0, 0)?;
-        slot
-    } else {
-        slot.insert(Slot::capture(model, projection, input, &stream)?)
-    };
-    cached.graph.launch().w()?;
-    let output = cached.output.copy()?.narrow(1, 0, len)?;
-    // The consumer may be using a different per-thread stream.
-    stream.synchronize().w()?;
-    Ok(output)
 }
 
 impl Slot {
@@ -243,23 +289,33 @@ impl Slot {
         }
         let ids = input.narrow(0, 0, WIDTH)?.unsqueeze(0)?;
         let mask = input.narrow(0, WIDTH, WIDTH)?.unsqueeze(0)?;
-        let key_offsets = input.narrow(0, 2 * WIDTH, 2)?;
+        let query_offsets = input.narrow(0, 2 * WIDTH, 2)?;
+        let key_offsets = input.narrow(0, 2 * WIDTH + 2, 2)?;
         let output =
             Tensor::zeros((1, WIDTH, DIM), DType::F32, input.device())?;
         let forward = || -> Result<()> {
-            let hidden = model.forward_graph_query(&ids, &key_offsets)?;
-            let projected = DenseLayer::project_all(
+            let hidden = model.forward_graph_query(
+                &ids,
+                &query_offsets,
+                &key_offsets,
+            )?;
+            let projected = DenseLayer::project_raw(
                 std::slice::from_ref(projection),
                 &hidden,
             )?;
-            output.slice_set(
-                &normalize_and_mask_padded(&projected, &mask)?,
-                0,
-                0,
-            )
+            if !l2norm_cuda::try_l2norm_mask_into(&output, &projected, &mask)? {
+                let projected = projected.to_dtype(DType::F32)?;
+                output.slice_set(
+                    &normalize_and_mask_padded(&projected, &mask)?,
+                    0,
+                    0,
+                )?;
+            }
+            Ok(())
         };
-        // Only constant shape metadata is cached. The single input
-        // buffer supplies all request-specific data on every launch.
+        // Cache constant kernel metadata (such as index_select dims/strides)
+        // in Candle's process-global CUDA_PARAM_CACHE instead of capturing
+        // transient host-stack HtoD copies.
         let _constants = input
             .device()
             .as_cuda_device()?
@@ -267,8 +323,12 @@ impl Slot {
         forward()?;
         stream.synchronize().w()?;
         let graph = capture_graph(stream, forward)?;
+        graph.upload().w()?;
         Ok(Self {
-            graph,
+            graph: SendGraph {
+                graph: Some(graph),
+                stream: Arc::clone(stream),
+            },
             input,
             output,
         })
@@ -299,6 +359,8 @@ fn capture_graph(
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -311,7 +373,7 @@ mod tests {
         assert_eq!(n, 7);
         assert_eq!(&packed[..WIDTH], &ids);
         assert_eq!(&packed[WIDTH..2 * WIDTH], &mask);
-        assert_eq!(&packed[2 * WIDTH..], &[0, n]);
+        assert_eq!(&packed[2 * WIDTH..], &[0, WIDTH as u32, 0, n]);
         assert!(pack_input(&ids[1..], &mask).is_none());
         assert!(pack_input(&ids, &mask[1..]).is_none());
         mask[3] = 0;
@@ -321,7 +383,7 @@ mod tests {
         mask.fill(1);
         let (packed, n) = pack_input(&ids, &mask).unwrap();
         assert_eq!(n, WIDTH as u32);
-        assert_eq!(&packed[2 * WIDTH..], &[0, n]);
+        assert_eq!(&packed[2 * WIDTH..], &[0, WIDTH as u32, 0, n]);
     }
 
     fn gte(device: Device) -> ColBERT {
@@ -361,7 +423,7 @@ mod tests {
                 "attention, retrieval 東京 ação 🦀 ".repeat(12)
             ));
         }
-        // An explicit stream cannot use the per-thread capture worker.
+        // An explicit stream cannot use the per-thread query graph.
         // Compare with that independent encoder, including padded prefixes.
         let mut reference = gte(Device::new_cuda_with_stream(0).unwrap());
         let eager: Vec<_> = queries
@@ -412,8 +474,17 @@ mod tests {
         }
         let mut model = gte(Device::new_cuda(0).unwrap());
         model.query_prompt = prompt.into();
+        // Capture on a short-lived thread that exits before the next replay
+        // and drop on this thread, verifying no thread-local pointers remain.
+        let captured = thread::scope(|scope| {
+            scope
+                .spawn(|| model.encode(&queries[..1], true).unwrap())
+                .join()
+                .unwrap()
+        });
+        assert_eq!(bits(&captured), prompted);
         assert_eq!(bits(&model.encode(&queries[..1], true).unwrap()), prompted);
-        assert_eq!(model.cuda_query_graph_replays(), Some(1));
+        assert_eq!(model.cuda_query_graph_replays(), Some(2));
     }
 
     #[test]
@@ -438,10 +509,10 @@ mod tests {
             expected
         );
         assert_eq!(model.cuda_query_graph_replays(), Some(2));
-        let QueryGraph::Active(worker) = &mut model.query_graph else {
-            panic!("the first padded query should start a worker")
+        let QueryGraph::Active(runner) = &mut model.query_graph else {
+            panic!("the first padded query should activate the query graph")
         };
-        worker.requests.take();
+        runner.fail_next = true;
         for _ in 0..2 {
             assert_eq!(bits(&model.encode(&query, true).unwrap()), expected);
             assert!(matches!(model.query_graph, QueryGraph::Unavailable));
