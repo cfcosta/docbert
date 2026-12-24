@@ -66,8 +66,14 @@ impl CustomOp3 for ResidualNorm {
         let count = xl.shape().elem_count();
         let rows = count / cols;
         let device = x.device();
+        let is_768 = cols == 768;
+        let name = if is_768 {
+            "add_and_normalize_bf16_768"
+        } else {
+            "add_and_normalize_bf16"
+        };
         let function = device.get_or_load_custom_func(
-            "add_and_normalize_bf16",
+            name,
             "docbert_residual_norm",
             include_str!(concat!(env!("OUT_DIR"), "/residual_norm.ptx")),
         )?;
@@ -86,12 +92,19 @@ impl CustomOp3 for ResidualNorm {
             .arg(&count)
             .arg(&cols)
             .arg(&self.eps);
+        let block_x = if is_768 {
+            256
+        } else if cols < 1024 {
+            32
+        } else {
+            1024
+        };
         // The caller validates shapes, contiguous BF16 storage and index bounds.
         // Scalar loads need only BF16 alignment, including odd storage offsets.
         unsafe {
             launch.launch(LaunchConfig {
                 grid_dim: (rows as u32, 1, 1),
-                block_dim: (if cols < 1024 { 32 } else { 1024 }, 1, 1),
+                block_dim: (block_x, 1, 1),
                 shared_mem_bytes: 0,
             })
         }
