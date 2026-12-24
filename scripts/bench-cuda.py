@@ -78,7 +78,6 @@ def run(exe, mode, flags, dump, cpu_replay=False):
             "device",
             "dtype",
             "batch_size",
-            "parallel_batches",
             "uniform",
             "checked_samples",
             "submission_batch",

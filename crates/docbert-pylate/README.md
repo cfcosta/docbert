@@ -36,6 +36,14 @@ The `docbert` and `docbert-core` crates give these features to
 `docbert-pylate`. For the user-facing build options, refer to the top-level
 `docbert` crate.
 
+With CUDA, `ColBERT::encode` automatically records and replays the
+forward pass for [eligible BF16 singleton queries](../../docs/mcp.md#cuda-query-replay).
+Keep the model alive across calls to reuse the recording. The first
+query starts a worker. Each returned tensor owns its result, so
+subsequent queries cannot overwrite it. The read-only
+`cuda_query_graph_replays()` counter reports successful launches on
+the active graph.
+
 ## License
 
 This crate has the MIT license. The upstream `pylate-rs` has the same license.

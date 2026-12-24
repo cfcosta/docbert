@@ -365,16 +365,6 @@ pub struct ColBERT {
     /// The dtype the transformer trunk and Dense projection run in.
     /// Public embedding tensors are always F32 regardless of this value.
     pub dtype: DType,
-    #[cfg(feature = "cuda")]
-    batch_worker: Option<BatchWorker>,
-}
-
-#[cfg(feature = "cuda")]
-struct BatchWorker {
-    model: Box<ColBERT>,
-    pool: rayon::ThreadPool,
-    #[cfg(test)]
-    batches_encoded: std::sync::atomic::AtomicUsize,
 }
 
 /// One tokenized batch, ready for a model forward pass.
@@ -418,47 +408,6 @@ impl ColBERT {
         device: &Device,
         dtype: Option<DType>,
     ) -> Result<Self, ColbertError> {
-        Self::load(
-            weights,
-            dense_modules,
-            tokenizer_bytes,
-            config_bytes,
-            query_prefix,
-            document_prefix,
-            query_prompt,
-            document_prompt,
-            mask_token,
-            do_query_expansion,
-            attend_to_expansion_tokens,
-            query_length,
-            document_length,
-            batch_size,
-            device,
-            dtype,
-            false,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn load(
-        weights: Vec<u8>,
-        dense_modules: Vec<DenseModuleData>,
-        tokenizer_bytes: Vec<u8>,
-        config_bytes: Vec<u8>,
-        query_prefix: String,
-        document_prefix: String,
-        query_prompt: String,
-        document_prompt: String,
-        mask_token: String,
-        do_query_expansion: bool,
-        attend_to_expansion_tokens: bool,
-        query_length: Option<usize>,
-        document_length: Option<usize>,
-        batch_size: Option<usize>,
-        device: &Device,
-        dtype: Option<DType>,
-        should_parallelize_cuda_batches: bool,
-    ) -> Result<Self, ColbertError> {
         if dense_modules.is_empty() {
             return Err(ColbertError::Operation(
                 "ColBERT requires at least one Dense projection layer".into(),
@@ -490,24 +439,6 @@ impl ColBERT {
             }
         });
 
-        #[cfg(not(feature = "cuda"))]
-        let _ = should_parallelize_cuda_batches;
-        #[cfg(feature = "cuda")]
-        let should_parallelize_cuda_batches = should_parallelize_cuda_batches
-            && device.is_cuda()
-            && dtype == DType::BF16;
-        #[cfg(feature = "cuda")]
-        let primary_device = if should_parallelize_cuda_batches {
-            // Explicit streams keep the same CUDA stream across Rayon threads.
-            Device::Cuda(candle_core::CudaDevice::new_with_stream(
-                device.as_cuda_device()?.cuda_stream().context().ordinal(),
-            )?)
-        } else {
-            device.clone()
-        };
-        #[cfg(feature = "cuda")]
-        let device = &primary_device;
-
         let vb = VarBuilder::from_buffered_safetensors(weights, dtype, device)?;
         let tokenizer = Tokenizer::from_bytes(&tokenizer_bytes)?;
         let mask_token_id =
@@ -518,80 +449,44 @@ impl ColBERT {
                 ))
             })?;
 
-        // Reuse checkpoint bytes while loading fresh tensors and caches per device.
-        let load_model = |device: &Device| -> Result<Self, ColbertError> {
-            let vb = vb.clone().set_device(device.clone());
-            let model = match architectures {
-                "ModernBertModel" => {
-                    let config = ModernBertConfig::from_checkpoint(
-                        config_value.clone(),
-                    )?;
-                    BaseModel::ModernBert(ModernBert::load(vb, &config)?)
-                }
-                "BertForMaskedLM" | "BertModel" => {
-                    let config: BertConfig =
-                        serde_json::from_slice(&config_bytes)?;
-                    BaseModel::Bert(BertModel::load(vb, &config)?)
-                }
-                arch => {
-                    return Err(ColbertError::Operation(format!(
-                        "Unsupported architecture: {}",
-                        arch
-                    )));
-                }
-            };
-            let dense_layers =
-                build_dense_layers(&dense_modules, dtype, device)?;
-            Ok(Self {
-                #[cfg(feature = "cuda")]
-                query_graph: Default::default(),
-                model,
-                dense_layers,
-                tokenizer: tokenizer.clone(),
-                mask_token_id,
-                mask_token: mask_token.clone(),
-                query_prefix: query_prefix.clone(),
-                document_prefix: document_prefix.clone(),
-                query_prompt: query_prompt.clone(),
-                document_prompt: document_prompt.clone(),
-                do_query_expansion,
-                attend_to_expansion_tokens: do_query_expansion
-                    && attend_to_expansion_tokens,
-                query_length: query_length.unwrap_or(32),
-                document_length: document_length.unwrap_or(180),
-                batch_size: batch_size.unwrap_or(32),
-                device: device.clone(),
-                dtype,
-                #[cfg(feature = "cuda")]
-                batch_worker: None,
-            })
-        };
-        let model = load_model(device)?;
-        #[cfg(feature = "cuda")]
-        let model = if should_parallelize_cuda_batches {
-            let worker_device =
-                Device::Cuda(candle_core::CudaDevice::new_with_stream(
-                    device.as_cuda_device()?.cuda_stream().context().ordinal(),
-                )?);
-            let worker = load_model(&worker_device)?;
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(2)
-                .thread_name(|index| format!("colbert-batch-{index}"))
-                .build()
-                .map_err(|error| ColbertError::Operation(error.to_string()))?;
-            Self {
-                batch_worker: Some(BatchWorker {
-                    model: Box::new(worker),
-                    pool,
-                    #[cfg(test)]
-                    batches_encoded: std::sync::atomic::AtomicUsize::new(0),
-                }),
-                ..model
+        let model = match architectures {
+            "ModernBertModel" => {
+                let config = ModernBertConfig::from_checkpoint(config_value)?;
+                BaseModel::ModernBert(ModernBert::load(vb, &config)?)
             }
-        } else {
-            model
+            "BertForMaskedLM" | "BertModel" => {
+                let config: BertConfig = serde_json::from_slice(&config_bytes)?;
+                BaseModel::Bert(BertModel::load(vb, &config)?)
+            }
+            arch => {
+                return Err(ColbertError::Operation(format!(
+                    "Unsupported architecture: {}",
+                    arch
+                )));
+            }
         };
-        Ok(model)
+        let dense_layers = build_dense_layers(&dense_modules, dtype, device)?;
+        Ok(Self {
+            #[cfg(feature = "cuda")]
+            query_graph: Default::default(),
+            model,
+            dense_layers,
+            tokenizer,
+            mask_token_id,
+            mask_token,
+            query_prefix,
+            document_prefix,
+            query_prompt,
+            document_prompt,
+            do_query_expansion,
+            attend_to_expansion_tokens: do_query_expansion
+                && attend_to_expansion_tokens,
+            query_length: query_length.unwrap_or(32),
+            document_length: document_length.unwrap_or(180),
+            batch_size: batch_size.unwrap_or(32),
+            device: device.clone(),
+            dtype,
+        })
     }
 
     /// Creates a `ColbertBuilder` to construct a `ColBERT` model from a Hugging Face repository.
@@ -696,7 +591,8 @@ impl ColBERT {
     /// Encodes a batch of sentences (queries or documents) into embeddings.
     ///
     /// On CPU, this method leverages Rayon for parallel batch processing
-    /// to accelerate encoding. CUDA document batches can use two streams when opted in.
+    /// to accelerate encoding. CUDA documents share one set of weights
+    /// and run in length-sorted batches within the token budget.
     pub fn encode(
         &mut self,
         sentences: &[String],
@@ -830,62 +726,14 @@ impl ColBERT {
             );
             let max_tokens_per_batch =
                 self.batch_size * self.document_length.max(1);
-            let mut batch_sizes = Vec::new();
-            let mut batch_start = 0usize;
-            while batch_start < sorted_encodings.len() {
-                let first_len =
-                    sorted_encodings[batch_start].get_ids().len().max(1);
-                let batch_cap = (max_tokens_per_batch / first_len).max(1);
-                let batch_end =
-                    (batch_start + batch_cap).min(sorted_encodings.len());
-                batch_sizes.push(batch_end - batch_start);
-                batch_start = batch_end;
-            }
-            let mut remaining_encodings = sorted_encodings.as_mut_slice();
-            for pair in batch_sizes.chunks(2) {
-                let (first, remaining) =
-                    remaining_encodings.split_at_mut(pair[0]);
-                remaining_encodings = remaining;
-                #[cfg(feature = "cuda")]
-                if let Some(worker) =
-                    self.batch_worker.as_ref().filter(|_| pair.len() == 2)
-                {
-                    use candle_core::cuda_backend::WrapErr;
-
-                    let (second, remaining) =
-                        remaining_encodings.split_at_mut(pair[1]);
-                    remaining_encodings = remaining;
-                    let (first, second) = worker.pool.install(|| {
-                        rayon::join(
-                            || self.encode_document_batch(first),
-                            || worker.model.encode_document_batch(second),
-                        )
-                    });
-                    let first = first?;
-                    let second = second?;
-                    #[cfg(test)]
-                    worker
-                        .batches_encoded
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let primary_stream =
-                        self.device.as_cuda_device()?.cuda_stream();
-                    let worker_stream =
-                        worker.model.device.as_cuda_device()?.cuda_stream();
-                    // Order the device-to-device copy after worker finalization.
-                    primary_stream.join(&worker_stream).w()?;
-                    let worker_embeddings = second.to_device(&self.device)?;
-                    // Keep the source allocation alive until the copy finishes.
-                    worker_stream.join(&primary_stream).w()?;
-                    all_embeddings.extend([first, worker_embeddings]);
-                    continue;
-                }
-                all_embeddings.push(self.encode_document_batch(first)?);
-                if let Some(&second_size) = pair.get(1) {
-                    let (second, remaining) =
-                        remaining_encodings.split_at_mut(second_size);
-                    remaining_encodings = remaining;
-                    all_embeddings.push(self.encode_document_batch(second)?);
-                }
+            let mut remaining = sorted_encodings.as_mut_slice();
+            while let Some(first) = remaining.first() {
+                let longest = first.len().max(1);
+                let count =
+                    (max_tokens_per_batch / longest).clamp(1, remaining.len());
+                let (batch, rest) = remaining.split_at_mut(count);
+                all_embeddings.push(self.encode_document_batch(batch)?);
+                remaining = rest;
             }
 
             let embeddings = concatenate_embedding_batches(all_embeddings)
@@ -2096,188 +1944,72 @@ mod hegel_tests {
 }
 
 #[cfg(all(test, feature = "cuda"))]
-mod parallel_batch_tests {
-    use std::sync::atomic::Ordering;
-
+mod sorted_batches {
     use super::*;
 
-    fn read_bits(tensor: &Tensor) -> candle_core::Result<Vec<u32>> {
-        Ok(tensor
-            .flatten_all()?
-            .to_vec1::<f32>()?
-            .into_iter()
-            .map(f32::to_bits)
-            .collect())
-    }
-
-    fn count_batches(
-        lengths: &[u32],
-        batch_size: usize,
-        document_length: usize,
-    ) -> usize {
-        let mut lengths = lengths.to_vec();
-        lengths.sort_unstable_by_key(|&length| Reverse(length));
-        let mut start = 0;
-        let mut batches = 0;
-        while start < lengths.len() {
-            start += (batch_size * document_length
-                / lengths[start].max(1) as usize)
-                .max(1);
-            batches += 1;
-        }
-        batches
-    }
-
-    fn build_documents(
-        count: usize,
-        has_mixed_lengths: bool,
-        is_alternate: bool,
-    ) -> Vec<String> {
-        (0..count)
-            .map(|index| {
-                let words = if has_mixed_lengths {
-                    1 + (index * 37) % 440
-                } else {
-                    400
-                };
-                let word = if is_alternate { "vector " } else { "document " };
-                format!("Document {index}: {}", word.repeat(words))
-            })
-            .collect()
+    // Separate cases let Compute Sanitizer release its tracking allocations
+    // between shapes. Each case must cross the batch token limit.
+    #[test]
+    #[ignore = "requires CUDA and the GTE checkpoint"]
+    fn batch_16() -> anyhow::Result<()> {
+        check_restored_order(16)
     }
 
     #[test]
-    #[ignore = "requires CUDA and cached GTE-ModernColBERT-v1; run alone"]
-    fn parallel_batches_preserve_embeddings_lengths_and_order()
-    -> anyhow::Result<()> {
-        let device = Device::new_cuda(0)?;
-        for batch_size in [16, 64] {
-            let mut serial: ColBERT =
-                ColBERT::from("lightonai/GTE-ModernColBERT-v1")
-                    .with_device(device.clone())
-                    .with_batch_size(batch_size)
-                    .try_into()?;
-            let mut parallel: ColBERT =
-                ColBERT::from("lightonai/GTE-ModernColBERT-v1")
-                    .with_device(device.clone())
-                    .with_batch_size(batch_size)
-                    .with_parallel_cuda_batches(true)
-                    .try_into()?;
-            assert!(serial.batch_worker.is_none());
-            assert_eq!(parallel.dtype, DType::BF16);
-            let worker =
-                parallel.batch_worker.as_ref().expect("CUDA BF16 worker");
-            assert!(!parallel.device.same_device(&worker.model.device));
-            let primary_stream =
-                parallel.device.as_cuda_device()?.cuda_stream();
-            let worker_stream =
-                worker.model.device.as_cuda_device()?.cuda_stream();
-            assert_ne!(primary_stream.cu_stream(), worker_stream.cu_stream());
-            assert!(primary_stream.cu_stream() as usize > 2);
-            assert!(worker_stream.cu_stream() as usize > 2);
-            assert_eq!(worker.pool.current_num_threads(), 2);
-            assert!(worker.model.batch_worker.is_none());
-            assert!(serial.encode_documents_with_lengths(&[]).is_err());
-            assert!(parallel.encode_documents_with_lengths(&[]).is_err());
-
-            // Changed content and shape revisits exercise both models' caches.
-            for is_alternate in [false, true, false] {
-                for (count, has_mixed_lengths, expected_batches) in [
-                    (1, false, Some(1)),
-                    (batch_size * 2 + 1, false, Some(3)),
-                    (batch_size * 2, false, Some(2)),
-                    (batch_size * 4 + 7, true, None),
-                ] {
-                    let documents =
-                        build_documents(count, has_mixed_lengths, is_alternate);
-                    let before = parallel
-                        .batch_worker
-                        .as_ref()
-                        .unwrap()
-                        .batches_encoded
-                        .load(Ordering::Relaxed);
-                    let (expected, expected_lengths) =
-                        serial.encode_documents_with_lengths(&documents)?;
-                    let (actual, actual_lengths) =
-                        parallel.encode_documents_with_lengths(&documents)?;
-                    let batches = count_batches(
-                        &expected_lengths,
-                        batch_size,
-                        serial.document_length,
-                    );
-                    if let Some(expected_batches) = expected_batches {
-                        assert_eq!(batches, expected_batches);
-                    } else {
-                        assert!(batches >= 2);
-                        assert!(
-                            expected_lengths
-                                .windows(2)
-                                .any(|pair| pair[0] != pair[1])
-                        );
-                    }
-                    assert_eq!(
-                        parallel
-                            .batch_worker
-                            .as_ref()
-                            .unwrap()
-                            .batches_encoded
-                            .load(Ordering::Relaxed)
-                            - before,
-                        batches / 2
-                    );
-                    assert!(actual.device().same_device(&parallel.device));
-                    assert_eq!(actual_lengths, expected_lengths);
-                    assert_eq!(actual.dims(), expected.dims());
-                    assert_eq!(
-                        read_bits(&actual)?,
-                        read_bits(&expected)?,
-                        "batch_size={batch_size}, documents={count}, mixed={has_mixed_lengths}, alternate={is_alternate}"
-                    );
-                    println!(
-                        "batch_size={batch_size} documents={count} batches={batches} mixed={has_mixed_lengths} alternate={is_alternate} embedding_bit_differences=0 lengths_match=true"
-                    );
-                }
-            }
-            let queries = vec!["find a document".to_string(); batch_size + 1];
-            let before = parallel
-                .batch_worker
-                .as_ref()
-                .unwrap()
-                .batches_encoded
-                .load(Ordering::Relaxed);
-            let expected = serial.encode(&queries, true)?;
-            let actual = parallel.encode(&queries, true)?;
-            assert_eq!(actual.dims(), expected.dims());
-            assert_eq!(read_bits(&actual)?, read_bits(&expected)?);
-            assert_eq!(
-                parallel
-                    .batch_worker
-                    .as_ref()
-                    .unwrap()
-                    .batches_encoded
-                    .load(Ordering::Relaxed),
-                before
-            );
-            println!(
-                "batch_size={batch_size} query_bit_differences=0 worker_batches=0"
-            );
-        }
-        Ok(())
+    #[ignore = "requires CUDA and the GTE checkpoint"]
+    fn batch_32() -> anyhow::Result<()> {
+        check_restored_order(32)
     }
 
     #[test]
-    #[ignore = "requires CUDA and cached GTE-ModernColBERT-v1; run alone"]
-    fn parallel_batches_keep_f32_on_the_original_device() -> anyhow::Result<()>
-    {
+    #[ignore = "requires CUDA and the GTE checkpoint"]
+    fn batch_64() -> anyhow::Result<()> {
+        check_restored_order(64)
+    }
+
+    fn check_restored_order(size: usize) -> anyhow::Result<()> {
+        let path = std::env::var("DOCBERT_MODEL")
+            .unwrap_or_else(|_| "lightonai/GTE-ModernColBERT-v1".into());
         let device = Device::new_cuda(0)?;
-        let model: ColBERT = ColBERT::from("lightonai/GTE-ModernColBERT-v1")
+        let mut model: ColBERT = ColBERT::from(&path)
             .with_device(device.clone())
-            .with_dtype(DType::F32)
-            .with_parallel_cuda_batches(true)
+            .with_batch_size(size)
             .try_into()?;
-        assert!(model.batch_worker.is_none());
-        assert!(model.device.same_device(&device));
-        assert_eq!(model.dtype, DType::F32);
+        // Distinct lengths keep the same shapes when input order changes.
+        let docs: Vec<_> = (130..259).map(|n| "a ".repeat(n)).collect();
+        let reversed: Vec<_> = docs.iter().rev().cloned().collect();
+        let expected = model.document_token_lengths(&docs)?;
+        assert!(expected.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            expected.iter().map(|&n| n as usize).sum::<usize>()
+                > size * model.document_length
+        );
+        assert!(model.encode_documents_with_lengths(&[]).is_err());
+        let (a, lengths) = model.encode_documents_with_lengths(&docs)?;
+        assert_eq!(lengths, expected);
+        let (b, mut lengths) =
+            model.encode_documents_with_lengths(&reversed)?;
+        lengths.reverse();
+        assert_eq!(lengths, expected);
+        assert!(
+            a.device().same_device(&device) && b.device().same_device(&device)
+        );
+        assert_eq!(
+            a.dims3()?,
+            (docs.len(), *expected.last().unwrap() as usize, 128)
+        );
+        assert_eq!(a.dims(), b.dims());
+        let a = a.to_vec3::<f32>()?;
+        let b = b.to_vec3::<f32>()?;
+        for ((left, right), len) in a.iter().zip(b.iter().rev()).zip(expected) {
+            assert!(left.iter().flatten().zip(right.iter().flatten()).all(
+                |(&x, &y)| x.is_finite() && x.to_bits() == y.to_bits()
+            ));
+            let (tokens, padding) = left.split_at(len as usize);
+            assert!(tokens.iter().all(|row| row.iter().any(|&x| x != 0.0)));
+            assert!(padding.iter().flatten().all(|&x| x == 0.0));
+        }
+        assert_eq!(model.cuda_query_graph_replays(), None);
         Ok(())
     }
 }

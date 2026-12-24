@@ -12,7 +12,7 @@
 //! Usage:
 //!   encode_speed [--batch-size N] [--docs N] [--repeats N]
 //!                [--dtype f32|f16|bf16] [--uniform] [--queries]
-//!                [--cpu] [--model SNAPSHOT_DIR] [--parallel-batches]
+//!                [--cpu] [--model SNAPSHOT_DIR]
 //!                [--timed-corpus] [--dump PATH | --compare PATH [--exact]]
 //!
 //! With --timed-corpus, compare every measured document repetition
@@ -378,6 +378,14 @@ fn compare_with_dump(
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    for arg in args.iter().skip(1).filter(|arg| arg.starts_with("--")) {
+        match arg.as_str() {
+            "--batch-size" | "--docs" | "--repeats" | "--dtype"
+            | "--uniform" | "--queries" | "--cpu" | "--model"
+            | "--timed-corpus" | "--dump" | "--compare" | "--exact" => (),
+            _ => panic!("unknown argument {arg}"),
+        }
+    }
     let flag = |name: &str| -> Option<String> {
         args.iter().position(|a| a == name).map(|i| {
             args.get(i + 1)
@@ -396,7 +404,6 @@ fn main() {
         flag("--repeats").map(|v| v.parse().unwrap()).unwrap_or(5);
     let uniform = has("--uniform");
     let bench_queries = has("--queries");
-    let should_parallelize_batches = has("--parallel-batches");
     let dump_path = flag("--dump");
     let compare_path = flag("--compare");
     let dtype = flag("--dtype").map(|v| match v.as_str() {
@@ -424,9 +431,8 @@ fn main() {
         Device::new_cuda(0).expect("CUDA device 0 required")
     };
     let mut builder = ColBERT::from(&model_id)
-        .with_device(device.clone())
-        .with_batch_size(batch_size)
-        .with_parallel_cuda_batches(should_parallelize_batches);
+        .with_device(device)
+        .with_batch_size(batch_size);
     if let Some(dtype) = dtype {
         builder = builder.with_dtype(dtype);
     }
@@ -480,7 +486,6 @@ fn main() {
         "batch_size": batch_size,
         "docs": n_docs,
         "uniform": uniform,
-        "parallel_batches": should_parallelize_batches,
         "checked_samples": if capture {
             if bench_queries { QUERY_COUNT } else { repeats }
         } else { 0 },
