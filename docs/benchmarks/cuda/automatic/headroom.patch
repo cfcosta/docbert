@@ -1,0 +1,39 @@
+diff --git a/crates/docbert-core/src/plaid.rs b/crates/docbert-core/src/plaid.rs
+index 2c0280b..5f503bf 100644
+--- a/crates/docbert-core/src/plaid.rs
++++ b/crates/docbert-core/src/plaid.rs
+@@ -459,7 +459,7 @@ impl CachedIndex {
+         }
+         // Allow scratch for a 64 MiB decode chunk, GEMM and query
+         // encoding. Low headroom must never change which rows we score.
+-        const HEADROOM: usize = 256 << 20;
++        const HEADROOM: usize = usize::MAX;
+         if !docbert_plaid::device::device_memory_info()
+             .is_some_and(|(free, _)| free.saturating_sub(bytes) >= HEADROOM)
+         {
+diff --git a/crates/docbert-pylate/src/document_stream.rs b/crates/docbert-pylate/src/document_stream.rs
+index d9edb59..0c29a86 100644
+--- a/crates/docbert-pylate/src/document_stream.rs
++++ b/crates/docbert-pylate/src/document_stream.rs
+@@ -19,7 +19,7 @@ use crate::{BaseModel, ColBERT, ColbertError, model::DenseLayer};
+ // Includes room for an independent set of weights, two batches of
+ // activations, the final copy and pooling. The largest observed encoder
+ // footprint was below 1.5 GiB at the default 64 x 300 token budget.
+-const MIN_FREE: usize = 2 << 30;
++const MIN_FREE: usize = usize::MAX;
+ const MAX_TOKENS: usize = 64 * 300;
+
+ #[derive(Default)]
+diff --git a/crates/docbert-pylate/src/query_graph.rs b/crates/docbert-pylate/src/query_graph.rs
+index 97e19b7..37e963e 100644
+--- a/crates/docbert-pylate/src/query_graph.rs
++++ b/crates/docbert-pylate/src/query_graph.rs
+@@ -238,7 +238,7 @@ impl Slot {
+         stream: &Arc<CudaStream>,
+     ) -> Result<Self> {
+         // Preserve space for eager encoding and PLAID scratch.
+-        if stream.context().mem_get_info().w()?.0 < 256 << 20 {
++        if stream.context().mem_get_info().w()?.0 < usize::MAX {
+             candle_core::bail!("low CUDA memory before query graph capture")
+         }
+         let ids = input.narrow(0, 0, WIDTH)?.unsqueeze(0)?;
