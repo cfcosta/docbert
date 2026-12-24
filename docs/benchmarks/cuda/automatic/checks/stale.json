@@ -1,0 +1,34 @@
+{
+  "scifact": {
+    "executable": "213df17e550d9a58816ddd6853ba7b338aeab52008c7b6e4990b4de539ac5da9",
+    "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+    "former_mode": "shortlist",
+    "former_mib": 0,
+    "former_replay": 0,
+    "query_graph": {
+      "launches": 610,
+      "bypasses": 0
+    },
+    "retained_index_bytes": 415927072,
+    "digests": {
+      "semantic_search": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+      "search": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d"
+    }
+  },
+  "scidocs": {
+    "executable": "213df17e550d9a58816ddd6853ba7b338aeab52008c7b6e4990b4de539ac5da9",
+    "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+    "former_mode": "exhaustive",
+    "former_mib": 1536,
+    "former_replay": 0,
+    "query_graph": {
+      "launches": 2010,
+      "bypasses": 0
+    },
+    "retained_index_bytes": 0,
+    "digests": {
+      "semantic_search": "75ce861c21503738945e4f5bf4861d891e17d96102c9bf03a36d1380e1de4003",
+      "search": "f45ca765e645aea16c0992c19e68fae7bd5b990289e9922ddf45d97263fbe31c"
+    }
+  }
+}

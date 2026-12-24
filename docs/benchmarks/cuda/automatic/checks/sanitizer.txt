@@ -1,0 +1,131 @@
+memcheck
+
+========= COMPUTE-SANITIZER
+
+running 9 tests
+test document_stream::tests::retries_only_memory_errors ... ok
+test document_stream::tests::retries_padded_pairs_and_preserves_query_replay ... ok
+test model::sorted_batches::batch_16 ... ok
+test model::sorted_batches::batch_32 ... ok
+test model::sorted_batches::batch_64 ... ok
+test query_graph::tests::packs_nonempty_prefixes_with_or_without_right_padding ... ok
+test query_graph::tests::replay_failure_recovers_on_the_same_input ... ok
+test query_graph::tests::replay_refreshes_inputs_and_never_overwrites_results ... ok
+test query_graph::tests::unsupported_settings_stay_eager ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 71.16s
+
+========= ERROR SUMMARY: 0 errors
+
+initcheck
+
+========= COMPUTE-SANITIZER
+
+running 4 tests
+test query_graph::tests::packs_nonempty_prefixes_with_or_without_right_padding ... ok
+test query_graph::tests::replay_failure_recovers_on_the_same_input ... ok
+test query_graph::tests::replay_refreshes_inputs_and_never_overwrites_results ... ok
+test query_graph::tests::unsupported_settings_stay_eager ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 22.83s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 2 tests
+test document_stream::tests::retries_only_memory_errors ... ok
+test document_stream::tests::retries_padded_pairs_and_preserves_query_replay ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 12.19s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_16 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 11.96s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_32 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 12.31s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_64 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 14.22s
+
+========= ERROR SUMMARY: 0 errors
+
+synccheck
+
+========= COMPUTE-SANITIZER
+
+running 4 tests
+test query_graph::tests::packs_nonempty_prefixes_with_or_without_right_padding ... ok
+test query_graph::tests::replay_failure_recovers_on_the_same_input ... ok
+test query_graph::tests::replay_refreshes_inputs_and_never_overwrites_results ... ok
+test query_graph::tests::unsupported_settings_stay_eager ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 11.45s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 2 tests
+test document_stream::tests::retries_only_memory_errors ... ok
+test document_stream::tests::retries_padded_pairs_and_preserves_query_replay ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 7.33s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_16 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 6.78s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_32 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 6.95s
+
+========= ERROR SUMMARY: 0 errors
+
+========= COMPUTE-SANITIZER
+
+running 1 test
+test model::sorted_batches::batch_64 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 6.55s
+
+========= ERROR SUMMARY: 0 errors
+
+Earlier attempt with all three document sizes inside one test (before splitting the cases)
+
+========= COMPUTE-SANITIZER
+Error: Candle Error: DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")
+    DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")
+called `Result::unwrap()` on an `Err` value: Candle(DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory"))
+called `Result::unwrap()` on an `Err` value: Candle(DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory"))
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 52 filtered out; finished in 26.04s
+========= Target application returned an error
+========= ERROR SUMMARY: 0 errors

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="740" viewBox="0 0 1280 740" role="img" aria-labelledby="title desc">
+  <title id="title">DocBERT · Search latency and recall on SciFact</title>
+  <desc id="desc">Warm request times in milliseconds and Recall@10 on fresh indexes. The default CUDA policy scored all chunks on this corpus. Rankings changed.</desc>
+    <rect x="0" y="0" width="1280" height="740" fill="white"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="52" y="55" fill="#006D62" font-size="30" font-weight="700" text-anchor="start">docbert</text>
+    <rect x="205" y="33" width="2" height="24" fill="#CEDAE1"/>
+    <text x="230" y="54" fill="#475F72" font-size="21" font-weight="400" text-anchor="start">MCP over stdio</text>
+    <text x="1228" y="54" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">GTE-ModernColBERT-v1   ·   BF16   ·   RTX 3080 Ti   ·   CUDA 13.2</text>
+    <text x="50" y="113" fill="#14293A" font-size="42" font-weight="700" text-anchor="start">Search latency and recall on SciFact</text>
+    <text x="52" y="161" fill="#475F72" font-size="21" font-weight="400" text-anchor="start">5,183 papers   ·   9,000 chunks   ·   300 judged queries   ·   2,400 requests per tool and build</text>
+    <rect x="52" y="188" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="233" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Tool</text>
+    <text x="229" y="233" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Build</text>
+    <text x="389" y="233" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Median time</text>
+    <text x="978" y="233" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Recall@10</text>
+    <text x="704" y="233" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50 ms</text>
+    <text x="813" y="233" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99 ms</text>
+    <text x="934" y="233" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100 ms</text>
+    <rect x="52" y="251" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="321" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Semantic</text>
+    <text x="229" y="298" fill="#475F72" font-size="22" font-weight="700" text-anchor="start">Before</text>
+    <rect x="389" y="281" width="205" height="17" fill="#F0F5F7"/>
+    <rect x="389" y="281" width="164.88" height="17" fill="#475F72"/>
+    <text x="704" y="298" fill="#475F72" font-size="22" font-weight="700" text-anchor="end">64.34</text>
+    <text x="813" y="298" fill="#475F72" font-size="22" font-weight="400" text-anchor="end">186.08</text>
+    <text x="934" y="298" fill="#475F72" font-size="22" font-weight="400" text-anchor="end">437.85</text>
+    <rect x="978" y="281" width="138" height="17" fill="#F0F5F7"/>
+    <rect x="978" y="281" width="76.74" height="17" fill="#475F72"/>
+    <text x="1228" y="298" fill="#475F72" font-size="22" font-weight="700" text-anchor="end">55.61%</text>
+    <text x="229" y="348" fill="#006D62" font-size="22" font-weight="700" text-anchor="start">Candidate</text>
+    <rect x="389" y="331" width="205" height="17" fill="#F0F5F7"/>
+    <rect x="389" y="331" width="9.38" height="17" fill="#006D62"/>
+    <text x="704" y="348" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">3.66</text>
+    <text x="813" y="348" fill="#006D62" font-size="22" font-weight="400" text-anchor="end">14.79</text>
+    <text x="934" y="348" fill="#006D62" font-size="22" font-weight="400" text-anchor="end">32.56</text>
+    <rect x="978" y="331" width="138" height="17" fill="#F0F5F7"/>
+    <rect x="978" y="331" width="119.91" height="17" fill="#006D62"/>
+    <text x="1228" y="348" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">86.89%</text>
+    <rect x="52" y="384" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="454" fill="#14293A" font-size="24" font-weight="700" text-anchor="start">Hybrid</text>
+    <text x="229" y="431" fill="#475F72" font-size="22" font-weight="700" text-anchor="start">Before</text>
+    <rect x="389" y="414" width="205" height="17" fill="#F0F5F7"/>
+    <rect x="389" y="414" width="195.12" height="17" fill="#475F72"/>
+    <text x="704" y="431" fill="#475F72" font-size="22" font-weight="700" text-anchor="end">76.14</text>
+    <text x="813" y="431" fill="#475F72" font-size="22" font-weight="400" text-anchor="end">236.10</text>
+    <text x="934" y="431" fill="#475F72" font-size="22" font-weight="400" text-anchor="end">1007.66</text>
+    <rect x="978" y="414" width="138" height="17" fill="#F0F5F7"/>
+    <rect x="978" y="414" width="101.68" height="17" fill="#475F72"/>
+    <text x="1228" y="431" fill="#475F72" font-size="22" font-weight="700" text-anchor="end">73.68%</text>
+    <text x="229" y="481" fill="#006D62" font-size="22" font-weight="700" text-anchor="start">Candidate</text>
+    <rect x="389" y="464" width="205" height="17" fill="#F0F5F7"/>
+    <rect x="389" y="464" width="11.19" height="17" fill="#006D62"/>
+    <text x="704" y="481" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">4.37</text>
+    <text x="813" y="481" fill="#006D62" font-size="22" font-weight="400" text-anchor="end">9.26</text>
+    <text x="934" y="481" fill="#006D62" font-size="22" font-weight="400" text-anchor="end">25.83</text>
+    <rect x="978" y="464" width="138" height="17" fill="#F0F5F7"/>
+    <rect x="978" y="464" width="118.4" height="17" fill="#006D62"/>
+    <text x="1228" y="481" fill="#006D62" font-size="22" font-weight="700" text-anchor="end">85.79%</text>
+    <rect x="36" y="527" width="1208" height="183" fill="#F0F5F7"/>
+    <text x="52" y="568" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Before</text>
+    <text x="211" y="568" fill="#14293A" font-size="20" font-weight="400" text-anchor="start">Each query scored a shortlist of chunks.</text>
+    <text x="52" y="605" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Candidate</text>
+    <text x="211" y="605" fill="#14293A" font-size="20" font-weight="400" text-anchor="start">The decoded index fit the GPU cache. Each query scored all chunks. Rankings changed.</text>
+    <text x="52" y="652" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Warm calls from eight alternating process pairs. Each p100 is the slowest recorded request.</text>
+    <text x="52" y="683" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Bar scales start at zero and end at 80 ms for latency and 100% for recall.</text>
+  </g>
+</svg>

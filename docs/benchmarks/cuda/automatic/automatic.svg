@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1130" viewBox="0 0 1280 1130" role="img" aria-labelledby="title desc">
+  <title id="title">DocBERT · Automatic CUDA replay for warm queries</title>
+  <desc id="desc">Median time bars and p50, p99 and p100 in milliseconds on SciFact and SciDocs. The previous and automatic builds used their defaults on identical indexes.</desc>
+    <rect x="0" y="0" width="1280" height="1130" fill="white"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="52" y="55" fill="#006D62" font-size="30" font-weight="700" text-anchor="start">docbert</text>
+    <rect x="205" y="33" width="2" height="24" fill="#CEDAE1"/>
+    <text x="230" y="54" fill="#475F72" font-size="21" font-weight="400" text-anchor="start">MCP + CUDA</text>
+    <text x="1228" y="54" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">GTE-ModernColBERT-v1   ·   BF16   ·   RTX 3080 Ti   ·   CUDA 13.2</text>
+    <text x="50" y="113" fill="#14293A" font-size="42" font-weight="700" text-anchor="start">Automatic CUDA replay for warm queries</text>
+    <rect x="52" y="142" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="191" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">Query embedding</text>
+    <text x="1228" y="189" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Milliseconds per call   ·   24 process pairs per dataset</text>
+    <text x="52" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="248" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="283" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact</text>
+    <text x="52" y="311" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">7,200 calls per build</text>
+    <text x="292" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="264" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="264" width="406.67" height="16" fill="#475F72"/>
+    <text x="975" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">1.960</text>
+    <text x="1100" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">2.477</text>
+    <text x="1228" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">3.649</text>
+    <text x="292" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="296" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="296" width="359.97" height="16" fill="#006D62"/>
+    <text x="975" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.735</text>
+    <text x="1100" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">2.271</text>
+    <text x="1228" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">5.751</text>
+    <rect x="52" y="340" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="375" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs</text>
+    <text x="52" y="403" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">24,000 calls per build</text>
+    <text x="292" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="356" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="356" width="407.57" height="16" fill="#475F72"/>
+    <text x="975" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">1.964</text>
+    <text x="1100" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">2.617</text>
+    <text x="1228" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">9.907</text>
+    <text x="292" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="388" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="388" width="359.01" height="16" fill="#006D62"/>
+    <text x="975" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">1.730</text>
+    <text x="1100" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">2.362</text>
+    <text x="1228" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">5.822</text>
+    <rect x="52" y="430" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="481" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">MCP semantic search</text>
+    <text x="1228" y="479" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Milliseconds per call   ·   16 process pairs per dataset</text>
+    <text x="52" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="524" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="538" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="573" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact</text>
+    <text x="52" y="601" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">4,800 calls per build</text>
+    <text x="292" y="570" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="554" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="554" width="278.09" height="16" fill="#475F72"/>
+    <text x="975" y="570" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">4.021</text>
+    <text x="1100" y="570" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">10.817</text>
+    <text x="1228" y="570" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">29.366</text>
+    <text x="292" y="602" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="586" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="586" width="260.88" height="16" fill="#006D62"/>
+    <text x="975" y="602" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">3.772</text>
+    <text x="1100" y="602" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">4.946</text>
+    <text x="1228" y="602" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">8.820</text>
+    <rect x="52" y="630" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="665" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs</text>
+    <text x="52" y="693" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">16,000 calls per build</text>
+    <text x="292" y="662" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="646" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="646" width="392.93" height="16" fill="#475F72"/>
+    <text x="975" y="662" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">5.681</text>
+    <text x="1100" y="662" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">10.074</text>
+    <text x="1228" y="662" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">23.893</text>
+    <text x="292" y="694" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="678" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="678" width="373.78" height="16" fill="#006D62"/>
+    <text x="975" y="694" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">5.404</text>
+    <text x="1100" y="694" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">11.180</text>
+    <text x="1228" y="694" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">39.476</text>
+    <rect x="52" y="720" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="771" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">MCP hybrid search</text>
+    <text x="1228" y="769" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Milliseconds per call   ·   16 process pairs per dataset</text>
+    <text x="52" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="814" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="828" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="863" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact</text>
+    <text x="52" y="891" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">4,800 calls per build</text>
+    <text x="292" y="860" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="844" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="844" width="252.6" height="16" fill="#475F72"/>
+    <text x="975" y="860" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">4.565</text>
+    <text x="1100" y="860" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">11.258</text>
+    <text x="1228" y="860" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">73.802</text>
+    <text x="292" y="892" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="876" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="876" width="240.04" height="16" fill="#006D62"/>
+    <text x="975" y="892" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">4.338</text>
+    <text x="1100" y="892" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">8.540</text>
+    <text x="1228" y="892" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">49.565</text>
+    <rect x="52" y="920" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="955" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs</text>
+    <text x="52" y="983" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">16,000 calls per build</text>
+    <text x="292" y="952" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="936" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="936" width="414.0" height="16" fill="#475F72"/>
+    <text x="975" y="952" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">7.482</text>
+    <text x="1100" y="952" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">11.331</text>
+    <text x="1228" y="952" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">23.544</text>
+    <text x="292" y="984" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="968" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="968" width="401.82" height="16" fill="#006D62"/>
+    <text x="975" y="984" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">7.262</text>
+    <text x="1100" y="984" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">19.651</text>
+    <text x="1228" y="984" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">46.740</text>
+    <rect x="36" y="1020" width="1208" height="84" fill="#F0F5F7"/>
+    <text x="52" y="1054" fill="#14293A" font-size="20" font-weight="700" text-anchor="start">Query vectors and complete MCP responses matched. Recording the graph costs extra on first use.</text>
+    <text x="52" y="1086" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Each section uses its own scale starting at zero. Lower is faster. The p100 is the slowest measured call.</text>
+  </g>
+</svg>

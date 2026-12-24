@@ -1,0 +1,113 @@
+{
+  "host": {
+    "system": "Linux 6.18.67 x86_64",
+    "cpu": "AMD Ryzen 9 7950X3D",
+    "physical_cores": 16,
+    "logical_cores": 32,
+    "gpu": "NVIDIA GeForce RTX 3080 Ti",
+    "compute_capability": "8.6",
+    "driver": "595.45.04",
+    "gpu_memory_mib": 12288,
+    "power_limit_watts": 350,
+    "storage": "GIGABYTE AG4731TB NVMe"
+  },
+  "build": {
+    "rustc": "1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "1.100.0 (3acc79c0c 2026-11-05)",
+    "nvcc": "13.2.86",
+    "cublas": "13.4.3.11",
+    "cublas_lt_version": 130403,
+    "candle": "0.11.1",
+    "cudarc": "0.19.10",
+    "compute_cap": "80",
+    "max_jobs": 2,
+    "cores": 4,
+    "cargo_lock_sha256": "c0356813760860a8e879fe4bae8c9c4e5ff2555242049bfde42553eec520052d",
+    "flake_lock_sha256": "cb6f868be8c405d0943355449c744a3080b9d8e3c01189048af74db7f13ecd62",
+    "flake_nix_sha256": "205ce3165a6bf4289ba6ce30db0e97ccd3636c5e7b8d7af856c2cfc5fc6e5ae3",
+    "python": "3.14.10",
+    "lmdb": "3.0.0",
+    "rayon_num_threads": 6,
+    "torch": "2.13.0+cu130",
+    "numpy": "2.5.1",
+    "score_check_threads": 6,
+    "score_check_python": "3.12.13",
+    "encoder_reference": {
+      "python": "3.13.5",
+      "torch": "2.6.0+cpu",
+      "transformers": "4.48.2",
+      "numpy": "2.2.6",
+      "tokenizers": "0.21.4",
+      "safetensors": "0.8.0",
+      "threads": 4
+    },
+    "shell_gcc": "16.2.0",
+    "cuda_host_gcc": "15.3.0",
+    "cargo_jobs": 7,
+    "cudaforge_threads": 4
+  },
+  "model": {
+    "model_id": "lightonai/GTE-ModernColBERT-v1",
+    "model": "25f6f7bb8237b7ae25ae1d9b805ce17c0d1cc639",
+    "model_files": {
+      "1_Dense/config.json": "413492b3eb17ea85ecd66ed2ef02366d2d141169f3e96292611e130396a99612",
+      "config.json": "2402ec27c8ec3148b8bed3d27ca97c774d0a9d8c64c36d329821152b7a5cfba4",
+      "config_sentence_transformers.json": "edbe6fd9b4ef756645baf9c979c3d8fe4307351fd8c1963018d0457deaedfed1",
+      "modules.json": "02e279a7d7019ebac4183eb61ff776bb36688b0b01202849423bbc58850e99c5",
+      "special_tokens_map.json": "6edfb9d64c0d7e5cbaa53516e90280fe1f42ba5ea7923d005a5f9b6e082142cf",
+      "tokenizer.json": "23abe2a8f5640f8836c24cead7b76e77613b846824d7540151c6d90d7c2f4869",
+      "1_Dense/model.safetensors": "f1397b95dabca760e615a620cba165623137a0182bd4e4bd307e9da74fb964f3",
+      "model.safetensors": "a08c46f4ef7c9ffd8486d6531844bf6c47188d42b260ed42db72e86d5304f0e9"
+    }
+  },
+  "sources": {
+    "a": "c6322d5fa0264074b8a0c03b3889610f6aecc6ed",
+    "a_package": "ff91a022c1ebe855ebe4aeb4c7f6a42fa8a2dc23",
+    "b": "16f41575f34a53937143c20c8a9eab0621a166ec",
+    "history": "13d1a8e144daca741c1bc45eee9f3efd3c140978",
+    "query_driver_sha256": "63310146c287b3ba34c73123f3ec86320f386b0e914f98ddd12a03e4d648823b",
+    "a_driver_change": "Copy B query_replay.rs only for the Cargo examples. Neither driver enables an optimization.",
+    "history_change": "Use the same flake.nix for build parallelism. The Rust sources are unchanged.",
+    "single": "c28a29e0395ab3202e18cbe2c6e2e07f93c329d8",
+    "interleave_sha256": "904d6ef511d590287aa03bce0c6c048524c0ae9ee3aaa05c3055d84a2e69326f",
+    "overlap_patch_sha256": "2f9884bc400fcdb25fca50e12c3fbe3238b557fb569d77cfa9e53541d6a5cfc6"
+  },
+  "a": {
+    "docbert": "cfea06b1c5c4d4b26d770bc97280ac449cc8e9b84620d445d52069cbec2ba167",
+    "cpu": "7b4fef4f07f867b4d67589de5e81b3e158a65a7122a7ee7345f6e2a68db46118",
+    "encode_speed": "6d0435603d629d71205eee3bc6c15ded0d55abe15e0a8a6e8185f45d0db743aa",
+    "mcp_scores": "d59f98d4531fe8d48f58e6f5b64ea5c1223c63ad95e4d5b7c48ce8d59d9ce90d",
+    "query_replay": "ae78b53780159244785b8c27e8849bec9cf0dfe335587ae33e83ecc84a4d01d1",
+    "nix_cuda": "/nix/store/a887c1d5cmbjzbnk8d8p0rhi7yq8ggb2-docbert-cuda",
+    "nix_cpu": "/nix/store/lh54l59r7bfl5rqz9k49zj9igshsind3-docbert"
+  },
+  "b": {
+    "docbert": "213df17e550d9a58816ddd6853ba7b338aeab52008c7b6e4990b4de539ac5da9",
+    "cpu": "7655ddff83ac95e6892723a57baa7ab31efcc9dc24c47a3461003768b9b657a2",
+    "encode_speed": "9a1efafcc77d4c727280987ccb8fd3fde50199add48be64cef565ad97014f5a6",
+    "mcp_scores": "5804e9e54fed6c944d70a9994ede0332b68f26aec7dec4b74979b10d97e268b9",
+    "query_replay": "82c29cb50a33a41f7157e001ff489ceed93245d7f0662ffba1bb65875ce13424",
+    "nix_cuda": "/nix/store/pdw5davxbnzvjg9zwn1hi8f0szdnxdd1-docbert-cuda",
+    "nix_cpu": "/nix/store/id6wq0kdb3rci18g0r4pgpmlgkkqp2qz-docbert"
+  },
+  "diagnostic": {
+    "source_sha256": "b2084c38ecd5d184e16e4b7f0f4f93e1f91155372294e183bc90d409c8e3fdd0",
+    "cpu": "353cddf7fdff8740b1687f53bef91b846e1085779e8a74b55378ab2f386a3f68",
+    "cuda": "08b2f8e223135da2a5410173d133754964f527fd65c76c979bf0965571eb8e5b",
+    "interleave": "eb10f163723dab59c4761dbcf1ed72a9513d8b5b762c3310a41b97e362179ad3"
+  },
+  "history": "22456557cc651d2afe7448d102027e9e71904477bc950aef0ab2bba8e07a7294",
+  "two_model_trial": {
+    "docbert": "9ed8f7d88f855bf2ddb158449aec1e4f00e891ed62b6627b49bb6f1002eae9e2",
+    "nix_cuda": "/nix/store/ldha1qaa0437gwd0nglcd7zlybis4jza-docbert-cuda",
+    "source_sha256": "5d34e9cd9cb6c9a1753ef68927a6651a1a6937878dcdbb74abc98ce73b8a83ed",
+    "change": "Add .with_parallel_cuda_batches(true) after .with_batch_size(embedding_batch_size) in the A model loader for fresh sync tests only."
+  },
+  "pressure": "943f6675a58f0b84e289ace0b3e590e846255ffaa1e3b77ce308fcca81a5eab5",
+  "single": "0e4163f71f1526090db81326698e070054355d6b461b5ae52da5576f60be99c1",
+  "pilot": "b5667f523a88bdc906ef4e98d42fc3cf62967c28f6b96519f25b4a779068d989",
+  "archives": {
+    "scifact": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+    "scidocs": "96640201687767c9b1fcc5af7a80b90fb325b37fa25329c2586c25edcfa17ef1"
+  }
+}

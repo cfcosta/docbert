@@ -1,0 +1,16 @@
+[
+  {
+    "document_pairs": 28,
+    "documents": 2384,
+    "launches": 25,
+    "per_shape": [2, 1, 0, 1, 2, 1],
+    "threads": 1
+  },
+  {
+    "document_pairs": 28,
+    "documents": 2384,
+    "launches": 25,
+    "per_shape": [2, 1, 0, 1, 2, 1],
+    "threads": 6
+  }
+]

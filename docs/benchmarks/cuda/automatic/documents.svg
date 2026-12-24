@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1136" viewBox="0 0 1280 1136" role="img" aria-labelledby="title desc">
+  <title id="title">DocBERT · Document embedding and fresh indexing</title>
+  <desc id="desc">Time to embed 128 generated documents at three batch settings and to build fresh SciFact and SciDocs indexes at the default setting. Values are p50, p99 and p100. Each comparison keeps the same batch boundaries.</desc>
+    <rect x="0" y="0" width="1280" height="1136" fill="white"/>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="52" y="55" fill="#006D62" font-size="30" font-weight="700" text-anchor="start">docbert</text>
+    <rect x="205" y="33" width="2" height="24" fill="#CEDAE1"/>
+    <text x="230" y="54" fill="#475F72" font-size="21" font-weight="400" text-anchor="start">CUDA</text>
+    <text x="1228" y="54" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">GTE-ModernColBERT-v1   ·   BF16   ·   RTX 3080 Ti   ·   CUDA 13.2</text>
+    <text x="50" y="113" fill="#14293A" font-size="42" font-weight="700" text-anchor="start">Document embedding and fresh indexing</text>
+    <rect x="52" y="142" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="191" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">Document embedding</text>
+    <text x="1228" y="189" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Milliseconds per 128 documents   ·   120 calls per build</text>
+    <text x="52" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Batch setting</text>
+    <text x="292" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="234" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="248" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="283" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">64</text>
+    <text x="52" y="311" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">DocBERT default</text>
+    <text x="292" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="264" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="264" width="374.92" height="16" fill="#475F72"/>
+    <text x="975" y="280" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">105.250</text>
+    <text x="1100" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">136.018</text>
+    <text x="1228" y="280" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">143.450</text>
+    <text x="292" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="296" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="296" width="356.65" height="16" fill="#006D62"/>
+    <text x="975" y="312" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">100.120</text>
+    <text x="1100" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">130.287</text>
+    <text x="1228" y="312" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">151.490</text>
+    <rect x="52" y="340" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="375" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">32</text>
+    <text x="52" y="403" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">Library default</text>
+    <text x="292" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="356" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="356" width="388.36" height="16" fill="#475F72"/>
+    <text x="975" y="372" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">109.021</text>
+    <text x="1100" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">115.413</text>
+    <text x="1228" y="372" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">126.689</text>
+    <text x="292" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="388" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="388" width="369.37" height="16" fill="#006D62"/>
+    <text x="975" y="404" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">103.692</text>
+    <text x="1100" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">109.162</text>
+    <text x="1228" y="404" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">110.724</text>
+    <rect x="52" y="432" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="467" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">16</text>
+    <text x="52" y="495" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">Smaller batches</text>
+    <text x="292" y="464" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="448" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="448" width="413.59" height="16" fill="#475F72"/>
+    <text x="975" y="464" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">116.105</text>
+    <text x="1100" y="464" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">121.156</text>
+    <text x="1228" y="464" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">125.164</text>
+    <text x="292" y="496" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="480" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="480" width="350.41" height="16" fill="#006D62"/>
+    <text x="975" y="496" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">98.367</text>
+    <text x="1100" y="496" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">102.713</text>
+    <text x="1228" y="496" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">103.512</text>
+    <rect x="52" y="522" width="1176" height="2" fill="#CEDAE1"/>
+    <text x="52" y="573" fill="#14293A" font-size="30" font-weight="700" text-anchor="start">Fresh indexing</text>
+    <text x="1228" y="571" fill="#475F72" font-size="19" font-weight="400" text-anchor="end">Seconds per sync   ·   Batch 64   ·   4 pairs then 8 pairs</text>
+    <text x="52" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Dataset</text>
+    <text x="292" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Method</text>
+    <text x="435" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="start">Median time</text>
+    <text x="975" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p50</text>
+    <text x="1100" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p99</text>
+    <text x="1228" y="616" fill="#475F72" font-size="18" font-weight="700" text-anchor="end">p100</text>
+    <rect x="52" y="630" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="665" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact  ·  run 1</text>
+    <text x="52" y="693" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">5,183 papers</text>
+    <text x="292" y="662" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="646" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="646" width="107.02" height="16" fill="#475F72"/>
+    <text x="975" y="662" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">12.894</text>
+    <text x="1100" y="662" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">13.153</text>
+    <text x="1228" y="662" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">13.153</text>
+    <text x="292" y="694" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="678" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="678" width="104.84" height="16" fill="#006D62"/>
+    <text x="975" y="694" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">12.632</text>
+    <text x="1100" y="694" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">12.917</text>
+    <text x="1228" y="694" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">12.917</text>
+    <rect x="52" y="722" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="757" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciFact  ·  run 2</text>
+    <text x="52" y="785" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">5,183 papers</text>
+    <text x="292" y="754" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="738" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="738" width="101.01" height="16" fill="#475F72"/>
+    <text x="975" y="754" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">12.169</text>
+    <text x="1100" y="754" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">12.551</text>
+    <text x="1228" y="754" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">12.551</text>
+    <text x="292" y="786" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="770" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="770" width="96.0" height="16" fill="#006D62"/>
+    <text x="975" y="786" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">11.566</text>
+    <text x="1100" y="786" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">11.792</text>
+    <text x="1228" y="786" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">11.792</text>
+    <rect x="52" y="814" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="849" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs  ·  run 1</text>
+    <text x="52" y="877" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">25,657 papers</text>
+    <text x="292" y="846" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="830" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="830" width="374.92" height="16" fill="#475F72"/>
+    <text x="975" y="846" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">45.171</text>
+    <text x="1100" y="846" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">47.059</text>
+    <text x="1228" y="846" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">47.059</text>
+    <text x="292" y="878" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="862" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="862" width="361.2" height="16" fill="#006D62"/>
+    <text x="975" y="878" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">43.518</text>
+    <text x="1100" y="878" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">53.601</text>
+    <text x="1228" y="878" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">53.601</text>
+    <rect x="52" y="906" width="1176" height="1" fill="#CEDAE1"/>
+    <text x="52" y="941" fill="#14293A" font-size="22" font-weight="700" text-anchor="start">SciDocs  ·  run 2</text>
+    <text x="52" y="969" fill="#475F72" font-size="17" font-weight="400" text-anchor="start">25,657 papers</text>
+    <text x="292" y="938" fill="#475F72" font-size="20" font-weight="700" text-anchor="start">Previous</text>
+    <rect x="435" y="922" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="922" width="349.81" height="16" fill="#475F72"/>
+    <text x="975" y="938" fill="#475F72" font-size="20" font-weight="700" text-anchor="end">42.146</text>
+    <text x="1100" y="938" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">46.959</text>
+    <text x="1228" y="938" fill="#475F72" font-size="20" font-weight="400" text-anchor="end">46.959</text>
+    <text x="292" y="970" fill="#006D62" font-size="20" font-weight="700" text-anchor="start">Automatic</text>
+    <rect x="435" y="954" width="415" height="16" fill="#F0F5F7"/>
+    <rect x="435" y="954" width="331.48" height="16" fill="#006D62"/>
+    <text x="975" y="970" fill="#006D62" font-size="20" font-weight="700" text-anchor="end">39.937</text>
+    <text x="1100" y="970" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">41.902</text>
+    <text x="1228" y="970" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">41.902</text>
+    <rect x="36" y="1007" width="1208" height="102" fill="#F0F5F7"/>
+    <text x="52" y="1039" fill="#14293A" font-size="20" font-weight="700" text-anchor="start">Each batch setting preserved its original vectors. Both indexes matched byte for byte.</text>
+    <text x="52" y="1068" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Two batches use extra GPU memory. Lower times are better. Each section has its own scale.</text>
+    <text x="52" y="1095" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">The p100 is the slowest call. With four or eight fresh builds, p99 and p100 select the same run.</text>
+  </g>
+</svg>

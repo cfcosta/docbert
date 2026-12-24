@@ -1,0 +1,70 @@
+{
+  "workspace": {
+    "cpu": {
+      "default": 745,
+      "ignored_secondary_model": 1,
+      "ignored_libraries": 9,
+      "ignored_mcp": 1,
+      "passed": 756
+    },
+    "cuda_release": {
+      "include_ignored_except_secondary_model": 808,
+      "secondary_model": 1,
+      "passed": 809
+    },
+    "secondary_model": "lightonai/answerai-colbert-small-v1@e507cd12947a2b4b52201d150967df3c19a90590",
+    "cuda_example_unit_tests": 2,
+    "python_tests": 43,
+    "clippy_warnings_denied": ["cpu", "cuda-release"],
+    "dual_projection_row_counts": 14337,
+    "historical_csvs_reproduced": [
+      "release/scifact.csv",
+      "release/scidocs.csv",
+      "cuda/embedding/latency.csv"
+    ]
+  },
+  "sanitizer_13_2": {
+    "memcheck": {
+      "processes": 1,
+      "passed": 9,
+      "errors": 0
+    },
+    "initcheck": {
+      "processes": 5,
+      "passed": 9,
+      "errors": 0
+    },
+    "synccheck": {
+      "processes": 5,
+      "passed": 9,
+      "errors": 0
+    },
+    "initial_combined_initcheck": "CUDA_ERROR_OUT_OF_MEMORY"
+  },
+  "installed_with_stale_settings": {
+    "cpu": {
+      "device": "cpu",
+      "compiled_with_cuda": false,
+      "cli": 6,
+      "mcp": 3
+    },
+    "cuda": {
+      "device": "cuda",
+      "compiled_with_cuda": true,
+      "cli": 6,
+      "mcp": 3
+    },
+    "f32": {
+      "device": "cuda",
+      "compiled_with_cuda": true,
+      "cli": 6,
+      "mcp": 3
+    },
+    "fallback": {
+      "device": "cpu",
+      "compiled_with_cuda": true,
+      "cli": 6,
+      "mcp": 3
+    }
+  }
+}

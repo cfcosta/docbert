@@ -1,0 +1,81 @@
+{
+  "executable": "943f6675a58f0b84e289ace0b3e590e846255ffaa1e3b77ce308fcca81a5eab5",
+  "patch": "30e780f53f045a92d066b46a7c5e96454323228d7dbc8186faae236e785292a9",
+  "scifact": {
+    "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12",
+    "calls": 610,
+    "digests": {
+      "semantic_search": "7f7ffc573f2849f1f01732e29506fea402183be94cb9cf5877333920d6bfba30",
+      "search": "d63f6eca0ff12b7882a1cb696ffa9de3aeaf35412434af225e73064bb2ecea3d"
+    },
+    "low_memory": 1,
+    "bypasses": 610,
+    "launches": 0,
+    "preparations": 0,
+    "streamed": 610,
+    "shortlist": 0
+  },
+  "sync": {
+    "outputs": {
+      "config": {
+        "chunk_owners": {
+          "count": 9000,
+          "sha256": "bdadb1112637ab4cd2746d975262012eff2b27671975822e86c098d82bce61bf"
+        },
+        "collection_merkle_snapshots": {
+          "count": 1,
+          "sha256": "e4c5959a0e7a7c2febfced66a5ab33ad3aadc18d501285ef9f39e3009c6186c4"
+        },
+        "collections": {
+          "count": 1,
+          "sha256": "906cb19846840339ee32824d27c0586799aa7cd33c6d1febbd9c0af06407a71f"
+        },
+        "contexts": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "doc_chunks": {
+          "count": 5183,
+          "sha256": "fd1cff880a005291bc32e938d4ffa7a0aea721f4b4d2222b7fa449ea4e2ec7c7"
+        },
+        "document_metadata": {
+          "count": 5183,
+          "sha256": "49080535e706b68788e4c84517c91b908874700f821f28ab650a716e147443a4"
+        },
+        "settings": {
+          "count": 1,
+          "sha256": "981266117aa674431a92272a94c3e770035a0ca022f7b03259cdb4683f7eaf52"
+        }
+      },
+      "embedding": {
+        "embeddings": {
+          "count": 9000,
+          "sha256": "d3852386f4e67e5bb3d7039647764ce52b8f160ba6dd9afd3f44e35d7d401e6e"
+        }
+      },
+      "index": "ca58db549b956f073445f31def4fbda641d24cfe17e963fa9e7e8722fdb84b12"
+    },
+    "transfer": {
+      "submissions": 71,
+      "dense_bytes": 4617965056,
+      "selected_bytes": 1514769940,
+      "flag_bytes": 284,
+      "plan_bytes": 72000
+    },
+    "document_pairs": 0
+  },
+  "scidocs": {
+    "index": "0045a4c820d2cd36db826c0e86f3606aad237fdbdad79b23fe2ed9c55632334d",
+    "calls": 2010,
+    "digests": {
+      "semantic_search": "75ce861c21503738945e4f5bf4861d891e17d96102c9bf03a36d1380e1de4003",
+      "search": "f45ca765e645aea16c0992c19e68fae7bd5b990289e9922ddf45d97263fbe31c"
+    },
+    "low_memory": 1,
+    "bypasses": 2010,
+    "launches": 0,
+    "preparations": 0,
+    "streamed": 0,
+    "shortlist": 2010
+  }
+}

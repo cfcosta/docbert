@@ -1,0 +1,31 @@
+{
+  "dumps": {
+    "16": "4a7e7cc903d299d9771216f7c1f394fe1bb05dd26f6c80de63783e7a53cecf7e",
+    "32": "e644b27f28ea8a11f56832339b016aa9211240c0ab0191e21e175fe448034eac",
+    "64": "7bcd1c9cc3a3abf708652cc60183cfcec303389904d691407038bea21bdf4609"
+  },
+  "compared_to_64": {
+    "16": {
+      "changed_documents": 18,
+      "changed_tokens": 778,
+      "changed_components": 99584,
+      "absolute_errors": {
+        "samples": 2202240,
+        "p50": 0.0,
+        "p99": 0.0008331537246704102,
+        "p100": 0.012515183538198471
+      }
+    },
+    "32": {
+      "changed_documents": 33,
+      "changed_tokens": 1825,
+      "changed_components": 233599,
+      "absolute_errors": {
+        "samples": 2202240,
+        "p50": 0.0,
+        "p99": 0.0014241114258766174,
+        "p100": 0.013603415805846453
+      }
+    }
+  }
+}

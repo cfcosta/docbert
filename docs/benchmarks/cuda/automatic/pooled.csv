@@ -1,0 +1,13 @@
+source,measurement,arm,samples,p50_ms,p99_ms,p100_ms,pairs,lower_p50,lower_p99,lower_p100,above_p99,most_in_one_process,process_number
+"encoder/scifact{,-repeat}.json.gz",warm,a,7200,1.959853,2.477251,3.649121,24,0,3,8,72,13,9
+"encoder/scifact{,-repeat}.json.gz",warm,b,7200,1.734793,2.271396,5.750729,24,24,21,16,72,20,6
+"mcp/scifact{,-repeat}.json.gz",semantic_search,a,4800,4.020634,10.817380,29.366011,16,0,2,6,48,47,1
+"mcp/scifact{,-repeat}.json.gz",semantic_search,b,4800,3.771803,4.945905,8.819696,16,16,14,10,48,23,1
+"mcp/scifact{,-repeat}.json.gz",search,a,4800,4.565132,11.257848,73.801823,16,3,6,11,48,46,1
+"mcp/scifact{,-repeat}.json.gz",search,b,4800,4.338023,8.539773,49.565369,16,13,10,5,48,9,1
+"encoder/scidocs{,-repeat}.json.gz",warm,a,24000,1.964191,2.617222,9.906918,24,0,0,6,240,43,3
+"encoder/scidocs{,-repeat}.json.gz",warm,b,24000,1.730154,2.361955,5.822122,24,24,24,18,240,26,5
+"mcp/scidocs{,-repeat}.json.gz",semantic_search,a,16000,5.680866,10.073899,23.892898,16,2,8,9,160,44,14
+"mcp/scidocs{,-repeat}.json.gz",semantic_search,b,16000,5.404060,11.179548,39.476487,16,14,8,7,160,97,2
+"mcp/scidocs{,-repeat}.json.gz",search,a,16000,7.481921,11.331109,23.543905,16,2,11,11,160,18,2
+"mcp/scidocs{,-repeat}.json.gz",search,b,16000,7.261801,19.650550,46.740212,16,14,5,5,160,152,14

@@ -1,0 +1,46 @@
+{
+  "scifact": {
+    "queries": 300,
+    "cuda_bf16_sha256": "1ceb0c6f46eb425e70bdd20a86d0f1427c910ef0b9124bf1d19e697cd283a603",
+    "cpu_f32_sha256": "9e71de3ac742d90d9ba1cb0a20db9caf76b6d450923ce637bccad09a82b8eb64",
+    "component_absolute_error": {
+      "samples": 826368,
+      "p50": 0.0003847293555736542,
+      "p99": 0.002092590555548668,
+      "p100": 0.03272439353168011
+    },
+    "token_cosine_distance": {
+      "samples": 6456,
+      "p50": 2.2208554351532683e-5,
+      "p99": 0.00015613725893970365,
+      "p100": 0.009710976739661037
+    },
+    "lowest_cosine": {
+      "query": "1259",
+      "token_offset": 29,
+      "cosine": 0.990289023260339
+    }
+  },
+  "scidocs": {
+    "queries": 1000,
+    "cuda_bf16_sha256": "3a780c20d4006f2e0b91bff91e25600501285e162c2cbdc8aea8125841a44e9c",
+    "cpu_f32_sha256": "5cffa73ebc46f448ededf6994bb954dfcf2d67c77ca88a837365592b1e5ca4a2",
+    "component_absolute_error": {
+      "samples": 2238848,
+      "p50": 0.0004087686538696289,
+      "p99": 0.001837780699133873,
+      "p100": 0.030660562217235565
+    },
+    "token_cosine_distance": {
+      "samples": 17491,
+      "p50": 2.477881813389704e-5,
+      "p99": 7.443391257022647e-5,
+      "p100": 0.005364753066032124
+    },
+    "lowest_cosine": {
+      "query": "c81243651340f396c9100e86352cb43933307be9",
+      "token_offset": 19,
+      "cosine": 0.9946352469339679
+    }
+  }
+}

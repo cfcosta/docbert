@@ -6,12 +6,10 @@
 
 DocBERT now has two independent paths for faster inference and indexing.
 
-- For a long-running GTE server, [opt into query replay](../../../mcp.md#cuda-query-replay)
-  with `DOCBERT_CUDA_QUERY_GRAPH=1`. The first eligible query records
-  the operations. Later queries can submit the entire sequence in one
-  launch. This saves work on the CPU between GPU operations. The feature
-  is off by default because capture costs time and memory and the slowest
-  requests can take longer.
+- CUDA [query replay](../../../mcp.md#cuda-query-replay) is automatic for
+  eligible BF16 GTE queries. Recording the first eligible query lets later
+  calls submit the whole sequence in one launch. Recording costs some
+  time and memory. The slowest requests can still take longer.
 - Fresh CUDA indexing automatically copies less data back to the CPU.
   Each chunk still passes through the entire encoder. The change saves
   time **after** the forward pass, before the CPU combines similar token
@@ -24,6 +22,9 @@ for the tests, the original F32 model comparison and the results of
 switching indexes while requests were queued. Earlier experiments with
 a [prototype query graph](../encoder/README.md) used a separate driver.
 The timings here use the public encoder or the installed application.
+The original comparison switched replay on and off in one build. For
+the [automatic implementation](../automatic/README.md), we compared
+separate builds with their defaults.
 
 ## What changed
 
@@ -123,8 +124,8 @@ For each pair, sum the individual times in order through the first
 pass. Find the first query after which the cumulative replay time
 stays below eager time through the end. The final column includes only
 pairs that reached this point. Three SciDocs pairs never did. The
-observed crossings ranged from query 14 to query 140. This is why the
-flag suits a long-lived server better than an isolated command.
+observed crossings ranged from query 14 to query 140. A one-shot
+command pays the recording cost and exits before it can reuse the graph.
 
 One query on each dataset filled all 48 positions and took the eager
 path. The public API checked the exact launch count after each call.
@@ -175,8 +176,10 @@ hybrid effect is close to the variation in its control.
 
 For semantic search, pooled p99 and p100 improved in all four comparisons.
 For hybrid search, only one comparison improved at p99 and only one at
-p100. Those improvements were on different datasets. This is why a
-lower median alone is insufficient to enable replay by default.
+p100. Those improvements were on different datasets. The automatic
+policy prioritizes the consistent reduction in typical latency on
+long-running servers. These measurements give no guarantee about
+the worst request.
 
 ### Revisiting the slowest request
 

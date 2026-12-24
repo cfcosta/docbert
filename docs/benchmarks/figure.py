@@ -212,11 +212,13 @@ def matched(data):
     )
 
 
-def section(rows, top, title, description, cases, metric, names, unit):
+def section(
+    rows, top, title, description, cases, metric, names, unit, *, category="Dataset"
+):
     label(52, top, title, 30, bold=True)
     label(1228, top - 2, description, 19, MUTED, end=True)
     y = top + 43
-    for x, col in ((52, "Dataset"), (292, "Method"), (435, "Median time")):
+    for x, col in ((52, category), (292, "Method"), (435, "Median time")):
         label(x, y, col, 18, MUTED, True)
     for x, col in zip((975, 1100, 1228), ("p50", "p99", "p100"), strict=True):
         label(x, y, col, 18, MUTED, True, True)
@@ -308,7 +310,7 @@ def embedding(data):
     label(
         52,
         query_bottom + 56,
-        "Replay is opt-in. Query vectors matched exactly. The slowest requests varied between runs.",
+        "Replay is automatic for eligible queries. Vectors matched exactly. Slowest requests varied.",
         20,
         bold=True,
     )
@@ -321,8 +323,136 @@ def embedding(data):
     )
 
 
+def automatic(data):
+    rows = {(r["source"], r["measurement"], r["arm"]): r for r in data}
+    header(
+        1130,
+        "MCP + CUDA",
+        "Automatic CUDA replay for warm queries",
+        "Median time bars and p50, p99 and p100 in milliseconds on SciFact and SciDocs. "
+        "The previous and automatic builds used their defaults on identical indexes.",
+    )
+    bar(52, 142, 1176, 2, RULE)
+    for top, title, directory, metric, pairs in (
+        (191, "Query embedding", "encoder", "warm", 24),
+        (481, "MCP semantic search", "mcp", "semantic_search", 16),
+        (771, "MCP hybrid search", "mcp", "search", 16),
+    ):
+        if top > 191:
+            bar(52, top - 51, 1176, 2, RULE)
+        section(
+            rows,
+            top,
+            title,
+            f"Milliseconds per call   ·   {pairs} process pairs per dataset",
+            [
+                (
+                    f"{directory}/{name.lower()}{{,-repeat}}",
+                    name,
+                    f"{n * pairs:,} calls per build",
+                    n * pairs,
+                )
+                for name, n in (("SciFact", 300), ("SciDocs", 1000))
+            ],
+            metric,
+            ("Previous", "Automatic"),
+            1,
+        )
+    bar(36, 1020, 1208, 84, PALE)
+    label(
+        52,
+        1054,
+        "Query vectors and complete MCP responses matched. Recording the graph costs extra on first use.",
+        20,
+        bold=True,
+    )
+    label(
+        52,
+        1086,
+        "Each section uses its own scale starting at zero. Lower is faster. The p100 is the slowest measured call.",
+        19,
+        MUTED,
+    )
+
+
+def documents(data):
+    rows = {(r["source"], r["measurement"], r["arm"]): r for r in data}
+    header(
+        1136,
+        "CUDA",
+        "Document embedding and fresh indexing",
+        "Time to embed 128 generated documents at three batch settings and to build "
+        "fresh SciFact and SciDocs indexes at the default setting. Values are p50, "
+        "p99 and p100. Each comparison keeps the same batch boundaries.",
+    )
+    bar(52, 142, 1176, 2, RULE)
+    section(
+        rows,
+        191,
+        "Document embedding",
+        "Milliseconds per 128 documents   ·   120 calls per build",
+        [
+            ("documents/encoder-64", "64", "DocBERT default", 120),
+            ("documents/encoder-32", "32", "Library default", 120),
+            ("documents/encoder-16", "16", "Smaller batches", 120),
+        ],
+        "documents",
+        ("Previous", "Automatic"),
+        1,
+        category="Batch setting",
+    )
+    bar(52, 522, 1176, 2, RULE)
+    section(
+        rows,
+        573,
+        "Fresh indexing",
+        "Seconds per sync   ·   Batch 64   ·   4 pairs then 8 pairs",
+        [
+            (
+                f"documents/{name.lower()}{suffix}-sync",
+                f"{name}  ·  run {number}",
+                f"{papers:,} papers",
+                count,
+            )
+            for name, papers in (("SciFact", 5183), ("SciDocs", 25657))
+            for number, suffix, count in ((1, "", 4), (2, "-repeat", 8))
+        ],
+        "sync",
+        ("Previous", "Automatic"),
+        1000,
+    )
+    bar(36, 1007, 1208, 102, PALE)
+    label(
+        52,
+        1039,
+        "Each batch setting preserved its original vectors. Both indexes matched byte for byte.",
+        20,
+        bold=True,
+    )
+    label(
+        52,
+        1068,
+        "Two batches use extra GPU memory. Lower times are better. Each section has its own scale.",
+        19,
+        MUTED,
+    )
+    label(
+        52,
+        1095,
+        "The p100 is the slowest call. With four or eight fresh builds, p99 and p100 select the same run.",
+        19,
+        MUTED,
+    )
+
+
 def main():
-    plots = {"scifact": scifact, "matched": matched, "embedding": embedding}
+    plots = {
+        "scifact": scifact,
+        "matched": matched,
+        "embedding": embedding,
+        "automatic": automatic,
+        "documents": documents,
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plot", choices=plots)
     parser.add_argument("csv", type=Path)

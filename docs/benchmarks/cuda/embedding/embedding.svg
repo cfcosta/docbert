@@ -148,7 +148,7 @@
     <text x="1100" y="1098" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">6.100</text>
     <text x="1228" y="1098" fill="#006D62" font-size="20" font-weight="400" text-anchor="end">16.941</text>
     <rect x="36" y="1134" width="1208" height="84" fill="#F0F5F7"/>
-    <text x="52" y="1168" fill="#14293A" font-size="20" font-weight="700" text-anchor="start">Replay is opt-in. Query vectors matched exactly. The slowest requests varied between runs.</text>
+    <text x="52" y="1168" fill="#14293A" font-size="20" font-weight="700" text-anchor="start">Replay is automatic for eligible queries. Vectors matched exactly. Slowest requests varied.</text>
     <text x="52" y="1199" fill="#475F72" font-size="19" font-weight="400" text-anchor="start">Bars start at zero within each section. Lower is faster. Each p100 is the largest observed time.</text>
   </g>
 </svg>

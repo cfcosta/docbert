@@ -1,0 +1,23 @@
+{
+  "archive": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+  "binaries": {
+    "a": "ae78b53780159244785b8c27e8849bec9cf0dfe335587ae33e83ecc84a4d01d1",
+    "b": "82c29cb50a33a41f7157e001ff489ceed93245d7f0662ffba1bb65875ce13424"
+  },
+  "wide": {
+    "queries": 512,
+    "width_48": 512,
+    "tokens": 24576,
+    "launches": 1024,
+    "bytes": 12584960,
+    "dump_sha256": "8ef71903fbfb905175bacbd5853e8b5abdab00f8b8cdc3408bac6db296768836"
+  },
+  "mixed": {
+    "queries": 600,
+    "width_48": 301,
+    "tokens": 20856,
+    "launches": 1200,
+    "bytes": 10680672,
+    "dump_sha256": "0973ae50d532d7e45f38bb6abbf9a7bbcdd329cd2295a435fb6821b36425ef7b"
+  }
+}

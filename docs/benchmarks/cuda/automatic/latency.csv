@@ -1,0 +1,225 @@
+source,measurement,arm,samples,p50_ms,p99_ms,p100_ms
+encoder/scifact-prefixes.json.gz,initial,a,20732,2.269147,2.702632,143.610185
+encoder/scifact-prefixes.json.gz,warm,a,20732,2.268765,2.634404,4.461510
+encoder/scifact-prefixes.json.gz,first,a,4,139.719373,143.610185,143.610185
+encoder/scifact-prefixes.json.gz,initial,b,20732,1.912941,2.260296,153.136902
+encoder/scifact-prefixes.json.gz,warm,b,20732,1.907786,2.270735,5.090155
+encoder/scifact-prefixes.json.gz,first,b,4,139.344762,153.136902,153.136902
+encoder/scifact.json.gz,initial,a,3600,2.123515,2.865937,168.780413
+encoder/scifact.json.gz,warm,a,3600,2.041000,2.512216,3.649121
+encoder/scifact.json.gz,first,a,12,139.411144,168.780413,168.780413
+encoder/scifact.json.gz,initial,b,3600,1.831168,2.469005,288.182284
+encoder/scifact.json.gz,warm,b,3600,1.799248,2.609328,5.750729
+encoder/scifact.json.gz,first,b,12,148.470417,288.182284,288.182284
+mcp/scifact.json.gz,semantic_search first,a,8,751.290755,1188.885878,1188.885878
+mcp/scifact.json.gz,semantic_search,a,2400,4.061412,14.180657,29.366011
+mcp/scifact.json.gz,semantic_search first,b,8,756.407796,894.356876,894.356876
+mcp/scifact.json.gz,semantic_search,b,2400,3.783948,5.302862,8.819696
+mcp/scifact.json.gz,search first,a,8,4.552776,8.343085,8.343085
+mcp/scifact.json.gz,search,a,2400,4.549434,14.295631,73.801823
+mcp/scifact.json.gz,search first,b,8,4.151075,4.457712,4.457712
+mcp/scifact.json.gz,search,b,2400,4.339732,8.722855,49.565369
+encoder/scifact-control.json.gz,initial,a,1200,1.790617,2.341857,150.628350
+encoder/scifact-control.json.gz,warm,a,1200,1.762790,2.237011,8.060186
+encoder/scifact-control.json.gz,first,a,4,149.120637,150.628350,150.628350
+encoder/scifact-control.json.gz,initial,b,1200,1.773461,2.245919,153.660749
+encoder/scifact-control.json.gz,warm,b,1200,1.743845,2.108080,3.027849
+encoder/scifact-control.json.gz,first,b,4,147.848365,153.660749,153.660749
+mcp/scifact-control.json.gz,semantic_search first,a,4,768.015562,832.319830,832.319830
+mcp/scifact-control.json.gz,semantic_search,a,1200,3.847537,4.672364,5.289367
+mcp/scifact-control.json.gz,semantic_search first,b,4,772.678657,1047.212212,1047.212212
+mcp/scifact-control.json.gz,semantic_search,b,1200,3.801054,6.234163,9.202261
+mcp/scifact-control.json.gz,search first,a,4,4.031455,4.628001,4.628001
+mcp/scifact-control.json.gz,search,a,1200,4.365069,8.794198,12.859728
+mcp/scifact-control.json.gz,search first,b,4,4.035558,4.159665,4.159665
+mcp/scifact-control.json.gz,search,b,1200,4.571950,12.392674,18.731994
+encoder/scifact-repeat.json.gz,initial,a,3600,1.955345,2.202808,131.760192
+encoder/scifact-repeat.json.gz,warm,a,3600,1.946568,2.149107,2.532343
+encoder/scifact-repeat.json.gz,first,a,12,127.937307,131.760192,131.760192
+encoder/scifact-repeat.json.gz,initial,b,3600,1.732298,1.919768,147.468303
+encoder/scifact-repeat.json.gz,warm,b,3600,1.713668,1.915871,2.798140
+encoder/scifact-repeat.json.gz,first,b,12,137.963939,147.468303,147.468303
+mcp/scifact-repeat.json.gz,semantic_search first,a,8,766.689875,813.687407,813.687407
+mcp/scifact-repeat.json.gz,semantic_search,a,2400,3.999554,4.990666,10.175014
+mcp/scifact-repeat.json.gz,semantic_search first,b,8,758.957238,795.553741,795.553741
+mcp/scifact-repeat.json.gz,semantic_search,b,2400,3.762586,4.777478,7.275246
+mcp/scifact-repeat.json.gz,search first,a,8,4.339264,5.152919,5.152919
+mcp/scifact-repeat.json.gz,search,a,2400,4.576312,8.636319,11.299195
+mcp/scifact-repeat.json.gz,search first,b,8,3.975700,4.397819,4.397819
+mcp/scifact-repeat.json.gz,search,b,2400,4.336068,8.419153,10.711047
+encoder/scifact-control-repeat.json.gz,initial,a,1200,1.734903,2.006300,147.280242
+encoder/scifact-control-repeat.json.gz,warm,a,1200,1.712791,1.888260,2.272487
+encoder/scifact-control-repeat.json.gz,first,a,4,142.485399,147.280242,147.280242
+encoder/scifact-control-repeat.json.gz,initial,b,1200,1.730374,1.930288,137.219987
+encoder/scifact-control-repeat.json.gz,warm,b,1200,1.717871,1.907305,2.272458
+encoder/scifact-control-repeat.json.gz,first,b,4,134.199020,137.219987,137.219987
+mcp/scifact-control-repeat.json.gz,semantic_search first,a,4,744.796717,765.495358,765.495358
+mcp/scifact-control-repeat.json.gz,semantic_search,a,1200,3.703682,4.436380,4.776076
+mcp/scifact-control-repeat.json.gz,semantic_search first,b,4,740.669512,782.705930,782.705930
+mcp/scifact-control-repeat.json.gz,semantic_search,b,1200,3.730747,4.587833,7.185758
+mcp/scifact-control-repeat.json.gz,search first,a,4,3.958292,4.156047,4.156047
+mcp/scifact-control-repeat.json.gz,search,a,1200,4.307705,8.389648,10.593808
+mcp/scifact-control-repeat.json.gz,search first,b,4,4.016100,5.227649,5.227649
+mcp/scifact-control-repeat.json.gz,search,b,1200,4.392118,8.823409,14.638435
+adjacent/scifact.json.gz,semantic_search,a,2400,3.998298,4.738808,6.464904
+adjacent/scifact.json.gz,search,a,2400,4.407824,8.433423,9.375624
+adjacent/scifact.json.gz,semantic_search,b,2400,3.810102,4.569982,10.536945
+adjacent/scifact.json.gz,search,b,2400,4.291035,8.287130,11.096180
+adjacent/scifact-control.json.gz,semantic_search,a,1200,3.792799,4.601260,6.215418
+adjacent/scifact-control.json.gz,search,a,1200,4.301811,8.889134,11.621422
+adjacent/scifact-control.json.gz,semantic_search,b,1200,3.802778,4.560825,6.429888
+adjacent/scifact-control.json.gz,search,b,1200,4.341309,8.437381,11.788614
+release/scifact-bf16-history.json.gz,semantic_search first,a,8,783.452034,1042.261573,1042.261573
+release/scifact-bf16-history.json.gz,semantic_search,a,2400,64.343451,186.084811,437.846749
+release/scifact-bf16-history.json.gz,semantic_search first,b,8,758.334492,1251.846940,1251.846940
+release/scifact-bf16-history.json.gz,semantic_search,b,2400,3.659544,14.789821,32.555835
+release/scifact-bf16-history.json.gz,search first,a,8,65.857808,113.932916,113.932916
+release/scifact-bf16-history.json.gz,search,a,2400,76.142694,236.100676,1007.662538
+release/scifact-bf16-history.json.gz,search first,b,8,3.877531,10.619507,10.619507
+release/scifact-bf16-history.json.gz,search,b,2400,4.367152,9.256610,25.825376
+release/scifact-bf16-history-repeat.json.gz,semantic_search first,a,8,807.131967,1188.022421,1188.022421
+release/scifact-bf16-history-repeat.json.gz,semantic_search,a,2400,62.160165,101.701342,126.801106
+release/scifact-bf16-history-repeat.json.gz,semantic_search first,b,8,781.219568,1163.860599,1163.860599
+release/scifact-bf16-history-repeat.json.gz,semantic_search,b,2400,3.770437,6.034088,8.720039
+release/scifact-bf16-history-repeat.json.gz,search first,a,8,64.974871,66.593561,66.593561
+release/scifact-bf16-history-repeat.json.gz,search,a,2400,73.327457,98.660779,136.951578
+release/scifact-bf16-history-repeat.json.gz,search first,b,8,4.193433,7.130117,7.130117
+release/scifact-bf16-history-repeat.json.gz,search,b,2400,4.384705,13.360352,26.828035
+documents/scifact-sync.json.gz,sync,a,4,12894.437029,13153.403802,13153.403802
+documents/scifact-sync.json.gz,sync,b,4,12631.555899,12916.527158,12916.527158
+documents/scifact-workers-sync.json.gz,sync,a,4,12889.504298,14263.580071,14263.580071
+documents/scifact-workers-sync.json.gz,sync,b,4,12383.891297,12437.644493,12437.644493
+documents/scifact-pilot-sync.json.gz,sync,a,4,13117.763583,13456.947038,13456.947038
+documents/scifact-pilot-sync.json.gz,sync,b,4,12801.023164,12966.967974,12966.967974
+documents/scifact-control-sync.json.gz,sync,a,4,12879.013903,13191.014667,13191.014667
+documents/scifact-control-sync.json.gz,sync,b,4,13276.535665,13587.682614,13587.682614
+documents/scifact-repeat-sync.json.gz,sync,a,8,12169.355652,12550.562491,12550.562491
+documents/scifact-repeat-sync.json.gz,sync,b,8,11565.679162,11792.092722,11792.092722
+documents/scifact-control-repeat-sync.json.gz,sync,a,4,11540.432301,11651.342846,11651.342846
+documents/scifact-control-repeat-sync.json.gz,sync,b,4,11558.634932,11704.626325,11704.626325
+encoder/scidocs.json.gz,initial,a,12000,2.001677,2.822506,200.941076
+encoder/scidocs.json.gz,warm,a,12000,1.997544,2.844147,9.906918
+encoder/scidocs.json.gz,first,a,12,139.529323,200.941076,200.941076
+encoder/scidocs.json.gz,initial,b,12000,1.775910,2.572629,185.382403
+encoder/scidocs.json.gz,warm,b,12000,1.747302,2.557190,4.061993
+encoder/scidocs.json.gz,first,b,12,146.384958,185.382403,185.382403
+mcp/scidocs.json.gz,semantic_search first,a,8,798.339723,892.647223,892.647223
+mcp/scidocs.json.gz,semantic_search,a,8000,5.801248,8.265228,20.405249
+mcp/scidocs.json.gz,semantic_search first,b,8,801.643777,853.132389,853.132389
+mcp/scidocs.json.gz,semantic_search,b,8000,5.493047,11.740975,23.798424
+mcp/scidocs.json.gz,search first,a,8,7.655663,28.433248,28.433248
+mcp/scidocs.json.gz,search,a,8000,7.617382,11.629719,23.543905
+mcp/scidocs.json.gz,search first,b,8,7.718502,10.979721,10.979721
+mcp/scidocs.json.gz,search,b,8000,7.370661,14.014774,23.410826
+encoder/scidocs-control.json.gz,initial,a,4000,1.775118,2.553213,150.661841
+encoder/scidocs-control.json.gz,warm,a,4000,1.744290,2.537974,3.152422
+encoder/scidocs-control.json.gz,first,a,4,146.152438,150.661841,150.661841
+encoder/scidocs-control.json.gz,initial,b,4000,1.763847,2.539046,151.485842
+encoder/scidocs-control.json.gz,warm,b,4000,1.747336,2.453396,3.310498
+encoder/scidocs-control.json.gz,first,b,4,149.627348,151.485842,151.485842
+mcp/scidocs-control.json.gz,semantic_search first,a,4,823.520058,846.946064,846.946064
+mcp/scidocs-control.json.gz,semantic_search,a,4000,5.474478,8.636513,74.132379
+mcp/scidocs-control.json.gz,semantic_search first,b,4,817.993949,862.665578,862.665578
+mcp/scidocs-control.json.gz,semantic_search,b,4000,5.536959,8.526537,12.304508
+mcp/scidocs-control.json.gz,search first,a,4,7.046715,8.098087,8.098087
+mcp/scidocs-control.json.gz,search,a,4000,7.378395,11.397293,99.431356
+mcp/scidocs-control.json.gz,search first,b,4,7.789846,8.850422,8.850422
+mcp/scidocs-control.json.gz,search,b,4000,7.458320,12.257961,52.988710
+encoder/scidocs-repeat.json.gz,initial,a,12000,1.964352,2.199681,174.547298
+encoder/scidocs-repeat.json.gz,warm,a,12000,1.951186,2.159687,2.741795
+encoder/scidocs-repeat.json.gz,first,a,12,129.577252,174.547298,174.547298
+encoder/scidocs-repeat.json.gz,initial,b,12000,1.738420,1.927603,144.058209
+encoder/scidocs-repeat.json.gz,warm,b,12000,1.720406,1.927563,5.822122
+encoder/scidocs-repeat.json.gz,first,b,12,136.185098,144.058209,144.058209
+mcp/scidocs-repeat.json.gz,semantic_search first,a,8,769.365882,815.441762,815.441762
+mcp/scidocs-repeat.json.gz,semantic_search,a,8000,5.539576,10.793898,23.892898
+mcp/scidocs-repeat.json.gz,semantic_search first,b,8,781.311346,844.665974,844.665974
+mcp/scidocs-repeat.json.gz,semantic_search,b,8000,5.329614,8.846110,39.476487
+mcp/scidocs-repeat.json.gz,search first,a,8,7.352691,9.716858,9.716858
+mcp/scidocs-repeat.json.gz,search,a,8000,7.344445,11.022948,15.043933
+mcp/scidocs-repeat.json.gz,search first,b,8,7.475747,9.767582,9.767582
+mcp/scidocs-repeat.json.gz,search,b,8000,7.171320,24.164377,46.740212
+encoder/scidocs-control-repeat.json.gz,initial,a,4000,1.734181,1.949945,148.633380
+encoder/scidocs-control-repeat.json.gz,warm,a,4000,1.715877,1.922373,2.301572
+encoder/scidocs-control-repeat.json.gz,first,a,4,141.844386,148.633380,148.633380
+encoder/scidocs-control-repeat.json.gz,initial,b,4000,1.737167,1.926441,142.475320
+encoder/scidocs-control-repeat.json.gz,warm,b,4000,1.717661,1.922243,3.096167
+encoder/scidocs-control-repeat.json.gz,first,b,4,139.333948,142.475320,142.475320
+mcp/scidocs-control-repeat.json.gz,semantic_search first,a,4,785.591735,864.096362,864.096362
+mcp/scidocs-control-repeat.json.gz,semantic_search,a,4000,5.487062,8.403177,22.153279
+mcp/scidocs-control-repeat.json.gz,semantic_search first,b,4,765.830653,827.640260,827.640260
+mcp/scidocs-control-repeat.json.gz,semantic_search,b,4000,5.489085,8.913771,15.307582
+mcp/scidocs-control-repeat.json.gz,search first,a,4,7.287486,7.398580,7.398580
+mcp/scidocs-control-repeat.json.gz,search,a,4000,7.253634,12.149760,28.278838
+mcp/scidocs-control-repeat.json.gz,search first,b,4,7.426256,7.744035,7.744035
+mcp/scidocs-control-repeat.json.gz,search,b,4000,7.286956,11.256921,17.746642
+adjacent/scidocs.json.gz,semantic_search,a,8000,5.789175,7.543720,2308.084429
+adjacent/scidocs.json.gz,search,a,8000,7.489744,10.925271,292.898450
+adjacent/scidocs.json.gz,semantic_search,b,8000,5.587534,7.489008,2606.213525
+adjacent/scidocs.json.gz,search,b,8000,7.299603,10.905484,23.368257
+adjacent/scidocs-control.json.gz,semantic_search,a,4000,5.666551,12.431646,27.103069
+adjacent/scidocs-control.json.gz,search,a,4000,7.305891,11.046768,21.822058
+adjacent/scidocs-control.json.gz,semantic_search,b,4000,5.647686,12.325477,20.491341
+adjacent/scidocs-control.json.gz,search,b,4000,7.307874,11.117460,20.979133
+release/scidocs-bf16-history.json.gz,semantic_search first,a,4,1097.024263,1607.323157,1607.323157
+release/scidocs-bf16-history.json.gz,semantic_search,a,4000,267.939236,499.507364,785.408407
+release/scidocs-bf16-history.json.gz,semantic_search first,b,4,842.737913,856.705138,856.705138
+release/scidocs-bf16-history.json.gz,semantic_search,b,4000,5.495983,10.247724,27.165073
+release/scidocs-bf16-history.json.gz,search first,a,4,278.313008,523.310046,523.310046
+release/scidocs-bf16-history.json.gz,search,a,4000,278.309931,518.934650,631.375705
+release/scidocs-bf16-history.json.gz,search first,b,4,7.379103,21.317825,21.317825
+release/scidocs-bf16-history.json.gz,search,b,4000,7.440262,14.148154,33.660373
+documents/scidocs-sync.json.gz,sync,a,4,45171.138509,47058.772391,47058.772391
+documents/scidocs-sync.json.gz,sync,b,4,43517.948825,53600.569670,53600.569670
+documents/scidocs-workers-sync.json.gz,sync,a,4,45077.407786,45950.733788,45950.733788
+documents/scidocs-workers-sync.json.gz,sync,b,4,44115.929139,44899.222150,44899.222150
+documents/scidocs-pilot-sync.json.gz,sync,a,4,46029.718315,46523.930618,46523.930618
+documents/scidocs-pilot-sync.json.gz,sync,b,4,45490.340265,49001.073043,49001.073043
+documents/scidocs-control-sync.json.gz,sync,a,4,46327.544372,48603.491709,48603.491709
+documents/scidocs-control-sync.json.gz,sync,b,4,44017.494340,46150.432783,46150.432783
+documents/scidocs-repeat-sync.json.gz,sync,a,8,42145.644620,46959.213998,46959.213998
+documents/scidocs-repeat-sync.json.gz,sync,b,8,39937.313800,41901.980849,41901.980849
+documents/scidocs-control-repeat-sync.json.gz,sync,a,4,41129.486672,45032.984333,45032.984333
+documents/scidocs-control-repeat-sync.json.gz,sync,b,4,41249.558625,43191.977704,43191.977704
+documents/workers-16.json.gz,documents,a,120,120.083955,125.941613,134.516197
+documents/workers-16.json.gz,documents,b,120,102.179463,107.091133,107.757909
+documents/encoder-16.json.gz,documents,a,120,116.105212,121.156449,125.164380
+documents/encoder-16.json.gz,documents first,a,12,115.418938,125.164380,125.164380
+documents/encoder-16.json.gz,documents later,a,108,116.267201,120.567680,121.156449
+documents/encoder-16.json.gz,documents,b,120,98.367135,102.712893,103.511503
+documents/encoder-16.json.gz,documents first,b,12,98.481046,101.820342,101.820342
+documents/encoder-16.json.gz,documents later,b,108,98.350974,102.712893,103.511503
+documents/control-16.json.gz,documents,a,40,97.598486,105.110823,105.110823
+documents/control-16.json.gz,documents first,a,4,100.292182,105.110823,105.110823
+documents/control-16.json.gz,documents later,a,36,97.484121,102.796566,102.796566
+documents/control-16.json.gz,documents,b,40,98.330964,102.502244,102.502244
+documents/control-16.json.gz,documents first,b,4,98.342782,100.206482,100.206482
+documents/control-16.json.gz,documents later,b,36,98.330964,102.502244,102.502244
+documents/workers-32.json.gz,documents,a,120,111.079850,133.622606,134.973491
+documents/workers-32.json.gz,documents,b,120,105.681737,112.392509,119.759267
+documents/encoder-32.json.gz,documents,a,120,109.020877,115.412819,126.689463
+documents/encoder-32.json.gz,documents first,a,12,108.423045,115.312171,115.312171
+documents/encoder-32.json.gz,documents later,a,108,109.152333,115.412819,126.689463
+documents/encoder-32.json.gz,documents,b,120,103.691657,109.162319,110.723699
+documents/encoder-32.json.gz,documents first,b,12,105.185399,107.055848,107.055848
+documents/encoder-32.json.gz,documents later,b,108,103.622018,109.162319,110.723699
+documents/control-32.json.gz,documents,a,40,103.286562,106.854063,106.854063
+documents/control-32.json.gz,documents first,a,4,104.716365,106.789172,106.789172
+documents/control-32.json.gz,documents later,a,36,103.189802,106.854063,106.854063
+documents/control-32.json.gz,documents,b,40,103.844701,107.388442,107.388442
+documents/control-32.json.gz,documents first,b,4,104.692375,106.761811,106.761811
+documents/control-32.json.gz,documents later,b,36,103.768894,107.388442,107.388442
+documents/workers-64.json.gz,documents,a,120,112.343181,145.620077,146.695106
+documents/workers-64.json.gz,documents,b,120,110.384421,142.019788,144.224858
+documents/encoder-64.json.gz,documents,a,120,105.249521,136.018324,143.450373
+documents/encoder-64.json.gz,documents first,a,12,104.439527,110.891469,110.891469
+documents/encoder-64.json.gz,documents later,a,108,105.295417,136.018324,143.450373
+documents/encoder-64.json.gz,documents,b,120,100.120446,130.286584,151.489596
+documents/encoder-64.json.gz,documents first,b,12,116.682503,151.489596,151.489596
+documents/encoder-64.json.gz,documents later,b,108,99.847519,115.090666,130.286584
+documents/control-64.json.gz,documents,a,40,100.580409,124.146245,124.146245
+documents/control-64.json.gz,documents first,a,4,120.057706,124.146245,124.146245
+documents/control-64.json.gz,documents later,a,36,100.153766,111.457943,111.457943
+documents/control-64.json.gz,documents,b,40,100.114712,117.582590,117.582590
+documents/control-64.json.gz,documents first,b,4,116.772509,117.582590,117.582590
+documents/control-64.json.gz,documents later,b,36,99.790632,103.394465,103.394465
