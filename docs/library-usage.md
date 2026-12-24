@@ -267,7 +267,21 @@ fn main() -> docbert_core::Result<()> {
 
 ## `ModelManager`
 
-`ModelManager` controls the ColBERT model. It does the model load and the encode operations.
+`ModelManager` loads the ColBERT model and encodes documents and queries.
+Keep one manager across requests. On the default BF16 CUDA model,
+`encode_query` automatically records [a CUDA graph](mcp.md#cuda-query-replay)
+on first use and replays it with each new query. Document encoding
+does not start the query worker.
+
+If you call `docbert_pylate` directly, remove calls to
+`ColBERT::enable_cuda_query_graph` and
+`ColbertBuilder::with_parallel_cuda_batches`. Use `ColBERT::encode`
+as usual. The encoder sorts documents by length on CUDA and restores
+the caller's input order. When there is enough work and GPU memory,
+it [overlaps pairs of document batches](pipeline.md#cuda-document-batches).
+The read-only `cuda_document_pairs()` counter on `ColBERT` counts completed
+pairs. On CUDA, `cuda_query_graph_replays()` counts successful launches
+on the active query graph. Both counters are available in CUDA builds.
 
 The primary public functions include:
 
@@ -521,16 +535,18 @@ fn main() -> docbert_core::Result<()> {
 }
 ```
 
-### Choosing the semantic scorer
+### How semantic scoring works
 
-The high-level `search::run` and `search::semantic` functions share the
-[server scoring policy](mcp.md#semantic-search-settings). A CUDA process
-can release the cached index and CUDA memory pool via
-`docbert_core::plaid::release_cached_device_memory()`. For callers
-that supply their own index, `docbert_core::plaid::search` keeps
-`SearchParams::paper_defaults(top_k)`. Use the lower-level
-`docbert_plaid::search::search` with `SearchParams::exhaustive(top_k)`
-for an explicit full scan of the compressed index.
+`search::run`, `search::semantic` and `docbert_core::plaid::search` share
+the [server scoring policy](mcp.md#semantic-search-settings). CUDA scores
+all chunks when the decoded index fits the 512 MiB budget. Larger indexes
+and other devices use the PLAID shortlist.
+
+The first two functions can reuse a decoded CUDA snapshot across calls.
+Call `docbert_core::plaid::release_cached_device_memory()` to release it
+and trim the CUDA memory pool. When you supply an index directly to
+`docbert_core::plaid::search`, a full scan streams the same rows without
+retaining a second copy.
 
 ## `search::semantic(...)`
 

@@ -512,20 +512,19 @@ docbert selects the resolved model for commands in this sequence:
 
 ## Environment variables
 
-| Variable                       | Description                                                                                                                                                                                                                                                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DOCBERT_DATA_DIR`             | Overrides the data directory when you do not give `--data-dir`.                                                                                                                                                                                            |
-| `DOCBERT_MODEL`                | Overrides the resolved model when you do not give `--model`.                                                                                                                                                                                               |
-| `DOCBERT_LOG`                  | The tracing filter for the stderr log output (tracing-subscriber `EnvFilter` syntax). When you set it, `-v` does not change the verbosity. When you do not set it, the verbosity is `info` by default, `debug` with `-v`, and `trace` with `-vv` and more. |
-| `DOCBERT_CUDA_QUERY_GRAPH`     | Set to `1` to try [CUDA query replay](mcp.md#cuda-query-replay) with BF16 GTE. Off by default. One-shot searches pay the full capture cost.                                                                                                                |
-| `DOCBERT_EMBEDDING_DTYPE`      | Sets the encoder precision. CUDA ModernBERT defaults to `bf16`. Other combinations default to `f32`. The `f16` override is experimental. See the [CUDA audit](cuda-audit.md).                                                                              |
-| `DOCBERT_EMBEDDING_BATCH_SIZE` | Overrides the embedding batch size that docbert uses when it encodes documents (default: 32 on CPU, 64 on CUDA/Metal). On accelerated devices, the value is a token-budget limit (`batch_size × document_length`). It is not a fixed document count.       |
+| Variable                       | Description                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOCBERT_DATA_DIR`             | Overrides the data directory when you do not give `--data-dir`.                                                                                                                                                                                                                                                                            |
+| `DOCBERT_MODEL`                | Overrides the resolved model when you do not give `--model`.                                                                                                                                                                                                                                                                               |
+| `DOCBERT_LOG`                  | The tracing filter for the stderr log output (tracing-subscriber `EnvFilter` syntax). When you set it, `-v` does not change the verbosity. When you do not set it, the verbosity is `info` by default, `debug` with `-v`, and `trace` with `-vv` and more.                                                                                 |
+| `DOCBERT_EMBEDDING_DTYPE`      | Sets the encoder precision. CUDA ModernBERT defaults to `bf16`. Other combinations default to `f32`. The `f16` override is experimental. See the [CUDA audit](cuda-audit.md).                                                                                                                                                              |
+| `DOCBERT_EMBEDDING_BATCH_SIZE` | Overrides the embedding batch size that docbert uses when it encodes documents (default: 32 on CPU, 64 on CUDA/Metal). On accelerated devices, the value is a token-budget limit (`batch_size × document_length`). Changing this budget can [change embedding values](benchmarks/cuda/automatic/README.md#why-the-batch-size-stays-fixed). |
 
-`DOCBERT_PLAID_SEARCH` and `DOCBERT_PLAID_CACHE_MIB` also apply to
-`search`, `ssearch` and `mcp`. The defaults are `auto` and `512`.
-A one-shot CLI search pays the cost of loading the index and preparing
-the rows on each invocation. See [semantic search settings](mcp.md#semantic-search-settings)
-for the available modes and the effect on ranking.
+For `search`, `ssearch` and `mcp`, DocBERT selects
+[CUDA query replay](mcp.md#cuda-query-replay) and
+[scoring](mcp.md#semantic-search-settings) automatically.
+A one-shot CLI search pays the recording and row preparation costs
+on each eligible invocation. Keep the MCP server running to reuse both.
 
 ## Exit behavior
 

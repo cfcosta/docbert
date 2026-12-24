@@ -123,6 +123,11 @@ model ID and text, so ordinary rebuilds can reuse affected vectors.
 `reindex` only trains PLAID. See the [CUDA audit](docs/cuda-audit.md)
 for the test cases and precision limits.
 
+With the default BF16 GTE model on CUDA, DocBERT can
+[encode two document batches at once](docs/pipeline.md#cuda-document-batches).
+It checks the batch size and free GPU memory automatically. A server
+that only answers queries never allocates the second copy of the weights.
+
 docbert does these tasks when it indexes files:
 
 - docbert finds the applicable files below each collection root.
@@ -232,7 +237,12 @@ docbert uses these environment variables:
 - `DOCBERT_EMBEDDING_BATCH_SIZE`
 - `DOCBERT_EMBEDDING_DTYPE`
 
-`DOCBERT_LOG` is the tracing filter for stderr logging. When you set this variable, it replaces the `-v` verbosity mapping. `DOCBERT_EMBEDDING_BATCH_SIZE` sets a different embedding batch size for indexing.
+`DOCBERT_LOG` sets the tracing filter for stderr and overrides `-v`.
+`DOCBERT_EMBEDDING_DTYPE` selects encoder precision.
+`DOCBERT_EMBEDDING_BATCH_SIZE` limits document batch sizes to control
+memory use. Both settings can change embedding values. Keep them fixed
+when comparing builds. The former replay, scoring and cache overrides
+are ignored. See the [upgrade notes](docs/release-results.md#upgrade).
 
 ## Data and storage
 
@@ -272,19 +282,20 @@ RRF ignores `--min-score` because the RRF scores are not on the BM25 scale. docb
 
 Semantic-only search does not do a BM25 search. This search ranks the documents directly with the PLAID index.
 
-For repeated searches with the default BF16 CUDA encoder, the MCP server
-can [replay a CUDA graph](docs/mcp.md#cuda-query-replay). Set
-`DOCBERT_CUDA_QUERY_GRAPH=1` to opt in. The first eligible query pays
-the capture cost. Existing indexes work unchanged.
+With the default BF16 CUDA encoder, DocBERT automatically
+[records and replays GPU operations](docs/mcp.md#cuda-query-replay)
+for single GTE queries, including those that fill all 48 positions.
+The first eligible query takes extra time to record. A running MCP
+server reuses that work on later requests. Replay itself requires
+no index changes.
 
-**CUDA scoring policy.** By default, MCP and CLI score all indexed
-chunks when the decoded rows and offsets fit a 512 MiB CUDA cache.
-MCP reuses those rows across requests. Larger indexes and CPU searches
-use the PLAID shortlist. This can change semantic and hybrid rankings
-on small CUDA indexes. Set `DOCBERT_PLAID_SEARCH=shortlist` to retain
-the old candidate selection, or `exhaustive` to score all chunks on
-any device. See [MCP search settings](docs/mcp.md#semantic-search-settings)
-and the [stdio measurements](docs/strata.md#measure-the-stdio-server).
+MCP and CLI score all indexed chunks on CUDA when
+the decoded rows and offsets fit a 512 MiB CUDA cache. MCP reuses
+those rows across requests when free memory permits. Larger CUDA
+indexes, CPU and Metal use the PLAID shortlist.
+Scoring all chunks can change semantic and hybrid
+rankings on small CUDA indexes. See [how the scorer is selected](docs/mcp.md#semantic-search-settings)
+and the [stdio measurements](docs/benchmarks/cuda/automatic/README.md).
 
 A PLAID index is necessary for the two modes. Without this index, search gives `Error::PlaidIndexMissing`. You can make this index with `docbert sync`, `docbert rebuild`, or `docbert reindex`.
 
@@ -302,6 +313,7 @@ Refer to:
 - [Library usage (`docbert-core`)](./docs/library-usage.md)
 - [Dependency reference](./docs/dependencies.md)
 - [MCP release results, raw data and upgrade notes](./docs/release-results.md)
+- [Automatic CUDA replay, scoring and document batches](./docs/benchmarks/cuda/automatic/README.md)
 - [CUDA query embedding and indexing measurements](./docs/benchmarks/cuda/embedding/README.md)
 - [CUDA audit and reproducible baselines](./docs/cuda-audit.md)
 - [Strata model review and measured CUDA changes](./docs/strata.md)

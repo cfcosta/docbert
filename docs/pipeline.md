@@ -171,6 +171,27 @@ Each chunk ID depends on its text and the model ID. Identical chunks
 can share a single embedding across documents. Each document retains
 its ordered list of chunks, including repeated text.
 
+### CUDA document batches
+
+DocBERT sorts chunks from longest to shortest and limits the padded
+tokens in each batch. The default on CUDA is 64 × 300 tokens for
+GTE-ModernColBERT-v1. Two batches can run at the same time when
+the BF16 encoder has the tested GTE layout, the token budget per
+batch is at most 19,200 and the GPU has at least 2 GiB free when
+DocBERT starts the second stream. The encoder copies the loaded
+weights directly on the GPU once, when it first has two batches to run.
+A query-only server never needs that extra copy.
+
+Each stream processes complete batches using the same kernels.
+The encoder waits for the second result and copies it onto the
+first stream before restoring input order. A leftover batch runs
+on its own. If a CUDA allocation runs out of memory during a pair,
+the encoder drops the extra weights and retries those batches in
+order. Both attempts use the original token masks.
+
+See the [document measurements](benchmarks/cuda/automatic/README.md#document-encoding)
+for the memory cost, encoder times and complete indexing runs.
+
 ### Token pooling on CUDA
 
 After encoding, DocBERT computes the full matrix of token dot products
@@ -268,10 +289,11 @@ The BM25 part has these properties:
 ### Step 2: semantic part
 
 1. Load the current [PLAID snapshot](storage.md#plaid-index-and-cuda-cache)
-   and encode the query with the active ColBERT model.
-2. Under the default `auto` policy, score every indexed chunk on CUDA if
-   the decoded index fits 512 MiB. On CPU and for larger indexes, select
-   the PLAID shortlist and score the surviving chunks. See [settings](mcp.md#semantic-search-settings).
+   and encode the query with the active ColBERT model. Eligible CUDA
+   queries [reuse the recorded operations](mcp.md#cuda-query-replay).
+2. Score every indexed chunk on CUDA if the decoded index fits 512 MiB.
+   On other devices and for larger indexes, select the PLAID shortlist
+   and score the surviving chunks. See [scoring](mcp.md#semantic-search-settings).
 3. Pass up to 800 highest-scoring chunks to owner lookup. Read owners
    and metadata in one `config.db` read transaction. Drop owners without
    metadata and apply any collection filter.

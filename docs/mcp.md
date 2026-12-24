@@ -34,51 +34,57 @@ quantizes the PLAID residuals. See the [CUDA audit](cuda-audit.md).
 
 ## CUDA query replay
 
-For a long-running MCP server with the default GTE model, set
-`DOCBERT_CUDA_QUERY_GRAPH=1` in the server environment and restart it.
-The default is off. The first eligible search records the GPU operations
-and costs extra time and memory. Later calls to `semantic_search` and
-`search` can reuse the recorded operations with new query tokens.
-No reindex is needed. Remove the variable and restart to turn it off.
+The first eligible search records the GPU operations automatically.
+Later calls to `semantic_search` and `search` submit the same work with
+new tokens, masks and lengths. Recording takes extra time on first use
+and the server retains some GPU memory. Replay works with existing
+indexes. See the [upgrade notes](release-results.md#upgrade) for stores
+created before the CUDA correctness fixes.
 
-This option applies to single padded BF16 CUDA queries with the tested
-48-position ModernBERT layout. Full-length queries, batches, expansion,
-unsupported models and other devices use the ordinary encoder. A graph
-failure disables replay for that model and retries the query normally.
-The PLAID cache budget and ranking policy are independent of replay.
+Replay applies to single BF16 CUDA queries with the tested 48-position
+GTE ModernBERT layout. Short queries use right padding. Queries that
+fill all 48 positions, including truncated inputs, use the same graph.
+Only valid keys participate in attention. The library applies any query
+prompt before tokenization, so prompted inputs can use replay too.
+
+Batched queries, query expansion, other layouts and other devices
+use the ordinary encoder. They need different shapes, masks or
+device support. Indexing starts no query worker. Explicit CUDA streams
+cannot use the worker's per-thread stream. With less than 256 MiB free
+at capture time, DocBERT skips recording. If recording or replay fails,
+it retries the same input normally and retires the worker for that model.
 
 Use `DOCBERT_LOG=warn,docbert_core::model_manager=debug` to check stderr.
 `CUDA query graph replay` indicates a completed launch. A bypass uses the
-ordinary encoder for that request. See the [installed MCP measurements](benchmarks/cuda/embedding/README.md#search-through-mcp)
-for the cost of first use, warm request times and extra GPU memory.
+ordinary encoder for that request. See the [automatic build measurements](benchmarks/cuda/automatic/README.md)
+for the cost of first use, warm request times and GPU memory.
+The separate [document batch optimization](pipeline.md#cuda-document-batches)
+only allocates a second set of weights during document encoding.
 
 ## Semantic search settings
 
-Set these variables in the MCP server environment. Restart the server
-after changing them. They apply to `semantic_search` and the semantic
-part of `search`. Keyword search is independent.
+DocBERT chooses the chunks to score for `semantic_search` and the
+semantic part of `search`. Keyword search is independent.
 
-| `DOCBERT_PLAID_SEARCH` | Chunks scored with MaxSim                                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `auto` (default)       | Every chunk when the decoded CUDA index fits the cache budget. CPU and larger indexes use the PLAID shortlist.          |
-| `shortlist`            | The original PLAID candidates selected by probing and approximate centroid scores. Some relevant chunks can be dropped. |
-| `exhaustive`           | Every indexed chunk on any device. This can be expensive on large indexes.                                              |
+| Index and device                   | Chunks scored with MaxSim |
+| ---------------------------------- | ------------------------- |
+| CUDA, decoded size at most 512 MiB | Every chunk               |
+| CUDA, decoded size above 512 MiB   | PLAID shortlist           |
+| CPU or Metal                       | PLAID shortlist           |
 
-`DOCBERT_PLAID_CACHE_MIB` sets the CUDA cache budget in whole MiB
-(default 512). Set it to `0` with `exhaustive` to stream every chunk
-on every request. With `auto`, zero selects the shortlist. The budget
-covers normalized F32 rows and segment offsets. Allow more VRAM for the
-model, scratch space and concurrent queries. When spare VRAM is low,
-an eligible exhaustive search streams the rows and keeps the same
-scoring policy. Use `DOCBERT_LOG=debug` to see which path ran.
+The size bound includes normalized F32 rows and segment offsets. The model,
+scratch space and concurrent queries need additional VRAM. If there is
+less than 256 MiB free beyond the bound, an eligible search streams the
+same rows. [Low-memory tests](cuda-audit.md#what-happens-with-little-free-gpu-memory)
+checked that both paths preserve the candidate set. Use `DOCBERT_LOG=debug` to see which path ran.
 
-Switching between the shortlist and exhaustive scoring can change
-rankings. Neither setting changes the index or requires a rebuild.
-Exhaustive scoring uses the same pooled, quantized index and the same
-limit on the number of matching chunks passed to owner lookup. Collection
-filters and multiple hits for one document can still reduce the number of
-results. See [index lifetime](storage.md#plaid-index-and-cuda-cache)
-and [MCP release measurements](release-results.md).
+The shortlist uses probing and approximate centroid scores. It can drop
+relevant chunks, so crossing the 512 MiB boundary can change rankings.
+All paths use the same pooled, quantized index and the same limit on
+chunk hits passed to owner lookup. Collection filters and multiple hits
+for one document can still reduce the number of results. See
+[index lifetime](storage.md#plaid-index-and-cuda-cache) and the
+[MCP release measurements](release-results.md).
 
 ## Available MCP surfaces
 
