@@ -111,7 +111,7 @@ def check_ratio(pairs, summary):
     )
 
 
-def index_samples(report):
+def index_samples(report, digests=documents["DUMPS"]):
     """Check the per-repeat observations, process medians and paired totals."""
     pairs = report["pairs"]
     raw = [pair.copy() for pair in report["samples_ms"]]
@@ -121,7 +121,7 @@ def index_samples(report):
     require(
         len(pairs) == len(raw)
         and report["mode"] in ("documents", "index")
-        and runtime["batch_size"] in documents["DUMPS"]
+        and runtime["batch_size"] in digests
         and runtime["dtype"] == "bf16"
         and runtime["docs"] == 128
         and "cuda" in runtime["device"].lower(),
@@ -145,8 +145,14 @@ def index_samples(report):
     )
     if report["mode"] == "documents":
         require(
-            report["dump_sha256"] == documents["DUMPS"][runtime["batch_size"]]
-            and not runtime["parallel_batches"]
+            report["dump_sha256"] == digests[runtime["batch_size"]]
+            # Keep the historical check. New reports count actual pairs
+            # separately for each binary.
+            and (
+                "parallel_batches" not in runtime
+                if "document_pairs" in report
+                else runtime["parallel_batches"] is False
+            )
             and not runtime["uniform"]
             and runtime["total_valid_tokens"] == 17205,
             "changed document embeddings",
@@ -198,7 +204,7 @@ def index_samples(report):
             yield metric, s, dist
 
 
-def sync_samples(report, expected, details):
+def sync_samples(report, expected, details, *, packed_control=False):
     pairs = report["pairs"]
     check_pairs(pairs)
     results = report["outputs"]
@@ -234,7 +240,7 @@ def sync_samples(report, expected, details):
     )
     if "transfer" in report:
         require(
-            report["commands"]["a"] != report["commands"]["b"]
+            (report["commands"]["a"] == report["commands"]["b"]) == packed_control
             and report["transfer"]
             == {
                 "submissions": math.ceil(details["chunks"] / details["submission"]),
@@ -247,7 +253,7 @@ def sync_samples(report, expected, details):
         )
     else:
         require(
-            report["commands"]["a"] == report["commands"]["b"],
+            not packed_control and report["commands"]["a"] == report["commands"]["b"],
             "unverified candidate transfer",
         )
     summary = report["summary"]

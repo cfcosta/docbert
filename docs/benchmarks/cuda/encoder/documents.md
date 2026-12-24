@@ -176,10 +176,11 @@ build_trial() {
   ln -s "$tree/target/release/examples/encode_speed" "$tree/bench"
 }
 build_trial base
+git archive c6322d5fa026 scripts | tar -xf - -C "$tmp"
 for v in base edges regs rot combined warps; do
   if [ "$v" != base ]; then build_trial "$v"; fi
   for b in 64 16; do
-    python3 -B scripts/bench-cuda.py documents "$tmp/base/bench" "$tmp/$v/bench" 12 \
+    python3 -B "$tmp/scripts/bench-cuda.py" documents "$tmp/base/bench" "$tmp/$v/bench" 12 \
       --model "$snapshot" --docs 128 --batch-size "$b" --repeats 20 > "$tmp/d$b-$v.json"
   done
 done

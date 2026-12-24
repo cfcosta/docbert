@@ -14,7 +14,7 @@ encoder p50 in **46 of 48** process pairs across two
 corpora and two rounds. It saved 0.18–0.25 ms per median query. The
 slowest SciFact call took longer with replay in both rounds, and the
 first call usually cost more. These results motivated the
-[opt-in setting](../../../mcp.md#cuda-query-replay).
+[automatic replay path](../../../mcp.md#cuda-query-replay).
 
 ### Warm latency in the first round
 
@@ -147,7 +147,10 @@ operations without changing the public API. Run one GPU process at a time.
 ```bash
 p="$PWD/docs/benchmarks/cuda/encoder"
 work=$(mktemp -d)
-mkdir "$work/tree"
+mkdir "$work/tree" "$work/prototype"
+git archive c6322d5fa026 scripts docs/benchmarks/cuda/encoder/measure.py \
+  docs/benchmarks/release/builds.json | tar -xf - -C "$work/prototype"
+meter="$work/prototype/docs/benchmarks/cuda/encoder/measure.py"
 git archive 649894a86cb5 | tar -xf - -C "$work/tree"
 crate="$work/tree/crates/docbert-pylate"
 cp "$p/replay.rs" "$crate/src/replay.rs"
@@ -164,12 +167,12 @@ bin="$work/target/release/examples/replay"
 for set in scifact scidocs; do
   curl -fL "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/$set.zip" \
     -o "$work/$set.zip"
-  run=(python3 -B "$p/measure.py" run "$bin" "$snapshot" "$set" "$work/$set.zip")
+  run=(python3 -B "$meter" run "$bin" "$snapshot" "$set" "$work/$set.zip")
   "${run[@]}" "$work/$set-graph.json.gz"
   "${run[@]}" "$work/$set-control.json.gz" --control
 done
 for set in scidocs scifact; do
-  python3 -B "$p/measure.py" run "$bin" "$snapshot" "$set" "$work/$set.zip" \
+  python3 -B "$meter" run "$bin" "$snapshot" "$set" "$work/$set.zip" \
     "$work/$set-repeat.json.gz"
 done
 python3 -B "$p/measure.py" verify "$work"/*.json.gz
