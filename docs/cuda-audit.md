@@ -1025,6 +1025,77 @@ compares every ID and F32 score bit in order. The [unchanged executable](benchma
 at ten hits gave 0.998× for total time. See [measured ports](strata.md)
 for changes evaluated against these baselines.
 
+## Overlapping document batches
+
+The [document encoder](../crates/docbert-pylate/src/document_stream.rs)
+pairs adjacent length-sorted batches without changing which rows
+belong to each matrix product. It keeps the first batch on the
+calling thread. The second has an explicit stream on the same GPU
+with its own Candle device, cuBLAS handle, masks and position caches.
+[NVIDIA's CUDA 13.2 guidance on reproducibility](https://docs.nvidia.com/cuda/archive/13.2.0/cublas/index.html#results-reproducibility)
+describes how concurrent streams can affect workspace selection and
+recommends one handle per stream as one solution.
+
+The second stream waits for the original weights before copying
+them on device. That keeps the exact rounded weights, including the
+projection, even if a checkpoint file changes after loading. After
+the second batch, the first stream waits on the second before copying
+the result. The second stream waits for the copy before its allocation
+can be reused. We restore input order only after joining the batches.
+An explicit caller stream stays in control. Single batches and an
+unpaired last batch use the same batch encoder directly.
+
+A test encoder uses an explicit stream as the reference and a separate
+encoder exercises the automatic path. We check that a single document
+does not create a second copy, that the pair count increases, and that
+query replay survives document encoding. We inject a driver allocation
+failure after both batches have been padded. The retry checks the
+original mask lengths, since the already padded widths would otherwise
+make the short documents attend to padding. The test compares every
+F32 bit and length, including a held result after dropping the encoder.
+An illegal address and a message containing “out of memory” both fail
+the test for a recoverable CUDA allocation error.
+
+The [benchmarks](benchmarks/cuda/automatic/README.md#document-encoding)
+compare the document tensors and indexes at the same precision. The
+[order tests](../crates/docbert-pylate/src/model.rs) require a completed
+pair at each tested size. The separate CUTLASS reference tests use
+an explicit stream so a thread-local switch to Candle applies to all
+batches in the reference run.
+
+We also tested the opposite startup order in a [mixed workload](benchmarks/cuda/automatic/checks/interleave.json).
+The query recording was live before the first pair. We switched the
+encoder between the main thread, a new OS thread and the Rayon pool.
+Each run compared 2,384 documents and 25 queries to an explicit-stream
+encoder. It completed 28 document pairs. Raising the document limit to
+650 at batch 32 took the budget above 19,200 tokens and the pair count
+stayed fixed on that input. The checks passed at one and six Rayon
+threads, including the first query held until after model destruction.
+
+### What happens with little free GPU memory
+
+To make the memory checks reject optimizations without consuming
+the rest of the GPU's memory, a [test patch](benchmarks/cuda/automatic/headroom.patch)
+raises only three free-memory thresholds. This is a simulation.
+The GPU still has room to run the regular kernels. We never force a
+different scoring policy. The [results](benchmarks/cuda/automatic/checks/headroom.json)
+include the following checks.
+
+- The recorder declined the first query once per server. Both servers
+  used the general encoder throughout. The SciFact server streamed
+  every row for 610 calls. The SciDocs server used the shortlist for
+  2,010 calls. Those counts include five warmups per tool. Neither
+  prepared a cached index. Across the 2,600 judged calls the complete
+  response hashes matched the regular package.
+- A fresh SciFact build completed zero document pairs, compared with
+  70 on the regular package. The packed transfers, LMDB records and
+  complete PLAID file matched.
+
+This test checks selection before allocation. The separate injected
+allocation failure checks the retry during a document pair. The
+[reproduction guide](benchmarks/cuda/automatic/reproduce.md#exercise-the-low-memory-paths)
+keeps the simulated build out of the timing runs.
+
 ## Query replay and the transfer to Ward pooling
 
 Two changes follow the original audit. The numerical reference for
@@ -1035,13 +1106,16 @@ from upstream F32 measured above.
 ### Query replay
 
 The [query worker](../crates/docbert-pylate/src/query_graph.rs) records
-a padded singleton BF16 forward pass on one thread. Its matching
+a single-query BF16 forward pass on one thread. Its matching
 [attention path](../crates/docbert-pylate/src/modernbert.rs) requires
 the local window to cover the full 48 positions. Keys start at zero in
 a singleton batch. Only the end of that prefix changes. A fixed upper
 bound of 48 and an updated device offset let FlashAttention ignore the
 right padding. Keeping the padding as valid keys would change attention.
-Full-length queries keep the original unmasked path.
+The original prototype handled full-length queries separately. The
+[automatic encoder](benchmarks/cuda/automatic/README.md) sets the key
+end to 48 in the same graph. The fixed upper bound never changes the
+number of keys that a token can attend to.
 
 The release example retains the results from an entire pass before it
 reads them. Compare lengths and every F32 bit on two consecutive passes
@@ -1078,7 +1152,7 @@ leave replay disabled. The capture check requires at least 256 MiB
 free before recording. Actual memory use depends on the driver and
 allocator.
 
-The [live MCP check](benchmarks/cuda/embedding/checks/reload.json) kept
+The [original live MCP check](benchmarks/cuda/embedding/checks/reload.json) kept
 eight requests in flight. It used two indexes of the same byte length
 with different rankings, removed the index and restored it. All 2,400
 successful responses matched the corresponding eager, streamed
@@ -1088,6 +1162,13 @@ outstanding requests exercise worker handoff and shared model access.
 They do not measure parallel encoder throughput. Repeating the check
 with the [installed CUDA package](benchmarks/cuda/embedding/checks/reload-installed.json)
 produced the same counts, hashes and errors.
+
+The [automatic build check](benchmarks/cuda/automatic/checks/reload.json)
+uses fresh MCP processes as references for each index. Those responses
+must also match the saved streamed digests from the original experiment.
+The live process must replay all 2,400 successful calls, including the
+eight full-width queries. This catches stale cached rows even if two
+indexes have the same size and modification time.
 
 The [score checker](../scripts/check-mcp-scores.py) ran the earlier
 CUDA build with replay off and the candidate with replay requested.
@@ -1110,6 +1191,55 @@ with exhaustive CUDA, absolute errors at p50 / p99 / p100 were
 0 / 0.000001907 / 0.000007629 and 0 / 0 / 0.000007629 respectively.
 Ranking agreement here covers scoring with the same query vectors.
 It does not establish equivalence across model precisions.
+
+### One cross-device F32 ranking difference
+
+The strict CPU versus CUDA comparison **failed** on the full SciDocs
+set. We kept the test and its threshold. Both servers used the same
+F32-built index, the same shortlist policy and their own query encoders.
+The [per-document records](benchmarks/cuda/automatic/checks/scidocs-f32.json.gz)
+come from the package **before** the automatic replay change. F32
+queries never use the BF16 graph.
+
+| Tool     | Top tens with identical members | Identical order | Scores that differ | Absolute error p50 / p99 / p100 |
+| -------- | ------------------------------: | --------------: | -----------------: | ------------------------------: |
+| Semantic |                     1,000/1,000 |     1,000/1,000 |       6,222/10,000 |     9.54e-7 / 3.81e-6 / 1.53e-5 |
+| Hybrid   |                     1,000/1,000 |       999/1,000 |           4/10,000 |                 0 / 0 / 1.80e-4 |
+
+All four hybrid differences exceed `1e-4`. The three affected queries
+had the same BM25 results on both devices. Hybrid search combines the
+first 100 results of each retriever. A close pair outside the semantic
+top ten can therefore change a displayed hybrid score. Each ranking
+contributes `1 / (60 + rank)`. For query `503f81cc…`, one paper was
+28th on BM25. Its semantic rank moved from 29 to 28, so its hybrid
+score rose from 0.02259959 to 0.02272727. This swapped positions 5
+and 6. The [summary](benchmarks/cuda/automatic/checks/scidocs-f32-summary.json)
+lists every affected query and paper.
+
+To isolate the cause, we exported the query vectors as F32 bits and
+ran each through both scorers. The [probe](benchmarks/cuda/automatic/tie.rs)
+requested 800 chunks, the same number as hybrid search. We checked the
+best score for each of the first 100 semantic documents against MCP.
+The [independent calculation](benchmarks/cuda/automatic/margins.py) also
+ran the original PyTorch model on CPU, decoded the six winning chunks
+from the compressed file and evaluated normalization and MaxSim in F64.
+
+These are [signed score differences](benchmarks/cuda/automatic/checks/scidocs-f32-margins.json)
+in millionths, in CPU rank order. Each column names the query encoder
+and scorer. A negative value favors the second paper.
+
+| Query       | Semantic ranks | CPU / CPU | CPU / CUDA | CUDA / CPU | CUDA / CUDA | PyTorch / F64 |
+| ----------- | -------------: | --------: | ---------: | ---------: | ----------: | ------------: |
+| `2d52f69d…` |          17–18 |         0 |          0 |     −1.907 |      −1.907 |        −1.012 |
+| `43d54730…` |          14–15 |         0 |     +1.907 |     −3.815 |      −3.815 |        −8.604 |
+| `503f81cc…` |          28–29 |    +0.954 |     −0.954 |          0 |      −1.907 |        −1.493 |
+
+Both encoding and scoring can affect the last bits. The native CUDA
+order agreed with the F64 calculation for all three pairs, with all
+three sets of query vectors. Across the 36 F32 scores, absolute error
+against F64 at p50 / p99 / p100 was 8.60e-7 / 5.99e-6 / 5.99e-6.
+This targeted check explains the differences on these six documents.
+It cannot establish which backend is generally closer to the reference.
 
 ### Transfer to the CPU
 

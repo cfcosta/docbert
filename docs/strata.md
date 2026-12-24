@@ -14,6 +14,10 @@ configuration. The stage comparisons below use their own baselines.
 The [December 23 encoder experiments](benchmarks/cuda/encoder/README.md)
 led to [two changes in the CUDA package](benchmarks/cuda/embedding/README.md).
 We measured those changes separately on the same GPU.
+The [December 24 measurements](benchmarks/cuda/automatic/README.md)
+cover automatic query replay, overlapping document batches and the
+fixed CUDA scoring policy. They include the cost of the first call
+and a [follow-up on the slowest requests](benchmarks/cuda/automatic/README.md#where-the-slowest-calls-occurred).
 
 ## How to accept a change
 
@@ -253,13 +257,37 @@ repeats the experiment with a dedicated CUDA worker, including the
 handoff and the copy to an independently owned result. All **48/48**
 paired medians improved. The pooled p50 reduction was **11.5–12.8%**.
 Pooled p99 and p100 improved in two runs and regressed in two. The
-[MCP setting](mcp.md#cuda-query-replay) stays opt-in. The
-[installed package measurements](benchmarks/cuda/embedding/README.md#search-through-mcp)
-separate first use, warm tool latency and memory.
+[MCP server](mcp.md#cuda-query-replay) now records eligible queries
+automatically, including inputs that fill all 48 positions.
+The [automatic build comparison](benchmarks/cuda/automatic/README.md)
+separates first use, warm tool latency and memory. It also checks
+the new package against the previous one on the same two indexes.
+
+For documents, we applied the same principle as Strata's
+[overlapping buffers](https://github.com/Niko1221/Strata/blob/b931c30634583e5db46bb8ef95433b13d588c249/engine/src/glimmer/glimmer_vision_cuda.cu#L1566-L1623).
+We use CUDA events to coordinate two independent batches. The projection
+shapes and arithmetic stay fixed. We [measured three designs](benchmarks/cuda/automatic/README.md#document-encoding)
+with one model, a second model loaded at startup and a second copy
+created on the GPU when there is enough work. The last design leaves
+the primary stream available for query replay. A server that only
+answers queries pays no memory cost for the second set of weights.
+The [audit](cuda-audit.md#overlapping-document-batches) covers stream
+ownership, failure recovery and the checks against single-stream output.
+
+For 128 generated documents at the default batch setting of 64, the
+previous and automatic encoders took **105.250 / 136.018 / 143.450 ms**
+and **100.120 / 130.287 / 151.490 ms** at p50 / p99 / p100. All 12
+paired medians improved. The first 128-document call included the
+extra setup and produced the slowest sample. The [complete indexing
+runs](benchmarks/cuda/automatic/README.md#fresh-indexes-at-batch-64)
+include CPU work and show more variation.
 
 For [document embedding](benchmarks/cuda/encoder/documents.md), keep
 the current projection shape. Shrinking the projection changed 99,493
-valid output components at batch 16 after passing at batch 64. Register
+valid output components at batch 16 after passing at batch 64.
+[Changing just the batch size](benchmarks/cuda/automatic/README.md#why-the-batch-size-stays-fixed)
+from 64 to 16 on the unmodified projection changed 99,584 components.
+Those are separate experiments. Register
 reuse and rotary specialization preserved the checked outputs, but
 their timing advantage was small relative to the controls. Only
 2 of 141 SciFact batches and 6 of 587 SciDocs batches could reuse
@@ -582,7 +610,7 @@ Compare to the parent revision. Use the BF16 one-chunk fixture and
 `bench-cuda.py retrieval` as above. For CPU, put `--cpu-replay` before
 `retrieval`, omit `--features cuda` from both builds and use eight pairs.
 For MCP, use the local-path fixtures and `--baseline "$old"` with
-`--mode shortlist --pairs 6` on SciFact or `--pairs 4` on SciDocs.
+`--mode shortlist --pairs 6` with the archived harness on SciFact or `--pairs 4` on SciDocs.
 Controls compare B to itself. Tables give warm median ms per query.
 
 | Workload                                                               |  A p50 |  B p50 | Paired p50 A/B | Wins |
@@ -711,22 +739,26 @@ train PLAID and change the rankings. Use `--default-model` on both
 preparation and replay for the portable release fixture. Compare the
 index digest before comparing runs across machines.
 
-Run the current [bench-mcp.py](../scripts/bench-mcp.py) for preparation
-and replay. Earlier fixtures lacked the input and binary manifest. Use
-a fresh directory when upgrading the harness.
+These historical builds used a harness with controls for streaming
+and shortlist scoring. Run its pinned revision to reproduce them.
+The current [bench-mcp.py](../scripts/bench-mcp.py) compares automatic
+dispatch across builds. Use a fresh directory for each new fixture.
 Use `51a6e3bed841` for `old` and `a3f200d96f72` for `bin` in the display ID
 test. Reuse `bin` for both sides of the cache comparison and control.
 Set the same six Rayon threads, offline model path and CUDA environment
 as the [encoder experiment](#how-to-accept-a-change).
 
 ```bash
+mkdir -p "$work/harness"
+git archive c6322d5fa026 scripts | tar -xf - -C "$work/harness"
+bench="$work/harness/scripts/bench-mcp.py"
 root="$work/stdio-bf16"
 archive="$work/scifact/scifact.zip"
-python scripts/bench-mcp.py prepare "$bin" "$snapshot" "$archive" "$root" --dtype bf16
-python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline "$old"
-python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline-mode stream
-python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --pairs 6
-python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist
+python "$bench" prepare "$bin" "$snapshot" "$archive" "$root" --dtype bf16
+python "$bench" replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline "$old"
+python "$bench" replay "$bin" "$snapshot" "$archive" "$root" --pairs 6 --baseline-mode stream
+python "$bench" replay "$bin" "$snapshot" "$archive" "$root" --pairs 6
+python "$bench" replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist
 ```
 
 Each arm starts a fresh stdio process. Verify CUDA with `doctor`, check
@@ -805,17 +837,17 @@ Only positive labels count. The harness verifies the SHA-256 of the ZIP
 and checks the input files against the archive on every run. The BF16
 index contains 37,567 chunks and 3,026,227 pooled rows. Its cache bound
 of 1,549,728,760 bytes exceeds 512 MiB, so automatic scoring uses the
-shortlist. On SciFact explicitly select the shortlist on both sides.
+shortlist. On SciFact the archived harness forced the shortlist on both sides.
 Use the same two builds as in the centroid experiment above.
 
 ```bash
 docs="$work/scidocs.zip"
 curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scidocs.zip -o "$docs"
-python scripts/bench-mcp.py replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist --baseline "$old" --pairs 6
+python "$bench" replay "$bin" "$snapshot" "$archive" "$root" --mode shortlist --baseline "$old" --pairs 6
 large=("$bin" "$snapshot" "$docs" "$work/stdio-scidocs" --dataset scidocs)
-python scripts/bench-mcp.py prepare "${large[@]}"
-python scripts/bench-mcp.py replay "${large[@]}" --baseline "$old" --pairs 4
-python scripts/bench-mcp.py replay "${large[@]}" --baseline-mode shortlist --pairs 2
+python "$bench" prepare "${large[@]}"
+python "$bench" replay "${large[@]}" --baseline "$old" --pairs 4
+python "$bench" replay "${large[@]}" --baseline-mode shortlist --pairs 2
 ```
 
 Median process statistics in ms, with the complete JSON response
