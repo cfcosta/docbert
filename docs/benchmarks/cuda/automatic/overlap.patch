@@ -1,0 +1,336 @@
+diff --git a/crates/docbert-pylate/src/document_stream.rs b/crates/docbert-pylate/src/document_stream.rs
+new file mode 100644
+index 0000000..e1fa7ee
+--- /dev/null
++++ b/crates/docbert-pylate/src/document_stream.rs
+@@ -0,0 +1,90 @@
++//! Overlap independent document batches on the same CUDA device.
++//! Keep the caller's stream available for singleton query replay.
++use candle_core::{DType, Device, Tensor, cuda_backend::WrapErr};
++use candle_nn::Linear;
++use tokenizers::Encoding;
++
++use crate::{BaseModel, ColBERT, ColbertError, model::DenseLayer};
++
++pub(crate) struct DocumentStream {
++    model: BaseModel,
++    head: DenseLayer,
++    device: Device,
++}
++
++impl DocumentStream {
++    fn create(encoder: &ColBERT) -> candle_core::Result<Option<Box<Self>>> {
++        let (BaseModel::ModernBert(model), Device::Cuda(primary), [head]) = (
++            &encoder.model,
++            &encoder.device,
++            encoder.dense_layers.as_slice(),
++        ) else {
++            return Ok(None);
++        };
++        if encoder.dtype != DType::BF16
++            || head.residual.is_some()
++            || head.linear.weight().dims() != [128, 768]
++            || !model.supports_document_stream()
++            || encoder.batch_size.saturating_mul(encoder.document_length)
++                > 64 * 300
++        {
++            return Ok(None);
++        }
++        let stream = primary.cuda_stream();
++        if stream.context().mem_get_info().w()?.0 < 2 << 30 {
++            return Ok(None);
++        }
++        let device = Device::new_cuda_with_stream(stream.context().ordinal())?;
++        let second = device.as_cuda_device()?.cuda_stream();
++        second.join(&stream).w()?;
++        let model = BaseModel::ModernBert(model.on_document_stream(&device)?);
++        let head = DenseLayer {
++            linear: Linear::new(head.linear.weight().to_device(&device)?, None),
++            residual: None,
++        };
++        Ok(Some(Box::new(Self {
++            model,
++            head,
++            device,
++        })))
++    }
++    pub(crate) fn prepare(encoder: &mut ColBERT) {
++        if encoder.document_stream.is_none() {
++            encoder.document_stream =
++                Self::create(encoder).unwrap_or_else(|e| {
++                    eprintln!(
++                        "docbert: extra CUDA document stream unavailable: {e}"
++                    );
++                    None
++                });
++        }
++    }
++    pub(crate) fn encode_pair(
++        &self,
++        encoder: &ColBERT,
++        first: &mut [Encoding],
++        second: &mut [Encoding],
++    ) -> Result<[Tensor; 2], ColbertError> {
++        // The primary must stay on the calling thread. The second device
++        // has its own explicit stream, cuBLAS handle and activation caches.
++        let mut right = None;
++        let left = rayon::in_place_scope(|s| {
++            s.spawn(|_| {
++                right = Some(encoder.encode_document_batch_on(
++                    second,
++                    &self.model,
++                    std::slice::from_ref(&self.head),
++                    &self.device,
++                ))
++            });
++            encoder.encode_document_batch(first)
++        })?;
++        let result = right.expect("the scope waited for both batches")?;
++        let caller = encoder.device.as_cuda_device()?.cuda_stream();
++        let other = self.device.as_cuda_device()?.cuda_stream();
++        caller.join(&other).w()?;
++        let copy = result.to_device(&encoder.device)?;
++        other.join(&caller).w()?;
++        Ok([left, copy])
++    }
++}
+diff --git a/crates/docbert-pylate/src/lib.rs b/crates/docbert-pylate/src/lib.rs
+index c0d15d8..e134c13 100644
+--- a/crates/docbert-pylate/src/lib.rs
++++ b/crates/docbert-pylate/src/lib.rs
+@@ -1,6 +1,8 @@
+ pub mod builder;
+ #[cfg(feature = "cuda")]
+ mod cutlass_geglu;
++#[cfg(feature = "cuda")]
++mod document_stream;
+ mod encoder_norm;
+ pub mod error;
+ #[cfg(feature = "cuda")]
+diff --git a/crates/docbert-pylate/src/model.rs b/crates/docbert-pylate/src/model.rs
+index 6af6a5a..b4f42ad 100644
+--- a/crates/docbert-pylate/src/model.rs
++++ b/crates/docbert-pylate/src/model.rs
+@@ -346,6 +346,9 @@ impl DenseLayer {
+ pub struct ColBERT {
+     #[cfg(feature = "cuda")]
+     pub(crate) query_graph: crate::query_graph::QueryGraph,
++    #[cfg(feature = "cuda")]
++    pub(crate) document_stream:
++        Option<Box<crate::document_stream::DocumentStream>>,
+     pub(crate) model: BaseModel,
+     pub(crate) dense_layers: Vec<DenseLayer>,
+     pub(crate) tokenizer: Tokenizer,
+@@ -469,6 +472,8 @@ impl ColBERT {
+         Ok(Self {
+             #[cfg(feature = "cuda")]
+             query_graph: Default::default(),
++            #[cfg(feature = "cuda")]
++            document_stream: None,
+             model,
+             dense_layers,
+             tokenizer,
+@@ -726,12 +731,27 @@ impl ColBERT {
+             );
+             let max_tokens_per_batch =
+                 self.batch_size * self.document_length.max(1);
++            let count = |input: &[Encoding]| {
++                (max_tokens_per_batch / input[0].len().max(1))
++                    .clamp(1, input.len())
++            };
+             let mut remaining = sorted_encodings.as_mut_slice();
+-            while let Some(first) = remaining.first() {
+-                let longest = first.len().max(1);
+-                let count =
+-                    (max_tokens_per_batch / longest).clamp(1, remaining.len());
+-                let (batch, rest) = remaining.split_at_mut(count);
++            #[cfg(feature = "cuda")]
++            if !remaining.is_empty() && count(remaining) < remaining.len() {
++                crate::document_stream::DocumentStream::prepare(self);
++            }
++            while !remaining.is_empty() {
++                let (batch, rest) = remaining.split_at_mut(count(remaining));
++                #[cfg(feature = "cuda")]
++                if !rest.is_empty() {
++                    if let Some(stream) = self.document_stream.as_ref() {
++                        let (second, tail) = rest.split_at_mut(count(rest));
++                        all_embeddings
++                            .extend(stream.encode_pair(self, batch, second)?);
++                        remaining = tail;
++                        continue;
++                    }
++                }
+                 all_embeddings.push(self.encode_document_batch(batch)?);
+                 remaining = rest;
+             }
+@@ -757,7 +777,8 @@ impl ColBERT {
+                     return Ok((embedding, vec![len]));
+                 }
+             }
+-            let batch = self.tensorize_encodings(&encodings, is_query)?;
++            let batch =
++                self.tensorize_encodings(&encodings, is_query, &self.device)?;
+             drop(encodings);
+             lengths.extend(batch.valid_lens.iter().map(|&len| len as u32));
+
+@@ -836,9 +857,24 @@ impl ColBERT {
+         compute_raw_similarity(queries_embeddings, documents_embeddings)
+     }
+
+-    fn encode_document_batch(
++    pub(crate) fn encode_document_batch(
++        &self,
++        enc: &mut [Encoding],
++    ) -> Result<Tensor, ColbertError> {
++        self.encode_document_batch_on(
++            enc,
++            &self.model,
++            &self.dense_layers,
++            &self.device,
++        )
++    }
++
++    pub(crate) fn encode_document_batch_on(
+         &self,
+         batch_encodings: &mut [Encoding],
++        model: &BaseModel,
++        dense_layers: &[DenseLayer],
++        device: &Device,
+     ) -> Result<Tensor, ColbertError> {
+         let first_len = batch_encodings
+             .first()
+@@ -860,28 +896,28 @@ impl ColBERT {
+         // which keep zeros on padding — never from the padded
+         // encoding widths, or flash varlen would attend [PAD]
+         // keys.
+-        let batch = self.tensorize_encodings(batch_encodings, false)?;
++        let batch = self.tensorize_encodings(batch_encodings, false, device)?;
+
+         let token_embeddings = {
+             #[cfg(feature = "cuda")]
+             {
+                 if !has_padding {
+-                    if let BaseModel::ModernBert(model) = &self.model {
++                    if let BaseModel::ModernBert(model) = model {
+                         model.forward_unmasked(&batch.token_ids)?
+                     } else {
+-                        self.model.forward(
++                        model.forward(
+                             &batch.token_ids,
+                             &batch.attention_mask,
+                             &batch.token_type_ids,
+                         )?
+                     }
+-                } else if let BaseModel::ModernBert(model) = &self.model {
++                } else if let BaseModel::ModernBert(model) = model {
+                     model.forward_varlen_padded(
+                         &batch.token_ids,
+                         &batch.valid_lens,
+                     )?
+                 } else {
+-                    self.model.forward(
++                    model.forward(
+                         &batch.token_ids,
+                         &batch.attention_mask,
+                         &batch.token_type_ids,
+@@ -890,7 +926,7 @@ impl ColBERT {
+             }
+             #[cfg(not(feature = "cuda"))]
+             {
+-                self.model.forward(
++                model.forward(
+                     &batch.token_ids,
+                     &batch.attention_mask,
+                     &batch.token_type_ids,
+@@ -902,7 +938,8 @@ impl ColBERT {
+         } else {
+             token_embeddings.contiguous()?
+         };
+-        let projected_embeddings = self.project(&token_embeddings)?;
++        let projected_embeddings =
++            DenseLayer::project_all(dense_layers, &token_embeddings)?;
+         self.finalize_embeddings(
+             &projected_embeddings,
+             &batch.attention_mask,
+@@ -916,8 +953,8 @@ impl ColBERT {
+         &self,
+         encodings: &[Encoding],
+         is_query: bool,
++        device: &Device,
+     ) -> Result<TokenizedBatch, ColbertError> {
+-        let device = &self.device;
+         let batch_size = encodings.len();
+         if batch_size == 0 {
+             return Err(ColbertError::Operation(
+@@ -988,7 +1025,7 @@ impl ColBERT {
+         is_query: bool,
+     ) -> Result<TokenizedBatch, ColbertError> {
+         let encodings = self.tokenize_inputs(texts, is_query)?;
+-        self.tensorize_encodings(&encodings, is_query)
++        self.tensorize_encodings(&encodings, is_query, &self.device)
+     }
+
+     fn tokenize_inputs(
+diff --git a/crates/docbert-pylate/src/modernbert.rs b/crates/docbert-pylate/src/modernbert.rs
+index 837025f..33b8588 100644
+--- a/crates/docbert-pylate/src/modernbert.rs
++++ b/crates/docbert-pylate/src/modernbert.rs
+@@ -972,6 +972,58 @@ pub struct ModernBert {
+ }
+
+ impl ModernBert {
++    #[cfg(feature = "cuda")]
++    pub(crate) fn supports_document_stream(&self) -> bool {
++        self.can_use_flash()
++            && self.word_embeddings.embeddings().dims() == [50370, 768]
++            && self.word_embeddings.embeddings().dtype() == DType::BF16
++            && self.layers.len() == 22
++            && self.layers[0].mlp.wi.weight().dims() == [2304, 768]
++    }
++
++    #[cfg(feature = "cuda")]
++    pub(crate) fn on_document_stream(&self, device: &Device) -> Result<Self> {
++        let mut model = self.clone();
++        let norm = |x: &EncoderNorm| {
++            EncoderNorm::with_zero_bias(
++                x.inner().weight().to_device(device)?,
++                x.inner().eps(),
++            )
++        };
++        model.word_embeddings = Embedding::new(
++            self.word_embeddings.embeddings().to_device(device)?,
++            self.word_embeddings.hidden_size(),
++        );
++        model.norm = norm(&self.norm)?;
++        model.final_norm = norm(&self.final_norm)?;
++        model.local_attention_masks = Arc::new(LastUsedCache::new());
++        model.varlen_positions = Arc::new(LastUsedCache::new());
++        let mut tables = [None, None];
++        for layer in &mut model.layers {
++            let attn = &mut layer.attn;
++            let mlp = &mut layer.mlp;
++            for linear in
++                [&mut attn.qkv, &mut attn.proj, &mut mlp.wi, &mut mlp.wo]
++            {
++                *linear = Linear::new(linear.weight().to_device(device)?, None);
++            }
++            layer.attn_norm = layer.attn_norm.as_ref().map(norm).transpose()?;
++            layer.mlp_norm = norm(&layer.mlp_norm)?;
++            let slot = &mut tables[usize::from(layer.uses_local_attention)];
++            let rotary = if let Some(table) = slot {
++                table
++            } else {
++                slot.insert(Arc::new(RotaryEmbedding {
++                    sin: attn.rotary_emb.sin.to_device(device)?,
++                    cos: attn.rotary_emb.cos.to_device(device)?,
++                    packed_cos_sin: Arc::new(LastUsedCache::new()),
++                }))
++            };
++            attn.rotary_emb = Arc::clone(rotary);
++        }
++        Ok(model)
++    }
++
+     pub fn load(vb: VarBuilder, config: &Config) -> Result<Self> {
+         config.validate()?;
+         let word_embeddings = embedding(
